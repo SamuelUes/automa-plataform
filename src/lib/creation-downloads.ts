@@ -1,5 +1,6 @@
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from "docx";
 import { jsPDF } from "jspdf";
+import * as XLSX from "xlsx";
 import { createClient } from "@/lib/supabase/client";
 
 function safeFilename(value: string, extension: string) {
@@ -52,6 +53,22 @@ export function downloadMarkdownAsPdf(markdown: string, title: string) {
     y += heading ? 6 : 2;
   }
   pdf.save(safeFilename(title, "pdf"));
+}
+
+export function downloadSpreadsheetAsXlsx(sheets: Array<{ name: string; rows?: Array<Record<string, unknown>> }>, title: string) {
+  const workbook = XLSX.utils.book_new();
+  for (const sheet of sheets.length ? sheets : [{ name: "Sheet1", rows: [] }]) {
+    const worksheet = XLSX.utils.json_to_sheet(sheet.rows || []);
+    XLSX.utils.book_append_sheet(workbook, worksheet, (sheet.name || "Sheet1").slice(0, 31));
+  }
+  const bytes = XLSX.write(workbook, { bookType: "xlsx", type: "array" });
+  const blob = new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = safeFilename(title, "xlsx");
+  anchor.click();
+  URL.revokeObjectURL(url);
 }
 
 export async function downloadCreationFile(storagePath: string, title: string, extension: string) {

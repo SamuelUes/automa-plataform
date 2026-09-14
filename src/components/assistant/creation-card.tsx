@@ -5,7 +5,7 @@ import { Download, FileSpreadsheet, FileText, Loader2, RefreshCw, X } from "luci
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { MarkdownMessage } from "@/components/format-message";
-import { downloadCreationFile, downloadMarkdownAsDocx, downloadMarkdownAsPdf } from "@/lib/creation-downloads";
+import { downloadCreationFile, downloadMarkdownAsDocx, downloadMarkdownAsPdf, downloadSpreadsheetAsXlsx } from "@/lib/creation-downloads";
 import type { CreationRecord } from "@/lib/conversations";
 
 type Sheet = { name: string; columns?: Array<{ key: string; label?: string }>; rows?: Array<Record<string, unknown>> };
@@ -53,6 +53,7 @@ export function CreationCard({ creation, onRetry, onCancel }: CreationCardProps)
       if (format === "docx") await downloadMarkdownAsDocx(markdown, title);
       else if (format === "pdf") downloadMarkdownAsPdf(markdown, title);
       else if (creation.storage_path) await downloadCreationFile(creation.storage_path, title, "xlsx");
+      else if (isSpreadsheet) downloadSpreadsheetAsXlsx(sheets, title);
     } finally { setBusy(null); }
   }
 
@@ -77,7 +78,7 @@ export function CreationCard({ creation, onRetry, onCancel }: CreationCardProps)
           <Button type="button" size="sm" variant="ghost" onClick={() => void download("docx")} disabled={busy !== null}><Download />{busy === "docx" ? "Generando…" : "DOCX"}</Button>
           <Button type="button" size="sm" variant="ghost" onClick={() => void download("pdf")} disabled={busy !== null}><Download />{busy === "pdf" ? "Generando…" : "PDF"}</Button>
         </>}
-        {isSpreadsheet && creation.storage_path && <Button type="button" size="sm" variant="ghost" onClick={() => void download("xlsx")} disabled={busy !== null}><Download />{busy === "xlsx" ? "Descargando…" : "XLSX"}</Button>}
+        {isSpreadsheet && <Button type="button" size="sm" variant="ghost" onClick={() => void download("xlsx")} disabled={busy !== null}><Download />{busy === "xlsx" ? "Preparando…" : "XLSX"}</Button>}
       </div>}
       {creation.status === "failed" && <div className="flex gap-2 border-t px-3 py-2">
         {onRetry && <Button type="button" size="sm" onClick={() => onRetry(creation)}><RefreshCw />Reintentar</Button>}
