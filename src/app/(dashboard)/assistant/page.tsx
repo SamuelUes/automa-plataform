@@ -216,6 +216,36 @@ export default function AssistantPage() {
       setConfirming(null);
     }
   }
+  async function retryCreation(creation: CreationRecord) {
+    try {
+      await createAction("create_artifact", {
+        conversation_id: conversationId,
+        case_id: creation.case_id,
+        idempotency_key: `creation-retry:${creation.id}:${Date.now()}`,
+        input_data: {
+          creation_type: creation.creation_type,
+          title: creation.title || "Artifact",
+          instructions: creation.prompt || "Regenera el artifact con el mismo contenido y contexto.",
+          context_snapshot: creation.output_json,
+        },
+      });
+      setNotice("La solicitud se reintentó.");
+      await refreshMessages();
+    } catch { setNotice("No se pudo reintentar la creación."); }
+  }
+
+  async function cancelCreation(creation: CreationRecord) {
+    try {
+      await createAction("cancel_artifact", {
+        conversation_id: conversationId,
+        idempotency_key: `creation-cancel:${creation.id}`,
+        input_data: { creation_id: creation.id },
+      });
+      setNotice("Solicitud cancelada. No se volverá a intentar.");
+      await refreshMessages();
+    } catch { setNotice("No se pudo cancelar la solicitud."); }
+  }
+
   return (
   <div className="h-[calc(100vh-9.5rem)] min-h-155 flex flex-col">
     <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between mb-6">
@@ -267,7 +297,7 @@ export default function AssistantPage() {
                 <MarkdownMessage content={message.content} />
                 {message.role === "assistant" && message.creationRefs?.map((ref) => {
                   const creation = creations.find((item) => item.id === ref.creation_id);
-                  return creation ? <CreationCard key={creation.id} creation={creation} /> : null;
+                  return creation ? <CreationCard key={creation.id} creation={creation} onRetry={retryCreation} onCancel={cancelCreation} /> : null;
                 })}
               </div>
               <p className={`mt-1.5 text-[10px] text-muted-foreground ${message.role === "user" ? "text-right" : ""}`}>

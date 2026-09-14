@@ -6,6 +6,8 @@ export type ActionType =
   | "delegate_case"
   | "send_email"
   | "create_email_draft"
+  | "create_artifact"
+  | "cancel_artifact"
   | "discard_email_draft"
   | "schedule_follow_up"
   | "resolve_case"
