@@ -42,6 +42,25 @@ Deno.test("list_email_drafts uses the email_drafts body column", async () => {
   if ((result.data as Array<{ body: string }>)[0]?.body !== "Draft body") throw new Error("expected draft data");
 });
 
+Deno.test("get_context_snapshot includes organization emails when no case is selected", async () => {
+  const adapter: QueryAdapter = {
+    async query(source, spec) {
+      if (source === "conversations") return { data: [{ id: CONVERSATION, organization_id: ORG, case_id: null }] };
+      if (source === "emails") {
+        const filters = spec.filters || [];
+        if (filters.some(([column, operator]) => column === "case_id" && operator === "eq")) {
+          throw new Error("unexpected case filter for case-less conversation");
+        }
+        return { data: [{ id: "org-email-1", subject: "Inbox email" }] };
+      }
+      return { data: [] };
+    },
+  };
+  const result = await executeContextBroker(adapter, { ...request("get_context_snapshot"), case_id: null });
+  const snapshot = result.data as { emails: Array<{ id: string }> };
+  if (snapshot.emails[0]?.id !== "org-email-1") throw new Error("expected organization email in snapshot");
+});
+
 Deno.test("get_context_snapshot returns partial coverage when an optional source fails", async () => {
   const result = await executeContextBroker(fakeAdapter({ fail: "email_drafts" }), request("get_context_snapshot"));
   if (result.coverage.status !== "PARTIAL" || !result.coverage.missing_sources.includes("email_drafts")) throw new Error("expected missing email draft coverage");
