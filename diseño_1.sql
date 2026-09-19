@@ -649,6 +649,8 @@ create table if not exists public.conversations (
 
     context jsonb not null default '{}'::jsonb,
 
+    is_show boolean not null default true,
+
     created_at timestamptz not null default now(),
 
     updated_at timestamptz not null default now()
@@ -823,7 +825,7 @@ create table if not exists public.approvals (
 
     status public.approval_status not null default 'pending',
 
-    decision text,
+    decision jsonb,
 
     comment text,
 

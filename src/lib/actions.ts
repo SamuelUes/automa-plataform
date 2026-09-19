@@ -6,6 +6,8 @@ export type ActionType =
   | "delegate_case"
   | "send_email"
   | "create_email_draft"
+  | "create_case"
+  | "link_emails_to_case"
   | "create_artifact"
   | "cancel_artifact"
   | "discard_email_draft"
@@ -13,6 +15,7 @@ export type ActionType =
   | "resolve_case"
   | "verify_case"
   | "close_case"
+  | "analyze_case"
   | "execute_workflow";
 
 export async function createAction(

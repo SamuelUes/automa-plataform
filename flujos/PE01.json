@@ -4,6 +4,48 @@
   "active": false,
   "nodes": [
     {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 0,12 * * *"
+            }
+          ]
+        },
+        "misfirePolicy": "coalesce"
+      },
+      "id": "01010000-0000-4000-8000-000000000006",
+      "name": "Schedule Trigger · 00:00/12:00 UTC",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        },
+        "misfirePolicy": "coalesce"
+      },
+      "id": "01010000-0000-4000-8000-000000000007",
+      "name": "Schedule Trigger · Every 2 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        360
+      ]
+    },
+    {
       "parameters": {"httpMethod":"POST","path":"prologistica-pe01","responseMode":"responseNode","options":{}},
       "id": "01010000-0000-4000-8000-000000000001",
       "name": "Webhook Trigger",
@@ -159,6 +201,28 @@
     }
   ],
   "connections": {
+    "Schedule Trigger · Every 2 minutes": {
+      "main": [
+        [
+          {
+            "node": "Fetch injected local command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger · 00:00/12:00 UTC": {
+      "main": [
+        [
+          {
+            "node": "Fetch injected local command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "Webhook Trigger": {
       "main": [
         [
@@ -205,7 +269,8 @@
     }
   },
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "timezone": "UTC"
   },
   "staticData": null,
   "pinData": {},

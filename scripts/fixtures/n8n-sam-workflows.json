@@ -30,6 +30,13 @@
       "expected": ["command_validation", "anthropic_draft", "callback"]
     },
     {
+      "code": "COMMAND01",
+      "workflowId": "P98vLgibgCsZ8EHK",
+      "trigger": "COMMAND01 Webhook",
+      "mode": "contract-only",
+      "expected": ["request_validation", "command_orchestrator", "callback"]
+    },
+    {
       "code": "PE05",
       "workflowId": "52haTE8AfCfhhzlp",
       "trigger": "PE05 Sent Watcher Webhook",

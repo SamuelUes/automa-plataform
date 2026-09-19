@@ -1,4 +1,43 @@
 import { createClient } from "@/lib/supabase/client";
+import type { AssistantMessage } from "@/lib/assistant-demo-data";
+
+const MESSAGE_CACHE_TTL_MS = 72 * 60 * 60 * 1000;
+const MESSAGE_CACHE_PREFIX = "assistant-messages:v1";
+
+type MessageCache = { version: 1; savedAt: number; messages: AssistantMessage[] };
+
+async function messageCacheKey(conversationId: string) {
+  const { data: { user } } = await createClient().auth.getUser();
+  return user ? `${MESSAGE_CACHE_PREFIX}:${user.id}:${conversationId}` : null;
+}
+
+export async function loadCachedConversationMessages(conversationId: string) {
+  if (typeof window === "undefined") return null;
+  const key = await messageCacheKey(conversationId);
+  if (!key) return null;
+  try {
+    const cached = JSON.parse(window.localStorage.getItem(key) || "null") as MessageCache | null;
+    if (!cached || cached.version !== 1 || Date.now() - cached.savedAt > MESSAGE_CACHE_TTL_MS || !Array.isArray(cached.messages)) {
+      window.localStorage.removeItem(key);
+      return null;
+    }
+    return cached.messages;
+  } catch {
+    window.localStorage.removeItem(key);
+    return null;
+  }
+}
+
+export async function saveCachedConversationMessages(conversationId: string, messages: AssistantMessage[]) {
+  if (typeof window === "undefined") return;
+  const key = await messageCacheKey(conversationId);
+  if (!key) return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify({ version: 1, savedAt: Date.now(), messages } satisfies MessageCache));
+  } catch {
+    // localStorage can be unavailable or full; Supabase remains the source of truth.
+  }
+}
 
 export type CreationRecord = {
   id: string;
@@ -31,20 +70,88 @@ export type ConversationMessage = {
   content_json: Record<string, unknown> | null;
   metadata: Record<string, unknown>;
   created_at: string;
+  request_id: string | null;
+  plan_id?: string | null;
+  task_id?: string | null;
 };
 
+function formatStructuredAnswer(answer: unknown): string | null {
+  if (!answer || typeof answer !== "object") return null;
+  const record = answer as Record<string, unknown>;
+  const emails = Array.isArray(record.emails_with_drafts) ? record.emails_with_drafts as Array<Record<string, unknown>> : [];
+  if (emails.length) {
+    const lines = [`Encontré ${typeof record.total_emails === "number" ? record.total_emails : emails.length} correos${record.total_drafts ? ` y ${record.total_drafts} borradores` : ""}:`];
+    emails.forEach((email, index) => {
+      const sender = email.sender && typeof email.sender === "object" ? email.sender as Record<string, unknown> : {};
+      lines.push(`\n${index + 1}. *${String(email.subject || "Sin asunto")}*`);
+      lines.push(`   De: ${String(sender.name || sender.email || "Remitente desconocido")}`);
+      if (email.body_preview || email.body_text) lines.push(`   ${String(email.body_preview || email.body_text).trim().slice(0, 500)}`);
+      lines.push(`   ${email.has_draft ? "Tiene borrador disponible." : "Sin borrador."}`);
+    });
+    return lines.join("\n");
+  }
+  if (typeof record.summary === "string") return record.summary;
+  if (typeof record.message === "string") return record.message;
+  return null;
+}
+
+function normalizeAssistantText(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  const cleaned = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").replace(/^`(?:json)?\s*/i, "").replace(/\s*`$/i, "").trim();
+  if (!cleaned.startsWith("{")) return value;
+  try {
+    const candidate = cleaned.startsWith("{") ? cleaned : cleaned.slice(cleaned.indexOf("{"), cleaned.lastIndexOf("}") + 1);
+    const parsed = JSON.parse(candidate) as Record<string, unknown>;
+    return formatStructuredAnswer(parsed.answer) || (typeof parsed.answer === "string" ? parsed.answer : typeof parsed.summary === "string" ? parsed.summary : value);
+  } catch {
+    return value;
+  }
+}
+
 export function getMessageText(message: Pick<ConversationMessage, "content" | "content_json">) {
-  if (message.content) return message.content;
+  if (message.content) return normalizeAssistantText(message.content);
   const json = message.content_json || {};
   const value = json.response || json.content || json.text;
-  return typeof value === "string" ? value : "";
+  return normalizeAssistantText(value);
+}
+
+export function getAssistantForm(message: Pick<ConversationMessage, "content_json">) {
+  const form = message.content_json?.ui;
+  if (!form || typeof form !== "object" || (form as { type?: unknown }).type !== "selection_form") return undefined;
+  return form as import("@/components/assistant/selection-form").AssistantSelectionForm;
+}
+
+export function getAssistantForms(message: Pick<ConversationMessage, "content_json">) {
+  const forms = message.content_json?.uis || (Array.isArray(message.content_json?.ui) ? message.content_json?.ui : []);
+  if (!Array.isArray(forms)) return [];
+  return forms.filter((form): form is import("@/components/assistant/selection-form").AssistantSelectionForm => Boolean(form && typeof form === "object" && (form as { type?: unknown }).type === "selection_form"));
+}
+
+export function getTaskResults(message: Pick<ConversationMessage, "content_json">) {
+  const results = message.content_json?.task_results || (message.content_json?.orchestration && typeof message.content_json.orchestration === "object" ? (message.content_json.orchestration as Record<string, unknown>).task_results : []);
+  if (!Array.isArray(results)) return [];
+  return results.filter((result): result is { task_id: string; label?: string; status: string; summary?: string; error?: string } => Boolean(result && typeof result === "object" && typeof (result as { task_id?: unknown }).task_id === "string" && typeof (result as { status?: unknown }).status === "string")).map((result) => ({ taskId: result.task_id, label: result.label, status: result.status, summary: result.summary, error: result.error }));
 }
 
 export function getCreationRefs(message: Pick<ConversationMessage, "content_json">) {
   const refs = message.content_json?.creation_refs;
   return Array.isArray(refs)
-    ? refs.filter((ref): ref is { creation_id: string } => Boolean(ref && typeof ref === "object" && typeof (ref as { creation_id?: unknown }).creation_id === "string"))
+    ? refs.filter((ref): ref is { creation_id: string; task_id?: string } => Boolean(ref && typeof ref === "object" && typeof (ref as { creation_id?: unknown }).creation_id === "string"))
     : [];
+}
+
+export function getAssistantDraft(message: Pick<ConversationMessage, "content_json">) {
+  const candidate = message.content_json?.draft || message.content_json?.email_draft;
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return undefined;
+  const draft = candidate as Record<string, unknown>;
+  return {
+    subject: typeof draft.subject === "string" ? draft.subject : undefined,
+    recipients: Array.isArray(draft.recipients) ? draft.recipients.filter((item): item is string => typeof item === "string") : undefined,
+    body: typeof draft.body === "string" ? draft.body : undefined,
+    caseId: typeof draft.case_id === "string" ? draft.case_id : undefined,
+    status: typeof draft.status === "string" ? draft.status : undefined,
+  };
 }
 
 export async function loadConversationCreations(conversationId: string) {
@@ -58,7 +165,7 @@ export async function loadConversationCreations(conversationId: string) {
 }
 
 export async function loadConversationMessages(conversationId: string) {
-  const { data, error } = await createClient().from("messages").select("id,conversation_id,user_id,sender_type,role,channel,content,content_json,metadata,created_at").eq("conversation_id", conversationId).order("created_at", { ascending: true }).order("id", { ascending: true });
+  const { data, error } = await createClient().from("messages").select("id,conversation_id,user_id,sender_type,role,channel,content,content_json,metadata,created_at,request_id").eq("conversation_id", conversationId).order("created_at", { ascending: true }).order("id", { ascending: true });
   if (error) throw error;
   return (data || []) as ConversationMessage[];
 }

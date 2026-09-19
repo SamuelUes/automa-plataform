@@ -68,7 +68,7 @@ export function CreationCard({ creation, onRetry, onCancel }: CreationCardProps)
             <p className="truncate text-xs font-semibold">{title}</p>
             <span className="shrink-0 text-[10px] text-muted-foreground">{statusLabel(creation.status)}</span>
           </div>
-          <p className="mt-1 text-[11px] text-muted-foreground">{isSpreadsheet ? `${sheets.length || 1} hoja${sheets.length === 1 ? "" : "s"}` : "Documento Markdown"}</p>
+          <p className="mt-1 text-[11px] text-muted-foreground">{isSpreadsheet ? `${sheets.length || 1} hoja${sheets.length === 1 ? "" : "s"}` : "Documento"}</p>
         </div>
         {creation.status === "running" || creation.status === "queued" ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /> : null}
       </div>
@@ -93,8 +93,34 @@ export function CreationCard({ creation, onRetry, onCancel }: CreationCardProps)
         </header>
         <div className="min-h-0 flex-1 overflow-auto p-5">
           {isSpreadsheet ? <>
-            <div className="mb-4 flex gap-2 overflow-x-auto">{sheets.map((item, index) => <Button key={`${item.name}-${index}`} type="button" size="sm" variant={index === sheetIndex ? "secondary" : "ghost"} onClick={() => setSheetIndex(index)}>{item.name || `Hoja ${index + 1}`}</Button>)}</div>
-            <div className="overflow-auto rounded-lg border"><table className="min-w-full text-left text-xs"><thead className="bg-muted/60"><tr>{columns.map((column) => <th key={column.key} className="whitespace-nowrap px-3 py-2 font-semibold">{column.label || column.key}</th>)}</tr></thead><tbody>{(sheet?.rows || []).slice(0, 50).map((row, rowIndex) => <tr key={rowIndex} className="border-t">{columns.map((column) => <td key={column.key} className="max-w-[280px] truncate px-3 py-2">{String(row[column.key] ?? "")}</td>)}</tr>)}</tbody></table></div>
+            <div className="mb-4 flex gap-2 overflow-x-auto">{sheets.map((item, index) => 
+              <Button key={`${item.name}-${index}`} type="button" size="sm" variant={index === sheetIndex ? "secondary" : "ghost"} onClick={() => setSheetIndex(index)}>
+                {item.name || `Hoja ${index + 1}`}
+              </Button>)}</div>
+            <div className="overflow-auto rounded-lg border">
+              <table className="min-w-full text-left text-xs">
+                <thead className="bg-muted/60">
+                  <tr>
+                    {columns.map((column) => 
+                      <th key={column.key} className="whitespace-nowrap px-3 py-2 font-semibold">
+                        {column.label || column.key}
+                      </th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {(sheet?.rows || []).slice(0, 50).map((row, rowIndex) => 
+                    <tr key={rowIndex} className="border-t">
+                      {columns.map((column) => 
+                        <td key={column.key} className="max-w-[280px] truncate px-3 py-2">
+                          {String(row[column.key] ?? "")}
+                        </td>
+                      )}
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </> : <MarkdownMessage content={markdown || "Todavía no hay contenido disponible."} />}
         </div>
       </section>

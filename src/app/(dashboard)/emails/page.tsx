@@ -24,6 +24,7 @@ import { useRealtimeTable } from "@/lib/supabase/realtime";
 import { Archive, ArrowUpRight, BriefcaseBusiness, ChevronLeft, Code2, FileCheck2, Inbox, Mail, MoreHorizontal, Paperclip, RefreshCw, Reply, Search, SlidersHorizontal, Sparkles, Star } from "lucide-react";
 
 const demoMode = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
+type LinkableCase = { id: string; case_number: number; title: string };
 
 function parseJsonValue<T>(value: unknown, fallback: T): T {
   if (typeof value === "object" && value !== null) return value as T;
@@ -96,6 +97,9 @@ export default function EmailsPage() {
   const [search, setSearch] = useState("");
   const [composeOpen, setComposeOpen] = useState(false);
   const [actionCenterOpen, setActionCenterOpen] = useState(false);
+  const [linkCaseOpen, setLinkCaseOpen] = useState(false);
+  const [linkCaseSaving, setLinkCaseSaving] = useState(false);
+  const [availableCases, setAvailableCases] = useState<LinkableCase[]>([]);
   const [composeMode, setComposeMode] = useState<"new" | "reply" | "forward">("new");
   const [sending, setSending] = useState(false);
   const [creatingDraft, setCreatingDraft] = useState(false);
@@ -252,7 +256,7 @@ export default function EmailsPage() {
     try {
       await createAction("create_email_draft", {
         case_id: selected.caseId || null,
-        input_data: { email_id: selected.id },
+        input_data: { email_id: selected.id, replace_draft_id: selectedDraft?.id || null },
         idempotency_key: `email-draft:${selected.id}:${crypto.randomUUID()}`,
       });
       toast.success("Solicitud de borrador enviada. Aparecerá aquí cuando termine.");
@@ -298,6 +302,52 @@ export default function EmailsPage() {
     catch (error) { toast.error(getOperationError(error)); }
     finally { setSending(false); }
   }
+
+  async function openLinkCase() {
+    if (!selected) return;
+    setActionCenterOpen(false);
+    if (isDemoId(selected.id)) {
+      toast.info("Los correos simulados no se actualizan en Supabase.");
+      return;
+    }
+    try {
+      const { data, error } = await (createClient() as any)
+        .from("cases")
+        .select("id,case_number,title")
+        .order("updated_at", { ascending: false })
+        .limit(100);
+      if (error) throw error;
+      setAvailableCases(data || []);
+      setLinkCaseOpen(true);
+    } catch (error) {
+      toast.error(getOperationError(error));
+    }
+  }
+
+  async function linkSelectedCase(caseId: string) {
+    if (!selected || isDemoId(selected.id)) {
+      setLinkCaseOpen(false);
+      toast.info("Los correos simulados no se actualizan en Supabase.");
+      return;
+    }
+    setLinkCaseSaving(true);
+    try {
+      const { error } = await (createClient() as any)
+        .from("emails")
+        .update({ case_id: caseId || null })
+        .eq("id", selected.id);
+      if (error) throw error;
+      const linkedCase = availableCases.find((item) => item.id === caseId);
+      setEmails((current) => current.map((email) => email.id === selected.id ? { ...email, caseId: caseId || undefined, caseNumber: linkedCase?.case_number || 0 } : email));
+      setLinkCaseOpen(false);
+      toast.success(caseId ? "Correo enlazado al caso." : "Enlace del correo eliminado.");
+    } catch (error) {
+      toast.error(getOperationError(error));
+    } finally {
+      setLinkCaseSaving(false);
+    }
+  }
+
   useEffect(() => {
     if (!demoMode) void loadEmails().catch((error) => toast.error(getOperationError(error)));
   }, [loadEmails]);
@@ -309,7 +359,7 @@ export default function EmailsPage() {
 
   const selected = visible.find((email) => email.id === selectedId) || visible[0] || emails[0];
   const selectedDraft = selected ? emailDrafts[selected.id] : undefined;
-  const selectedBodyHtml = useMemo(() => selected?.bodyHtml ? sanitizeEmailHtml(selected.bodyHtml) : "", [selected?.bodyHtml]);
+  const selectedBodyHtml = useMemo(() => selected?.bodyHtml ? sanitizeEmailHtml(selected.bodyHtml) : "", [selected]);
   
   return (
   <>
@@ -322,9 +372,34 @@ export default function EmailsPage() {
       { id: "reply", label: "Responder", description: "Prepara una respuesta dirigida al remitente.", workflow: "PE07", icon: <Reply className="h-4 w-4" />, onSelect: () => { setActionCenterOpen(false); setUsingDraft(false); setComposeMode("reply"); setComposeOpen(true); } },
       { id: "forward", label: "Reenviar", description: "Prepara una copia del mensaje para otro destinatario.", workflow: "PE07", icon: <ArrowUpRight className="h-4 w-4" />, onSelect: () => { setActionCenterOpen(false); setUsingDraft(false); setComposeMode("forward"); setComposeOpen(true); } },
       { id: "case", label: "Abrir caso relacionado", description: "Navega al caso asociado al correo.", icon: <BriefcaseBusiness className="h-4 w-4" />, disabled: !selected.caseId, onSelect: () => { if (selected.caseId) router.push(`/cases/${selected.caseId}`); setActionCenterOpen(false); } },
+      { id: "link-case", label: selected.caseId ? "Cambiar caso relacionado" : "Enlazar a un caso", description: selected.caseId ? "Cambia o elimina el caso asociado al correo." : "Asocia este correo a un caso existente.", icon: <BriefcaseBusiness className="h-4 w-4" />, onSelect: () => { void openLinkCase(); } },
       { id: "copy-subject", label: "Copiar asunto", description: "Copia el asunto para usarlo en otra acción.", icon: <FileCheck2 className="h-4 w-4" />, onSelect: () => { void navigator.clipboard?.writeText(selected.subject || "Sin asunto"); setActionCenterOpen(false); toast.success("Asunto copiado."); } },
     ] : []}
   />
+  <OperationDialog open={linkCaseOpen} onOpenChange={setLinkCaseOpen}>
+    <OperationDialogContent>
+      <OperationDialogHeader>
+        <OperationDialogTitle>Enlazar correo a un caso</OperationDialogTitle>
+        <OperationDialogDescription>
+          {selected ? `${selected.subject || "Sin asunto"}. Selecciona un caso existente.` : "Selecciona un correo para continuar."}
+        </OperationDialogDescription>
+      </OperationDialogHeader>
+      <div className="grid gap-4">
+        <label className="grid gap-1.5 text-sm">Caso relacionado
+          <select
+            defaultValue={selected?.caseId || ""}
+            onChange={(event) => { void linkSelectedCase(event.target.value); }}
+            disabled={linkCaseSaving}
+            className="h-10 rounded-md border bg-background px-3 text-sm"
+          >
+            <option value="">Sin caso relacionado</option>
+            {availableCases.map((item) => <option key={item.id} value={item.id}>#{item.case_number} · {item.title}</option>)}
+          </select>
+        </label>
+        {linkCaseSaving && <p className="text-xs text-muted-foreground">Guardando enlace…</p>}
+      </div>
+    </OperationDialogContent>
+  </OperationDialog>
   <OperationDialog open={composeOpen} onOpenChange={setComposeOpen}>
     <OperationDialogContent>
       <OperationDialogHeader>

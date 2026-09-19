@@ -1,4 +1,31 @@
-export type AssistantMessage = { id: string; role: "user" | "assistant"; content: string; createdAt: string; action?: { intent: string; label: string; requiresConfirmation: boolean; caseId?: string }; creationRefs?: Array<{ creation_id: string }> };
+export type AssistantAttachment = {
+  id: string;
+  name: string;
+  size?: number;
+  mimeType?: string;
+};
+import type { AssistantSelectionForm } from "@/components/assistant/selection-form";
+
+export type AssistantMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: string;
+  requestId?: string | null;
+  action?: { 
+    intent: string; 
+    label: string; 
+    requiresConfirmation: boolean; 
+    caseId?: string; 
+    taskId?: string 
+  };
+  form?: AssistantSelectionForm;
+  forms?: Array<AssistantSelectionForm & { task_id?: string }>;
+  taskResults?: Array<{ taskId: string; label?: string; status: string; summary?: string; error?: string }>;
+  creationRefs?: Array<{ creation_id: string; task_id?: string }>;
+  draft?: { subject?: string; recipients?: string[]; body?: string; caseId?: string; status?: string };
+  attachments?: AssistantAttachment[];
+};
 
 export const initialAssistantMessages: AssistantMessage[] = [
   { id: "msg-1", role: "assistant", content: "Buenos días. Soy tu Command Center. Puedo ayudarte a revisar casos, encontrar correos y preparar acciones sobre tu operación.", createdAt: "09:41" },

@@ -7,15 +7,19 @@ import { triggerWorkflow } from "../_shared/n8n/client.ts";
 import { actionInputSchema } from "../_shared/validation.ts";
 
 const targetWorkflowByAction: Record<string, string> = {
+  create_case: "COMMAND01",
+  link_emails_to_case: "COMMAND01",
   approve_email: "PE07",
   reject_approval: "PE07",
   delegate_case: "PE04",
   send_email: "PE07",
   create_email_draft: "PE03",
+  create_artifact: "CREATOR01",
   schedule_follow_up: "PE06",
   resolve_case: "PE12",
   verify_case: "PE12",
   close_case: "PE12",
+  analyze_case: "PE02",
 };
 
 const privilegedActions = new Set(["close_case", "resolve_case", "verify_case"]);
@@ -172,6 +176,18 @@ Deno.serve(async (req: Request) => {
         return Response.json({ error: "El caso no coincide con el correo seleccionado." }, { status: 409, headers: cors(req) });
       }
       body.case_id = resolvedCaseId;
+      const previousDraftId = typeof body.input_data?.replace_draft_id === "string" ? body.input_data.replace_draft_id : null;
+      if (previousDraftId) {
+        const { data: previousDraft, error: previousDraftError } = await client.from("email_drafts")
+          .select("id,status,email_id")
+          .eq("id", previousDraftId)
+          .eq("organization_id", profile.organization_id)
+          .maybeSingle();
+        if (previousDraftError) throw previousDraftError;
+        if (!previousDraft) return Response.json({ error: "El borrador anterior no existe o no pertenece a tu organización." }, { status: 404, headers: cors(req) });
+        if (previousDraft.email_id !== email.id) return Response.json({ error: "El borrador anterior no corresponde al correo seleccionado." }, { status: 409, headers: cors(req) });
+        if (!["draft", "pending_review", "rejected"].includes(previousDraft.status)) return Response.json({ error: "El borrador anterior ya no puede reemplazarse." }, { status: 409, headers: cors(req) });
+      }
 
       const [{ data: threadEmails, error: threadError }, { data: conversation, error: conversationError }] = await Promise.all([
         email.thread_id
@@ -213,23 +229,205 @@ Deno.serve(async (req: Request) => {
         requested_output: "email_draft",
       };
 
+      const creationMetadata = { source: "email_inbox", workflow_code: "PE03" };
+      if (previousDraftId) {
+        const { data: replacementCreation, error: replacementError } = await admin.rpc("replace_email_draft_creation", {
+          p_organization_id: profile.organization_id,
+          p_previous_draft_id: previousDraftId,
+          p_created_by: user.id,
+          p_email_id: email.id,
+          p_case_id: resolvedCaseId,
+          p_conversation_id: body.conversation_id,
+          p_idempotency_key: `${parsed.data.idempotency_key}:creation`,
+          p_title: email.subject || "Borrador de email",
+          p_prompt: instructions || null,
+          p_context_snapshot: { version: 1, source_refs: context.source_refs },
+          p_metadata: creationMetadata,
+        });
+        if (replacementError) throw replacementError;
+        creationId = typeof replacementCreation === "string" ? replacementCreation : null;
+      } else {
+        const { data: creation, error: creationError } = await admin.from("creations").insert({
+          organization_id: profile.organization_id,
+          created_by: user.id,
+          email_id: email.id,
+          case_id: resolvedCaseId,
+          conversation_id: body.conversation_id,
+          idempotency_key: `${parsed.data.idempotency_key}:creation`,
+          creation_type: "email_draft",
+          status: "queued",
+          title: email.subject || "Borrador de email",
+          prompt: instructions || null,
+          context_snapshot: { version: 1, source_refs: context.source_refs },
+          metadata: creationMetadata,
+        }).select("id").single();
+        if (creationError) throw creationError;
+        creationId = creation.id;
+      }
+      if (!creationId) throw new Error("CREATION_NOT_CREATED");
+      body.input_data = { ...body.input_data, creation_id: creationId };
+    }
+
+    if (actionType === "cancel_artifact") {
+      const artifactId = typeof body.input_data?.creation_id === "string" ? body.input_data.creation_id : "";
+      if (!artifactId) return Response.json({ error: "creation_id es obligatorio para cancelar un artifact." }, { status: 422, headers: cors(req) });
+      const { data: artifact, error: artifactError } = await admin.from("creations")
+        .select("id,status")
+        .eq("id", artifactId)
+        .eq("organization_id", profile.organization_id)
+        .maybeSingle();
+      if (artifactError) throw artifactError;
+      if (!artifact) return Response.json({ error: "El artifact no existe o no pertenece a tu organización." }, { status: 404, headers: cors(req) });
+      if (["completed", "cancelled"].includes(artifact.status)) return Response.json({ cancelled: artifact.status === "cancelled", creation_id: artifact.id }, { headers: cors(req) });
+      const { error: cancelError } = await admin.from("creations").update({ status: "cancelled", completed_at: new Date().toISOString() })
+        .eq("id", artifact.id)
+        .eq("organization_id", profile.organization_id);
+      if (cancelError) throw cancelError;
+      return Response.json({ cancelled: true, creation_id: artifact.id }, { headers: cors(req) });
+    }
+
+    if (actionType === "create_artifact") {
+      const creationType = typeof body.input_data?.creation_type === "string" ? body.input_data.creation_type : "";
+      if (![
+        "document",
+        "spreadsheet",
+      ].includes(creationType)) {
+        return Response.json({ error: "creation_type debe ser document o spreadsheet." }, { status: 422, headers: cors(req) });
+      }
+      const title = typeof body.input_data?.title === "string" ? body.input_data.title.trim().slice(0, 240) : "";
+      const instructions = typeof body.input_data?.instructions === "string" ? body.input_data.instructions.trim().slice(0, 12000) : "";
+      if (!title || !instructions) {
+        return Response.json({ error: "title e instructions son obligatorios para crear un artifact." }, { status: 422, headers: cors(req) });
+      }
       const { data: creation, error: creationError } = await admin.from("creations").insert({
         organization_id: profile.organization_id,
         created_by: user.id,
-        email_id: email.id,
-        case_id: resolvedCaseId,
-        conversation_id: body.conversation_id,
+        case_id: body.case_id || null,
+        conversation_id: body.conversation_id || null,
+        source_message_id: body.message_id || null,
         idempotency_key: `${parsed.data.idempotency_key}:creation`,
-        creation_type: "email_draft",
+        creation_type: creationType,
         status: "queued",
-        title: email.subject || "Borrador de email",
-        prompt: instructions || null,
-        context_snapshot: { version: 1, source_refs: context.source_refs },
-        metadata: { source: "email_inbox", workflow_code: "PE03" },
+        title,
+        prompt: instructions,
+        context_snapshot: body.input_data?.context_snapshot || {},
+        metadata: {
+          source: "assistant",
+          workflow_code: "CREATOR01",
+          requested_format: body.input_data?.requested_format || (creationType === "spreadsheet" ? "xlsx" : "markdown"),
+          source_refs: body.input_data?.source_refs || [],
+        },
       }).select("id").single();
       if (creationError) throw creationError;
       creationId = creation.id;
-      body.input_data = { ...body.input_data, creation_id: creationId };
+      body.input_data = { ...body.input_data, creation_id: creationId, creation_type: creationType };
+    }
+
+    if (actionType === "analyze_case") {
+      if (!body.case_id) {
+        return Response.json({ error: "case_id es obligatorio para analizar un caso." },
+          { status: 422, headers: cors(req) });
+      }
+      const summarizeEmail = (email: Record<string, unknown>): Record<string, unknown> => ({
+        ...email,
+        body_text: typeof email.body_text === "string" ? email.body_text.slice(0, 4000) : null,
+      });
+      const [
+        { data: analysisCase, error: analysisCaseError },
+        { data: directEmails, error: emailsError },
+        { data: caseApprovals, error: approvalsError },
+        { data: caseFollowUps, error: followUpsError },
+        { data: caseDelegations, error: delegationsError },
+        { data: caseActions, error: actionsError },
+        { data: caseEvaluations, error: evaluationsError },
+        { data: caseConversation, error: conversationError },
+      ] = await Promise.all([
+        client.from("cases")
+          .select("id,case_number,title,description,status,priority,source,metadata,requires_approval,requires_human,created_at,updated_at,resolved_at,closed_at,contacts(name,company,email),departments(name),users!cases_assigned_to_fkey(full_name)")
+          .eq("id", body.case_id)
+          .eq("organization_id", profile.organization_id)
+          .maybeSingle(),
+        client.from("emails")
+          .select("id,case_id,thread_id,direction,subject,sender,recipients,received_at,sent_at,created_at,body_text")
+          .eq("organization_id", profile.organization_id)
+          .eq("case_id", body.case_id)
+          .order("received_at", { ascending: false })
+          .limit(20),
+        client.from("approvals")
+          .select("id,status,decision,comment,requested_at,responded_at")
+          .eq("organization_id", profile.organization_id)
+          .eq("case_id", body.case_id)
+          .order("requested_at", { ascending: false })
+          .limit(20),
+        client.from("follow_ups")
+          .select("id,status,reason,scheduled_for,completed_at,created_at")
+          .eq("organization_id", profile.organization_id)
+          .eq("case_id", body.case_id)
+          .order("scheduled_for", { ascending: false })
+          .limit(20),
+        client.from("delegations")
+          .select("id,assigned_to,assigned_by,department_id,reason,status,created_at,completed_at")
+          .eq("organization_id", profile.organization_id)
+          .eq("case_id", body.case_id)
+          .order("created_at", { ascending: false })
+          .limit(20),
+        client.from("actions")
+          .select("id,action_type,status,workflow_name,created_at,completed_at,output_data")
+          .eq("organization_id", profile.organization_id)
+          .eq("case_id", body.case_id)
+          .order("created_at", { ascending: false })
+          .limit(20),
+        client.from("evaluations")
+          .select("id,evaluation_type,decision,confidence,priority,requires_human,requires_approval,reasoning,model,created_at")
+          .eq("organization_id", profile.organization_id)
+          .eq("case_id", body.case_id)
+          .order("created_at", { ascending: false })
+          .limit(10),
+        client.from("conversations")
+          .select("id,title,status,updated_at")
+          .eq("organization_id", profile.organization_id)
+          .eq("case_id", body.case_id)
+          .order("updated_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      ]);
+      const contextError = [analysisCaseError, emailsError, approvalsError, followUpsError, delegationsError, actionsError, evaluationsError, conversationError].find(Boolean);
+      if (contextError) throw contextError;
+
+      const caseEmails = ((directEmails || []) as Array<Record<string, unknown>>)
+        .filter((email) => email?.id)
+        .map(summarizeEmail)
+        .sort((a, b) => +new Date(String(b.received_at || b.sent_at || b.created_at)) - +new Date(String(a.received_at || a.sent_at || a.created_at)));
+
+      let caseMessages: Array<Record<string, unknown>> = [];
+      if (caseConversation?.id) {
+        const { data: messages, error: messagesError } = await client
+          .from("messages")
+          .select("id,role,sender_type,content,created_at")
+          .eq("conversation_id", caseConversation.id)
+          .order("created_at", { ascending: false })
+          .limit(20);
+        if (messagesError) throw messagesError;
+        caseMessages = ((messages || []) as Array<Record<string, unknown>>).reverse();
+      }
+
+      body.input_data = {
+        ...body.input_data,
+        context: {
+          version: 1,
+          source_refs: { case_id: body.case_id, conversation_id: caseConversation?.id || null },
+          analyzed_at: new Date().toISOString(),
+          case: analysisCase,
+          emails: caseEmails,
+          approvals: caseApprovals || [],
+          follow_ups: caseFollowUps || [],
+          delegations: caseDelegations || [],
+          actions: caseActions || [],
+          evaluations: caseEvaluations || [],
+          conversation: caseConversation || null,
+          messages: caseMessages,
+        },
+      };
     }
 
     const { data: workflow, error: workflowError } = await admin
@@ -309,7 +507,7 @@ Deno.serve(async (req: Request) => {
       },
     });
 
-    if (actionType === "create_email_draft" && creationId) {
+    if (["create_email_draft", "create_artifact"].includes(actionType) && creationId) {
       const { error: creationExecutionError } = await admin.from("creations").update({ workflow_execution_id: executionId, status: "running" })
         .eq("id", creationId)
         .eq("organization_id", profile.organization_id);
@@ -443,7 +641,8 @@ Deno.serve(async (req: Request) => {
         .from("actions")
         .update({ status: "queued" })
         .eq("id", action.id)
-        .eq("organization_id", profile.organization_id);
+        .eq("organization_id", profile.organization_id)
+        .is("started_at", null);
       if (queuedActionError) throw queuedActionError;
       return Response.json({ action: { ...action, status: "queued" }, 
         workflow_execution_id: executionId, n8n: result }, 

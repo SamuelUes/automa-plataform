@@ -13,18 +13,16 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { CurrentUserProvider } from "@/components/providers/current-user-context";
 import { Logo } from "@/components/brand/logo";
 import { canAccessPath } from "@/lib/permissions";
-import { Bot, BriefcaseBusiness, ChevronRight, CircleHelp, FileText, Inbox, LayoutDashboard, LogOut, Menu, Moon, PanelLeft, Settings, Sun, Users, Workflow, Zap } from "lucide-react";
+import { Bot, BriefcaseBusiness, ChevronRight, CircleHelp, Inbox, Layers, LayoutDashboard, LogOut, Menu, Moon, PanelLeft, Settings, Sun, Workflow } from "lucide-react";
 import { useTheme } from "next-themes";
 
 const mainNav = [
   { href: "/dashboard", label: "Inicio", icon: LayoutDashboard },
   { href: "/cases", label: "Casos", icon: BriefcaseBusiness },
   { href: "/emails", label: "Correos", icon: Inbox },
-  { href: "/approvals", label: "Aprobaciones", icon: FileText },
 ];
 const operationsNav = [
-  { href: "/delegations", label: "Delegaciones", icon: Users },
-  { href: "/follow-ups", label: "Seguimientos", icon: Zap },
+  { href: "/operations", label: "Operaciones", icon: Layers },
   { href: "/assistant", label: "Conversaciones", icon: Bot },
   { href: "/automations", label: "Automatizaciones", icon: Workflow },
 ];
@@ -40,7 +38,7 @@ function NavContent({ collapsed, onNavigate, badges, role }: { collapsed: boolea
     <p className={cn("px-3 mb-2 font-mono text-[10px] uppercase tracking-[.16em] text-muted-foreground/65", collapsed && "sr-only")}>{title} </p>
     
     {visible.map(({ href, label, icon: Icon }) => {
-      const badge = badges && href === "/cases" ? badges.cases : badges && href === "/approvals" ? badges.approvals : undefined;
+      const badge = badges && href === "/cases" ? badges.cases : badges && href === "/operations" ? badges.approvals : undefined;
       const active = pathname === href || pathname.startsWith(href + "/"); 
     
     return (

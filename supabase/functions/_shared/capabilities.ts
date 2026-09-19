@@ -1,0 +1,152 @@
+export type CapabilityDefinition = {
+  capability: string;
+  workflow_code: string | null;
+  version: string;
+  input_schema: string;
+  output_schema: string;
+  read_only: boolean;
+  mutates_data: boolean;
+  requires_confirmation: boolean;
+  requires_authority: boolean;
+  requires_fresh_context: boolean;
+  supports_attachments: boolean;
+  max_attempts: number;
+  timeout_seconds: number;
+  retry_policy: "safe_retry" | "verify_before_retry" | "non_retryable";
+  allowed_channels: Array<"dashboard" | "whatsapp">;
+};
+
+export const capabilityRegistry: Record<string, CapabilityDefinition> = {
+  direct_response: { 
+      capability: "direct_response", 
+      workflow_code: null, 
+      version: "1", 
+      input_schema: "assistant.request.v2", 
+      output_schema: "assistant.response.v2", 
+      read_only: true, 
+      mutates_data: false, 
+      requires_confirmation: false, 
+      requires_authority: false, 
+      requires_fresh_context: false, 
+      supports_attachments: true, 
+      max_attempts: 1, 
+      timeout_seconds: 30, 
+      retry_policy: "safe_retry", 
+      allowed_channels: ["dashboard", "whatsapp"] 
+  },
+  document_analysis: { 
+      capability: "document_analysis", 
+      workflow_code: "DOC_ANALYSIS01", 
+      version: "1", 
+      input_schema: "document_analysis.v1", 
+      output_schema: "document_analysis_result.v1", 
+      read_only: true, 
+      mutates_data: true, 
+      requires_confirmation: false, 
+      requires_authority: false, 
+      requires_fresh_context: false, 
+      supports_attachments: true, 
+      max_attempts: 2, 
+      timeout_seconds: 300, 
+      retry_policy: "safe_retry", 
+      allowed_channels: ["dashboard", "whatsapp"] 
+  },
+  document_creation: { 
+      capability: "document_creation", 
+      workflow_code: "CREATOR01", 
+      version: "1", 
+      input_schema: "creation.v1", 
+      output_schema: "creation_result.v1", 
+      read_only: false, 
+      mutates_data: true, 
+      requires_confirmation: false, 
+      requires_authority: false, 
+      requires_fresh_context: true, 
+      supports_attachments: true, 
+      max_attempts: 2, 
+      timeout_seconds: 300, 
+      retry_policy: "verify_before_retry", 
+      allowed_channels: ["dashboard", "whatsapp"] 
+  },
+  email_draft: { 
+      capability: "email_draft", 
+      workflow_code: "PE03", 
+      version: "1", 
+      input_schema: "email_draft.v1", 
+      output_schema: "email_draft_result.v1", 
+      read_only: false, 
+      mutates_data: true, 
+      requires_confirmation: false, 
+      requires_authority: true, 
+      requires_fresh_context: true, 
+      supports_attachments: false, 
+      max_attempts: 2, 
+      timeout_seconds: 180, 
+      retry_policy: "verify_before_retry", 
+      allowed_channels: ["dashboard", "whatsapp"] 
+  },
+  command: { 
+      capability: "command", 
+      workflow_code: "COMMAND01", 
+      version: "1", 
+      input_schema: "workflow.task.v1", 
+      output_schema: "command.result.v1", 
+      read_only: false, 
+      mutates_data: true, 
+      requires_confirmation: true, 
+      requires_authority: true, 
+      requires_fresh_context: true, 
+      supports_attachments: false, 
+      max_attempts: 2, 
+      timeout_seconds: 180, 
+      retry_policy: "verify_before_retry", 
+      allowed_channels: ["dashboard", "whatsapp"] 
+  },
+  case_analysis: { 
+      capability: "case_analysis", 
+      workflow_code: "PE02", 
+      version: "1", 
+      input_schema: "case_analysis.v1", 
+      output_schema: "case_analysis_result.v1", 
+      read_only: true, 
+      mutates_data: true, 
+      requires_confirmation: false, 
+      requires_authority: false, 
+      requires_fresh_context: true, 
+      supports_attachments: false, 
+      max_attempts: 2, 
+      timeout_seconds: 300, 
+      retry_policy: "safe_retry", 
+      allowed_channels: ["dashboard", "whatsapp"] 
+  },
+};
+
+export const registeredWorkflowCodes = new Set([
+  "PE01", 
+  "PE02",
+  "PE03", 
+  "PE04", 
+  "PE05", 
+  "PE06", 
+  "PE07", 
+  "PE09", 
+  "PE10", 
+  "PE11", 
+  "PE12", 
+  "COMMAND01", 
+  "CREATOR01", 
+  "DOC_ANALYSIS01",
+]);
+
+export function isRegisteredWorkflowCode(value: unknown) {
+  return typeof value === "string" && registeredWorkflowCodes.has(value);
+}
+
+export function getCapability(capability: unknown) {
+  return typeof capability === "string" ? capabilityRegistry[capability] || null : null;
+}
+
+export function getCapabilityByWorkflow(workflowCode: unknown) {
+  if (typeof workflowCode !== "string") return null;
+  return Object.values(capabilityRegistry).find((definition) => definition.workflow_code === workflowCode) || null;
+}

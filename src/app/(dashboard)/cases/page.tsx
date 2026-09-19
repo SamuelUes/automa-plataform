@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { demoCases, type DemoCase } from "@/lib/demo-data";
 import { formatRelativeTime } from "@/lib/utils";
 import { isDemoId } from "@/components/dashboard/action-feedback";
-import { CaseForm, type CaseFormValues } from "@/components/dashboard/case-form";
+import { CaseForm, type CaseEmailOption, type CaseFormValues } from "@/components/dashboard/case-form";
 import { OperationDialog, OperationDialogContent, OperationDialogDescription, OperationDialogHeader, OperationDialogTitle } from "@/components/dashboard/operation-dialog";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,19 @@ type CaseRow = DemoCase & {
 };
 const demoMode = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
 
+function getSenderDetails(value: unknown): { name: string | null; email: string | null } {
+  const sender = typeof value === "string" ? (() => {
+    try { return JSON.parse(value) as unknown; } catch { return value; }
+  })() : value;
+  if (typeof sender === "string") return { name: sender.includes("@") ? null : sender, email: sender.includes("@") ? sender : null };
+  if (!sender || typeof sender !== "object") return { name: null, email: null };
+  const data = sender as { name?: unknown; email?: unknown };
+  return {
+    name: typeof data.name === "string" ? data.name : null,
+    email: typeof data.email === "string" ? data.email : null,
+  };
+}
+
 export default function CasesPage() {
   const [cases, setCases] = useState<DemoCase[]>(demoMode ? demoCases : []);
   const [view, setView] = useState<"table" | "kanban">("table");
@@ -32,6 +45,7 @@ export default function CasesPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [caseDialogOpen, setCaseDialogOpen] = useState(false);
+  const [emailOptions, setEmailOptions] = useState<CaseEmailOption[]>([]);
   const [saving, setSaving] = useState(false);
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   const [requiresApproval, setRequiresApproval] = useState("all");
@@ -49,6 +63,33 @@ export default function CasesPage() {
       setLoading(false); 
     })(); 
   }, []);
+
+  useEffect(() => {
+    if (!caseDialogOpen || demoMode) return;
+    (async () => {
+      const { data, error } = await (createClient() as any)
+        .from("emails")
+        .select("id,subject,sender,case_id,received_at,direction")
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (error) {
+        toast.error("No se pudieron cargar los correos.");
+        return;
+      }
+      setEmailOptions((data || []).map((email: { id: string; subject: string | null; sender: unknown; case_id: string | null; received_at: string | null; direction: "inbound" | "outbound" | null }) => {
+        const sender = getSenderDetails(email.sender);
+        return {
+          id: email.id,
+          subject: email.subject,
+          senderName: sender.name,
+          senderEmail: sender.email,
+          receivedAt: email.received_at,
+          direction: email.direction,
+          caseId: email.case_id,
+        };
+      }));
+    })();
+  }, [caseDialogOpen]);
   
   const filtered = useMemo(() => cases.filter((item) => (!search || `${item.title} ${item.case_number} ${item.client} ${item.company}`.toLowerCase().includes(search.toLowerCase())) && (priority === "all" || item.priority === priority) && (status === "all" || item.status === status) && (requiresApproval === "all" || String(item.requires_approval) === requiresApproval) && (requiresHuman === "all" || String(item.requires_human) === requiresHuman)), [cases, search, priority, status, requiresApproval, requiresHuman]);
   async function createCase(values: CaseFormValues) {
@@ -77,14 +118,18 @@ export default function CasesPage() {
       if (!user) throw new Error("Sesión no disponible.");
       const { data: profile, error: profileError } = await (client as any).from("users").select("organization_id").eq("id", user.id).single();
       if (profileError || !profile?.organization_id) throw profileError || new Error("No se encontró la organización.");
-      const { error } = await (client as any).from("cases").insert({
+      const { data: createdCase, error } = await (client as any).from("cases").insert({
         organization_id: profile.organization_id,
         title: values.title,
         description: values.description || null,
         priority: values.priority
       }).select("id").single();
       if (error) throw error;
-      setCaseDialogOpen(false); toast.success("Caso creado.");
+      if (createdCase?.id && values.emailIds.length > 0) {
+        const { error: linkError } = await (client as any).from("emails").update({ case_id: createdCase.id }).in("id", values.emailIds);
+        if (linkError) throw linkError;
+      }
+      setCaseDialogOpen(false); toast.success(values.emailIds.length > 0 ? "Caso creado y correos enlazados." : "Caso creado.");
       const { data } = await createClient().from("cases").select("id,case_number,title,description,status,priority,updated_at,created_at,requires_approval,requires_human").order("updated_at", { ascending: false }).limit(100);
       if (data?.length) setCases(data.map((entry) => Object.assign({}, entry, { 
         client: "Cliente", 
@@ -112,7 +157,7 @@ export default function CasesPage() {
           <OperationDialogTitle>Nuevo caso</OperationDialogTitle>
           <OperationDialogDescription>Registra una solicitud para iniciar su gestión.</OperationDialogDescription>
         </OperationDialogHeader>
-        <CaseForm onSubmit={createCase} onCancel={() => setCaseDialogOpen(false)} submitting={saving} />
+        <CaseForm onSubmit={createCase} onCancel={() => setCaseDialogOpen(false)} submitting={saving} emailOptions={emailOptions} />
       </OperationDialogContent>
     </OperationDialog>
 

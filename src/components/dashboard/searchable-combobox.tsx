@@ -15,6 +15,7 @@ type SearchableComboboxProps = {
   placeholder: string;
   emptyMessage?: string;
   disabled?: boolean;
+  initialOption?: Option | null;
   "aria-label"?: string;
 };
 
@@ -25,12 +26,13 @@ export function SearchableCombobox({
   placeholder,
   emptyMessage = "No se encontraron resultados.",
   disabled,
+  initialOption = null,
   "aria-label": ariaLabel,
 }: SearchableComboboxProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [options, setOptions] = useState<Option[]>([]);
-  const [selected, setSelected] = useState<Option | null>(null);
+  const [selected, setSelected] = useState<Option | null>(initialOption);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
 

@@ -1,4 +1,6 @@
-import { normalizeOrchestrationCalls, normalizePe08ActionRequest } from "./index.ts";
+declare const Deno: { test(name: string, fn: () => void | Promise<void>): void };
+
+import { normalizeOrchestrationCalls, normalizeOrchestrationPlan, normalizePe08ActionRequest } from "./index.ts";
 
 function assertThrows(action: () => unknown, message: string) {
   try {
@@ -51,6 +53,35 @@ Deno.test("PE08 action requests remain mapped to existing operational workflows"
   }
 
   assertThrows(() => normalizePe08ActionRequest({ action_type: "delete_everything", input_data: { reference: "value" } }), "ACTION_NOT_ALLOWED");
+});
+
+Deno.test("normalizeOrchestrationPlan assigns stable task idempotency keys and preserves dependencies", () => {
+  const tasks = normalizeOrchestrationPlan({
+    plan_id: "plan-1",
+    tasks: [
+      { task_id: "cases", workflow_code: "PE09", input_data: { query: "all" } },
+      { task_id: "document", workflow_code: "CREATOR01", input_data: { creation_type: "document" }, depends_on: ["cases"], execution_mode: "after_dependencies" },
+    ],
+  }, "parent-1");
+
+  if (tasks.length !== 2) throw new Error("tasks were not normalized");
+  if (tasks[1].depends_on?.[0] !== "cases") throw new Error("dependency was not preserved");
+  if (tasks[1].execution_mode !== "after_dependencies") throw new Error("execution mode was not preserved");
+  if (tasks[0].idempotency_key !== "orchestration:parent-1:plan-1:cases:PE09") throw new Error("task idempotency key is unstable");
+});
+
+Deno.test("normalizeOrchestrationPlan rejects unknown dependencies and cycles", () => {
+  assertThrows(() => normalizeOrchestrationPlan({
+    plan_id: "plan-1",
+    tasks: [{ task_id: "document", workflow_code: "CREATOR01", input_data: { creation_type: "document" }, depends_on: ["missing"] }],
+  }, "parent-1"), "UNKNOWN_ORCHESTRATION_DEPENDENCY_document");
+  assertThrows(() => normalizeOrchestrationPlan({
+    plan_id: "plan-1",
+    tasks: [
+      { task_id: "a", workflow_code: "PE09", input_data: { query: "a" }, depends_on: ["b"] },
+      { task_id: "b", workflow_code: "PE09", input_data: { query: "b" }, depends_on: ["a"] },
+    ],
+  }, "parent-1"), "ORCHESTRATION_DEPENDENCY_CYCLE");
 });
 
 Deno.test("PE08 sensitive action mapping does not authorize the action", () => {

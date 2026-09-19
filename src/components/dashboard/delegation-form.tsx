@@ -8,12 +8,13 @@ import { createClient } from "@/lib/supabase/client";
 
 const schema = z.object({ case_id: z.string().trim().min(1, "El caso es obligatorio"), assigned_to: z.string().trim().min(1, "El responsable es obligatorio"), department_id: z.string().trim().optional(), reason: z.string().trim().max(2000).optional() });
 export type DelegationFormValues = z.infer<typeof schema>;
-export function DelegationForm({ onSubmit, onCancel, submitting = false }: { onSubmit: (values: DelegationFormValues) => Promise<void> | void; onCancel: () => void; submitting?: boolean }) {
-  const [values, setValues] = useState<DelegationFormValues>({ 
-    case_id: "", 
-    assigned_to: "", 
-    department_id: "", 
-    reason: "" 
+export function DelegationForm({ onSubmit, onCancel, submitting = false, defaultValues }: { onSubmit: (values: DelegationFormValues) => Promise<void> | void; onCancel: () => void; submitting?: boolean; defaultValues?: Partial<DelegationFormValues> }) {
+  const [values, setValues] = useState<DelegationFormValues>({
+    case_id: "",
+    assigned_to: "",
+    department_id: "",
+    reason: "",
+    ...defaultValues,
   });
   
   const [error, setError] = useState<string | null>(null);

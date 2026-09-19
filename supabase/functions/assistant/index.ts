@@ -24,6 +24,8 @@ export type AssistantEnvelopeInput = {
     deadline: string;
     last_activity_at: string;
   };
+  analysisIds?: string[];
+  analysisFiles?: Array<{ id: string; name: string; size?: number; mime_type?: string }>;
 };
 
 export function buildAssistantEnvelope({
@@ -34,7 +36,13 @@ export function buildAssistantEnvelope({
   caseId = null,
   requestId,
   activity,
+  analysisIds = [],
+  analysisFiles = [],
 }: AssistantEnvelopeInput) {
+  const hasAttachmentAnalysisIntent = analysisIds.length > 0 && /\b(analiza|analizar|analisis|resum|resume|extrae|extraer|interpreta|interpretar|revisa|revisar)\b/i.test(content);
+  const intentHint = hasAttachmentAnalysisIntent
+    ? { capability: "document_analysis", workflow_code: "DOC_ANALYSIS01", source: "attachment_precedence" }
+    : null;
   return {
     event_type: "assistant_command",
     workflow_code: "PE08",
@@ -63,6 +71,10 @@ export function buildAssistantEnvelope({
       inactivity_generation: activity.generation,
       inactivity_deadline_at: activity.deadline,
       last_activity_at: activity.last_activity_at,
+      analysis_ids: analysisIds,
+      analysis_files: analysisFiles,
+      intent_hint: intentHint,
+      current_request_only: true,
     },
   };
 }
@@ -82,13 +94,21 @@ Deno.serve(async (req: Request) => {
       { status: 429, headers: cors(req) });
 
     const parsed = assistantInputSchema.safeParse(body);
-    if (!parsed.success) return Response.json({ error: "El mensaje no es válido" }, 
+    if (!parsed.success) return Response.json({ error: "El mensaje no es válido", details: parsed.error.flatten() }, 
       { status: 422, headers: cors(req) });
 
-    const { content, case_id: caseId } = parsed.data;
+    const { content, case_id: caseId, analysis_ids: analysisIds, analysis_files: analysisFiles } = parsed.data;
     const { data: profile } = await client.from("users").select("organization_id").eq("id", user.id).single();
     if (!profile) return Response.json({ error: "Usuario sin organización" }, 
       { status: 403, headers: cors(req) });
+
+    if (analysisIds.length) {
+      const { data: analyses, error: analysisError } = await client.from("document_analyses").select("id,processing_status").in("id", analysisIds) as { data: Array<{ id: string; processing_status: string }> | null; error: unknown };
+      const reusableStatuses = ["uploaded", "queued", "extracting", "analyzing", "completed"];
+      if (analysisError || !analyses || analyses.length !== analysisIds.length || analyses.some((analysis: { id: string; processing_status: string }) => !reusableStatuses.includes(analysis.processing_status))) {
+        return Response.json({ error: "Uno o más archivos no están disponibles para análisis", details: { analysis_error: analysisError instanceof Error ? analysisError.message : analysisError, analyses: analyses || [], requested_ids: analysisIds } }, { status: 422, headers: cors(req) });
+      }
+    }
 
     const admin = adminClient();
     let conversationId = body.conversation_id as string | null;
@@ -113,6 +133,33 @@ Deno.serve(async (req: Request) => {
       timer_minutes: 2,
     });
     const requestId = crypto.randomUUID();
+    let parentRequestId: string | null = null;
+    let parentPlanId: string | null = null;
+    try {
+      const parsedContent = JSON.parse(content) as Record<string, unknown>;
+      parentRequestId = typeof parsedContent.parent_request_id === "string" ? parsedContent.parent_request_id : null;
+      parentPlanId = typeof parsedContent.parent_plan_id === "string" ? parsedContent.parent_plan_id : null;
+    } catch {
+      // Natural-language turns do not have a parent form request.
+    }
+    const { error: requestError } = await admin.from("assistant_requests").insert({
+      request_id: requestId,
+      organization_id: profile.organization_id,
+      user_id: user.id,
+      conversation_id: conversationId,
+      source_channel: "dashboard",
+      parent_request_id: parentRequestId,
+      parent_plan_id: parentPlanId,
+      parent_workflow_execution_id: null,
+      intent_kind: null,
+      route: null,
+      status: "received",
+      input_summary: content.slice(0, 1000),
+      analysis_refs: analysisFiles,
+      runtime_version: "2.0",
+      idempotency_key: `assistant-request:${conversationId}:${requestId}`,
+    });
+    if (requestError) throw requestError;
     const envelope = buildAssistantEnvelope({
       content,
       organizationId: profile.organization_id,
@@ -126,8 +173,35 @@ Deno.serve(async (req: Request) => {
         deadline: activity.deadline,
         last_activity_at: activity.conversation.last_activity_at,
       },
+      analysisIds,
+      analysisFiles,
     });
     const executionId = await createExecution(admin, envelope);
+    const { data: sourceMessage, error: sourceMessageError } = await admin.from("messages").insert({
+      conversation_id: conversationId,
+      request_id: requestId,
+      workflow_execution_id: executionId,
+      user_id: user.id,
+      sender_type: "human",
+      role: "user",
+      channel: "dashboard",
+      content,
+      content_json: { version: 1, status: "received", request_id: requestId, content },
+      metadata: {
+        source: "dashboard",
+        request_id: requestId,
+        document_attachments: analysisFiles,
+      },
+    }).select("id").single();
+    if (sourceMessageError) throw sourceMessageError;
+    envelope.source_message_id = sourceMessage.id;
+    await admin.from("workflow_executions").update({ source_message_id: sourceMessage.id }).eq("id", executionId);
+    await admin.from("assistant_requests").update({ 
+      source_message_id: sourceMessage.id, 
+      parent_workflow_execution_id: executionId, 
+      status: "classifying", 
+      updated_at: new Date().toISOString() 
+    }).eq("request_id", requestId).eq("organization_id", profile.organization_id);
     await recordAssistantProgress(admin, {
       organization_id: profile.organization_id,
       conversation_id: conversationId,
@@ -147,7 +221,9 @@ Deno.serve(async (req: Request) => {
         n8n: n8nResponse 
       }, { status: 202, headers: cors(req) });
     } catch (error) {
-      await admin.from("workflow_executions").update({ status: "failed", error_data: { code: error instanceof Error ? error.message : "WORKFLOW_FAILED" }, finished_at: new Date().toISOString() }).eq("id", executionId);
+      const errorData = { code: error instanceof Error ? error.message : "WORKFLOW_FAILED" };
+      await admin.from("workflow_executions").update({ status: "failed", error_data: errorData, finished_at: new Date().toISOString() }).eq("id", executionId);
+      await admin.from("assistant_requests").update({ status: "failed", error_data: errorData, completed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("request_id", requestId).eq("organization_id", profile.organization_id);
       return Response.json({ 
         conversation_id: conversationId, 
         workflow_execution_id: executionId, 

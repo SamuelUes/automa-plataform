@@ -17,6 +17,7 @@ import {
   persistPendingIntent,
 } from "../_shared/integration.ts";
 import { triggerWorkflow } from "../_shared/n8n/client.ts";
+import { assertPlanTransition, assertRequestTransition, assertTaskTransition, type PlanStatus, type RequestStatus, type TaskStatus } from "../_shared/runtime-state.ts";
 import {
   mergeContextSnapshot,
   normalizeContextRefs,
@@ -29,7 +30,9 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
 
   const expectedSecret = Deno.env.get("N8N_WEBHOOK_SECRET");
-  if (!expectedSecret || req.headers.get("x-n8n-webhook-secret") !== expectedSecret) {
+  const ingressSecret = Deno.env.get("N8N_INGRESS_SECRET");
+  const suppliedSecret = req.headers.get("x-n8n-webhook-secret") || req.headers.get("x-prologistica-secret");
+  if ((!expectedSecret || suppliedSecret !== expectedSecret) && (!ingressSecret || suppliedSecret !== ingressSecret)) {
     return Response.json({ error: "Webhook no autorizado" }, 
       { status: 401, headers: cors(req) });
   }
@@ -73,7 +76,11 @@ Deno.serve(async (req: Request) => {
       executionError = fallback.error;
     }
     if (executionError) throw executionError;
-    const executionOrganizationId = execution?.input_data?.organization_id;
+    let executionOrganizationId = execution?.input_data?.organization_id || execution?.input_data?.input_data?.organization_id || null;
+    if (!executionOrganizationId && execution?.parent_workflow_execution_id) {
+      const { data: parentExecution } = await admin.from("workflow_executions").select("input_data").eq("id", execution.parent_workflow_execution_id).maybeSingle();
+      executionOrganizationId = parentExecution?.input_data?.organization_id || parentExecution?.input_data?.input_data?.organization_id || null;
+    }
     if (!execution || execution.workflow_code !== body.workflow_code || executionOrganizationId !== body.organization_id) {
       return Response.json({ error: "Ejecución o workflow no encontrado" }, { 
         status: 404, 
@@ -124,6 +131,10 @@ Deno.serve(async (req: Request) => {
         output_json: outputData,
         provider: typeof outputData.provider === "string" ? outputData.provider : null,
         model: typeof outputData.model === "string" ? outputData.model : null,
+        ...(typeof outputData.storage_path === "string" ? { storage_path: outputData.storage_path } : {}),
+        ...(typeof outputData.mime_type === "string" ? { mime_type: outputData.mime_type } : {}),
+        ...(typeof outputData.byte_size === "number" ? { byte_size: outputData.byte_size } : {}),
+        ...(typeof outputData.checksum === "string" ? { checksum: outputData.checksum } : {}),
         error_data: errorData,
         completed_at: ["success", "failed", "cancelled"].includes(status) ? new Date().toISOString() : null,
       }).eq("id", creationId).eq("organization_id", body.organization_id);
@@ -151,16 +162,19 @@ Deno.serve(async (req: Request) => {
     if (updateError) throw updateError;
 
     if (execution.action_id) {
+      const actionDecision = outputData.decision && typeof outputData.decision === "object"
+        ? outputData.decision as Record<string, unknown>
+        : outputData;
       const actionStatus = status === "failed"
         ? "failed"
         : status === "cancelled"
           ? "cancelled"
           : body.workflow_code === "PE02" || body.workflow_code === "PE06"
-            ? outputData.requires_approval
+            ? actionDecision.requires_approval === true
               ? "pending"
-              : outputData.authorized === false
+              : actionDecision.authorized === false
                 ? "failed"
-                : "queued"
+                : status === "success" ? "completed" : "queued"
             : status === "success" ? "completed" : "running";
       const { error } = await admin
         .from("actions")
@@ -177,13 +191,43 @@ Deno.serve(async (req: Request) => {
       if (error) throw error;
     }
 
-    const responseContent = typeof outputData.response === "string" ? outputData.response : null;
-    const conversationId = execution.input_data?.conversation_id;
-    const requestId = execution.input_data?.request_id || null;
+    let responseContent = typeof outputData.response === "string" ? outputData.response : null;
+    const conversationId = execution.input_data?.conversation_id || execution.input_data?.input_data?.conversation_id || body.conversation_id || null;
+    const requestId = execution.input_data?.request_id || execution.input_data?.input_data?.request_id || body.request_id || null;
     const inputData = executionInput;
     const inputPayload = nestedPayload;
+    const requestPlanId = typeof execution.input_data?.plan_id === "string" ? execution.input_data.plan_id : typeof inputData.plan_id === "string" ? inputData.plan_id : null;
+    const requestTaskId = typeof execution.input_data?.task_id === "string" ? execution.input_data.task_id : typeof inputData.task_id === "string" ? inputData.task_id : null;
     const inputContent = typeof (inputData.content || inputPayload.content) === "string" ? String(inputData.content || inputPayload.content) : null;
-    const sourceChannel = inputData.source_channel === "whatsapp" || inputData.channel === "whatsapp"
+    const requestDecision = outputData.decision && typeof outputData.decision === "object" ? outputData.decision as Record<string, unknown> : null;
+    if (requestId && body.workflow_code === "PE08") {
+      const requestStatus: RequestStatus = status === "success" ? "completed" : status === "cancelled" ? "cancelled" : status === "failed" ? "failed" : "executing";
+      const { data: currentRequest, error: currentRequestError } = await admin.from("assistant_requests").select("status").eq("request_id", requestId).eq("organization_id", body.organization_id).maybeSingle();
+      if (currentRequestError) throw currentRequestError;
+      if (currentRequest?.status) assertRequestTransition(currentRequest.status as RequestStatus, requestStatus);
+      await admin.from("assistant_requests").update({
+        status: requestStatus,
+        intent_kind: typeof outputData.intent_kind === "string" ? outputData.intent_kind : null,
+        route: typeof requestDecision?.route === "string" ? requestDecision.route : null,
+        plan_id: typeof outputData.plan_id === "string" ? outputData.plan_id : typeof outputData.orchestration_plan?.plan_id === "string" ? outputData.orchestration_plan.plan_id : null,
+        error_data: errorData,
+        completed_at: ["completed", "failed", "cancelled"].includes(requestStatus) ? new Date().toISOString() : null,
+        updated_at: new Date().toISOString(),
+      }).eq("request_id", requestId).eq("organization_id", body.organization_id);
+    }
+    if (body.workflow_code === "CREATOR01" && creationId && !responseContent) {
+      const kind = outputData.kind === "spreadsheet" ? "hoja de cálculo" : "documento";
+      responseContent = `Preparé tu ${kind}: ${typeof outputData.title === "string" ? outputData.title : "sin título"}.`;
+    }
+    if (body.workflow_code === "COMMAND01" && !responseContent) {
+      const caseData = outputData.case && typeof outputData.case === "object" ? outputData.case as Record<string, unknown> : null;
+      const linked = Array.isArray(outputData.linked) ? outputData.linked.length : Array.isArray(outputData.email_ids) ? outputData.email_ids.length : 0;
+      if (caseData) responseContent = `Creé el caso ${caseData.case_number ? `#${caseData.case_number}` : ""} ${String(caseData.title || "")} y quedó disponible para continuar.`.trim();
+      else if (linked) responseContent = `Enlacé ${linked} correo${linked === 1 ? "" : "s"} al caso.`;
+      else if (outputData.dispatch && typeof outputData.dispatch === "object") responseContent = "Preparé la solicitud de borrador y la envié a PE03 para generar la respuesta.";
+    }
+    const creationRefs = creationId ? [{ creation_id: creationId, creation_type: outputData.creation_type || outputData.kind || null }] : [];
+    const sourceChannel = inputData.source_channel === "whatsapp" || inputData.channel === "whatsapp" || body.source_channel === "whatsapp"
       ? "whatsapp"
       : "dashboard";
     if (body.workflow_code === "PE08" && conversationId) {
@@ -219,7 +263,105 @@ Deno.serve(async (req: Request) => {
         metadata: { workflow_code: body.workflow_code, output_data: outputData },
       });
     }
-    if (["success", "failed"].includes(status) && execution.parent_workflow_execution_id) {
+    const orchestrationTaskId = typeof execution.input_data?.task_id === "string" ? execution.input_data.task_id : null;
+    const orchestrationPlanId = typeof execution.input_data?.plan_id === "string" ? execution.input_data.plan_id : null;
+    if (orchestrationTaskId && orchestrationPlanId && execution.parent_workflow_execution_id) {
+      const taskStatus: TaskStatus = status === "success" ? "completed" : status === "cancelled" ? "cancelled" : "failed";
+      const { data: currentTask, error: currentTaskError } = await admin.from("assistant_orchestration_tasks").select("status").eq("organization_id", body.organization_id).eq("plan_id", orchestrationPlanId).eq("task_id", orchestrationTaskId).maybeSingle();
+      if (currentTaskError) throw currentTaskError;
+      if (currentTask?.status) assertTaskTransition(currentTask.status as TaskStatus, taskStatus);
+      const { data: task, error: taskError } = await admin.from("assistant_orchestration_tasks")
+        .update({ status: taskStatus, result_data: outputData, error_data: errorData, completed_at: terminalStatuses.includes(status) ? new Date().toISOString() : null, updated_at: new Date().toISOString() })
+        .eq("organization_id", body.organization_id)
+        .eq("plan_id", orchestrationPlanId)
+        .eq("task_id", orchestrationTaskId)
+        .select("id,depends_on,conversation_id,parent_workflow_execution_id,plan_record_id")
+        .maybeSingle();
+      if (taskError) throw taskError;
+      if (task && taskStatus === "completed") {
+        const { data: waitingTasks, error: waitingError } = await admin.from("assistant_orchestration_tasks")
+          .select("id,task_id,plan_id,workflow_code,action_type,input_data,depends_on,status,tool_call_id")
+          .eq("organization_id", body.organization_id)
+          .eq("parent_workflow_execution_id", execution.parent_workflow_execution_id)
+          .eq("status", "planned");
+        if (waitingError) throw waitingError;
+        for (const waitingTask of waitingTasks || []) {
+          const dependencies = Array.isArray(waitingTask.depends_on) ? waitingTask.depends_on as string[] : [];
+          if (!dependencies.includes(orchestrationTaskId)) continue;
+          const { data: dependencyRows, error: dependencyError } = await admin.from("assistant_orchestration_tasks")
+            .select("task_id,status,result_data")
+            .eq("organization_id", body.organization_id)
+            .eq("plan_id", orchestrationPlanId)
+            .in("task_id", dependencies);
+          if (dependencyError) throw dependencyError;
+          if (!dependencyRows?.every((dependency: { status?: string }) => dependency.status === "completed")) continue;
+          const dependencyContext = (dependencyRows || []).reduce((context: Record<string, unknown>, dependency: { result_data?: unknown }) => {
+            const result = dependency.result_data && typeof dependency.result_data === "object" && !Array.isArray(dependency.result_data) ? dependency.result_data as Record<string, unknown> : {};
+            const caseData = result.case && typeof result.case === "object" && !Array.isArray(result.case) ? result.case as Record<string, unknown> : {};
+            const emails = Array.isArray(result.emails) ? result.emails : [];
+            return {
+              ...context,
+              ...result,
+              ...(caseData.id ? { case_id: caseData.id } : {}),
+              ...(emails.length ? { email_ids: emails.map((email) => email && typeof email === "object" && "id" in email ? (email as { id: string }).id : null).filter((id): id is string => typeof id === "string") } : {}),
+            };
+          }, {});
+          const resolvedCaseId = typeof waitingTask.input_data?.case_id === "string" ? waitingTask.input_data.case_id : typeof dependencyContext.case_id === "string" ? dependencyContext.case_id : execution.case_id || null;
+          const resolvedEmailIds = Array.isArray(waitingTask.input_data?.email_ids) ? waitingTask.input_data.email_ids : Array.isArray(dependencyContext.email_ids) ? dependencyContext.email_ids : [];
+          const childPayload = {
+            event_type: "orchestrated_command",
+            workflow_code: waitingTask.workflow_code,
+            request_id: crypto.randomUUID(),
+            correlation_id: execution.input_data?.conversation_id || execution.parent_workflow_execution_id,
+            idempotency_key: `orchestration:${execution.parent_workflow_execution_id}:${waitingTask.plan_id}:${waitingTask.task_id}:${waitingTask.workflow_code}`,
+            organization_id: body.organization_id,
+            user_id: execution.input_data?.user_id || null,
+            case_id: resolvedCaseId,
+            conversation_id: waitingTask.conversation_id,
+            parent_workflow_execution_id: execution.parent_workflow_execution_id,
+            orchestration_id: orchestrationPlanId,
+            plan_id: waitingTask.plan_id,
+            task_id: waitingTask.task_id,
+            tool_call_id: waitingTask.tool_call_id || null,
+            source_channel: body.workflow_code === "PE08" ? "dashboard" : execution.input_data?.source_channel || "dashboard",
+            input_data: { ...(execution.input_data?.input_data || {}), ...dependencyContext, ...(waitingTask.input_data || {}), case_id: resolvedCaseId, email_ids: resolvedEmailIds, plan_id: waitingTask.plan_id, task_id: waitingTask.task_id, orchestration: { parent_workflow_execution_id: execution.parent_workflow_execution_id, plan_id: waitingTask.plan_id, task_id: waitingTask.task_id, depends_on: dependencies, dependency_context: dependencyContext } },
+          };
+          const childExecutionId = await createExecution(admin, childPayload);
+          await admin.from("assistant_orchestration_tasks").update({ status: "running", started_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", waitingTask.id);
+          await triggerWorkflow({ ...childPayload, workflow_execution_id: childExecutionId, action_type: waitingTask.action_type || "orchestrated_command" });
+        }
+        const { data: planTasks, error: planTasksError } = await admin.from("assistant_orchestration_tasks")
+          .select("task_id,status,workflow_code,result_data,error_data")
+          .eq("organization_id", body.organization_id)
+          .eq("parent_workflow_execution_id", execution.parent_workflow_execution_id)
+          .eq("plan_id", orchestrationPlanId);
+        if (planTasksError) throw planTasksError;
+        const planComplete = Boolean(planTasks?.length) && planTasks.every((planTask: { status: string }) => ["completed", "failed", "cancelled", "blocked"].includes(planTask.status));
+        const planResultStatus = planTasks?.some((planTask: { status: string }) => ["failed", "cancelled", "blocked"].includes(planTask.status)) ? "partial" : "completed";
+        if (planComplete) {
+          const { data: planRecord } = task?.plan_record_id
+            ? await admin.from("assistant_orchestration_plans").select("id,status").eq("id", task.plan_record_id).eq("organization_id", body.organization_id).maybeSingle()
+            : { data: null };
+          if (planRecord) {
+            assertPlanTransition(planRecord.status as PlanStatus, planResultStatus as PlanStatus);
+            await admin.from("assistant_orchestration_plans").update({ status: planResultStatus, result_summary: { plan_id: orchestrationPlanId, task_results: planTasks }, completed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", planRecord.id).eq("organization_id", body.organization_id);
+          }
+        }
+        if (planComplete) {
+          const aggregateKey = `orchestration-plan-complete:${execution.parent_workflow_execution_id}:${orchestrationPlanId}`;
+          const { data: aggregateEvent } = await admin.from("workflow_events").select("id").eq("organization_id", body.organization_id).eq("idempotency_key", aggregateKey).maybeSingle();
+          if (!aggregateEvent) {
+            const { data: parent } = await admin.from("workflow_executions").select("id,workflow_code,input_data").eq("id", execution.parent_workflow_execution_id).maybeSingle();
+            if (parent?.workflow_code === "PE08") {
+              const parentInput = parent.input_data?.input_data && typeof parent.input_data.input_data === "object" ? parent.input_data.input_data as Record<string, unknown> : {};
+              await admin.from("workflow_events").insert({ organization_id: body.organization_id, workflow_execution_id: execution.parent_workflow_execution_id, event_type: "orchestration.plan_completed", event_data: { plan_id: orchestrationPlanId }, idempotency_key: aggregateKey });
+              await triggerWorkflow({ organization_id: body.organization_id, user_id: parent.input_data?.user_id || null, case_id: execution.case_id, conversation_id: parent.input_data?.conversation_id || null, workflow_code: "PE08", request_id: parent.input_data?.request_id || crypto.randomUUID(), correlation_id: parent.input_data?.correlation_id || parent.input_data?.conversation_id || parent.id, idempotency_key: `${aggregateKey}:pe08`, workflow_execution_id: parent.id, action_type: "orchestration_result", input_data: { ...parentInput, source_channel: sourceChannel, content: typeof parentInput.content === "string" ? parentInput.content : "", orchestration_result: { plan_id: orchestrationPlanId, status: planTasks?.some((planTask: { status: string }) => planTask.status !== "completed") ? "partial" : "completed", task_results: planTasks }, analysis_ids: [], analysis_files: [] } });
+            }
+          }
+        }
+      }
+    }
+    if (["success", "failed"].includes(status) && execution.parent_workflow_execution_id && !orchestrationTaskId) {
       const resumeKey = `orchestration-resume:${execution.id}`;
       const { data: resumed } = await admin.from("workflow_events")
         .select("id")
@@ -250,9 +392,11 @@ Deno.serve(async (req: Request) => {
             input_data: {
               ...parentInput,
               source_channel: sourceChannel,
-              content: `${originalContent}\n\nResultado operacional:\n${JSON.stringify(outputData)}`,
+              content: originalContent,
               orchestration_result: { success: status === "success", status, ...outputData, error_data: errorData },
               orchestration_workflow_code: body.workflow_code,
+              analysis_ids: [],
+              analysis_files: [],
             },
           });
           await admin.from("workflow_events").insert({
@@ -266,48 +410,47 @@ Deno.serve(async (req: Request) => {
         }
       }
     }
-    const isConversationResponse = body.workflow_code === "PE08" ||
-     body.workflow_code === "PE13" || 
-     outputData.final_for_conversation === true;
+    const isConversationResponse = ["PE08", "PE13", "CREATOR01"].includes(body.workflow_code) || outputData.final_for_conversation === true;
     if (status === "failed" && isConversationResponse && conversationId && inputContent && requestId) {
       const failureCode = typeof errorData.code === "string" ? errorData.code : "WORKFLOW_FAILED";
       const failureMessage = typeof errorData.message === "string" ? errorData.message : "El flujo no pudo completar la solicitud.";
       const assistantError = `No se pudo completar la solicitud.\n\nFlujo: ${body.workflow_code}\nError: ${failureCode}\nDetalle: ${failureMessage}`;
       const { data: existingFailure } = await admin.from("messages")
-        .select("id")
+        .select("id,sender_type")
         .eq("conversation_id", conversationId)
         .contains("metadata", { request_id: requestId })
-        .limit(1);
-      if (!existingFailure?.length) {
-        const { error: failureMessageError } = await admin.from("messages").insert([
-          {
-            conversation_id: conversationId,
-            request_id: requestId,
-            user_id: execution.input_data?.user_id || null,
-            sender_type: "human",
-            role: "user",
-            channel: sourceChannel,
-            content: inputContent,
-            content_json: { version: 1, status: "failed", request_id: requestId, content: inputContent },
-            metadata: { source: sourceChannel, workflow_code: body.workflow_code, workflow_execution_id: execution.id, request_id: requestId },
-          },
-          {
-            conversation_id: conversationId,
-            request_id: requestId,
-            sender_type: "ai",
-            role: "assistant",
-            channel: sourceChannel,
-            content: assistantError,
-            content_json: { version: 1, status: "failed", request_id: requestId, response: assistantError, error_data: errorData },
-            metadata: { source: "n8n", workflow_code: body.workflow_code, workflow_execution_id: execution.id, request_id: requestId, status: "failed" },
-          },
-        ]);
+        .limit(10);
+      const hasFailureAi = existingFailure?.some((message: { sender_type?: string }) => message.sender_type === "ai");
+      const hasFailureHuman = existingFailure?.some((message: { sender_type?: string }) => message.sender_type === "human");
+      if (!hasFailureAi) {
+        const failureRows: Record<string, unknown>[] = hasFailureHuman ? [] : [{
+          conversation_id: conversationId,
+          request_id: requestId,
+          user_id: execution.input_data?.user_id || null,
+          sender_type: "human",
+          role: "user",
+          channel: sourceChannel,
+          content: inputContent,
+          content_json: { version: 1, status: "failed", request_id: requestId, content: inputContent },
+          metadata: { source: sourceChannel, workflow_code: body.workflow_code, workflow_execution_id: execution.id, request_id: requestId },
+        }];
+        failureRows.push({
+          conversation_id: conversationId,
+          request_id: requestId,
+          sender_type: "ai",
+          role: "assistant",
+          channel: sourceChannel,
+          content: assistantError,
+          content_json: { version: 1, status: "failed", request_id: requestId, response: assistantError, error_data: errorData },
+          metadata: { source: "n8n", workflow_code: body.workflow_code, workflow_execution_id: execution.id, request_id: requestId, status: "failed" },
+        });
+        const { error: failureMessageError } = await admin.from("messages").insert(failureRows);
         if (failureMessageError) throw failureMessageError;
       }
     }
     let persistedContext: { id: string; version: number } | null = null;
     if (status === "success" && isConversationResponse && conversationId && inputContent && responseContent) {
-      const messageMetadata = {
+      const messageMetadata: Record<string, unknown> = {
         workflow_code: body.workflow_code,
         workflow_execution_id: execution.id,
         n8n_execution_id: body.n8n_execution_id || null,
@@ -320,9 +463,11 @@ Deno.serve(async (req: Request) => {
         .select("id,sender_type,context_id")
         .eq("conversation_id", conversationId)
         .contains("metadata", { request_id: requestId })
-        .limit(1);
+        .limit(10);
       if (existingMessagesError) throw existingMessagesError;
-      if (!existingMessages?.length) {
+      const existingHumanMessage = existingMessages?.find((message: { sender_type?: string }) => message.sender_type === "human");
+      const hasAiMessage = existingMessages?.some((message: { sender_type?: string }) => message.sender_type === "ai");
+      if (!hasAiMessage) {
         const { data: currentContext, error: currentContextError } = await admin
           .from("context")
           .select("id,version,content_json")
@@ -365,41 +510,56 @@ Deno.serve(async (req: Request) => {
         if (contextError) throw contextError;
         persistedContext = savedContext;
 
-        const { error: messageError } = await admin.from("messages").insert([
-          {
-            conversation_id: conversationId,
+        const syntheticConversationInput = body.workflow_code === "CREATOR01"
+          || Boolean(inputData.orchestration_result || inputData.orchestration_workflow_code);
+        const shouldInsertHumanMessage = !syntheticConversationInput && !existingHumanMessage;
+        const messageRows: Record<string, unknown>[] = shouldInsertHumanMessage ? [{
+          conversation_id: conversationId,
+          request_id: requestId,
+          request_plan_id: requestPlanId,
+          request_task_id: requestTaskId,
+          workflow_execution_id: execution.id,
+          context_id: savedContext.id,
+          user_id: execution.input_data?.user_id || null,
+          sender_type: "human",
+          role: "user",
+          channel: sourceChannel,
+          content: inputContent,
+          content_json: { version: 1, status: "completed", request_id: requestId, content: inputContent },
+          metadata: { source: sourceChannel, ...messageMetadata, document_attachments: Array.isArray(inputData.analysis_files) ? inputData.analysis_files : (Array.isArray(inputData.analysis_ids) ? inputData.analysis_ids.map((id: string) => ({ id, name: id })) : []) },
+        }] : [];
+        messageRows.push({
+          conversation_id: conversationId,
+          request_id: requestId,
+          request_plan_id: requestPlanId,
+          request_task_id: requestTaskId,
+          workflow_execution_id: execution.id,
+          context_id: savedContext.id,
+          sender_type: "ai",
+          role: "assistant",
+          channel: sourceChannel,
+          content: responseContent,
+          content_json: {
+            version: 1,
+            status: "completed",
             request_id: requestId,
+            response: responseContent,
             context_id: savedContext.id,
-            user_id: execution.input_data?.user_id || null,
-            sender_type: "human",
-            role: "user",
-            channel: sourceChannel,
-            content: inputContent,
-            content_json: { version: 1, status: "completed", request_id: requestId, content: inputContent },
-            metadata: { source: sourceChannel, ...messageMetadata },
+            context_version: savedContext.version,
+            context_refs: contextRefs,
+            creation_refs: creationRefs,
+            draft: outputData.draft || outputData.email_draft || null,
+            coverage,
           },
-          {
-            conversation_id: conversationId,
-            request_id: requestId,
-            context_id: savedContext.id,
-            sender_type: "ai",
-            role: "assistant",
-            channel: sourceChannel,
-            content: responseContent,
-            content_json: {
-              version: 1,
-              status: "completed",
-              request_id: requestId,
-              response: responseContent,
-              context_id: savedContext.id,
-              context_version: savedContext.version,
-              context_refs: contextRefs,
-              coverage,
-            },
-            metadata: { source: "n8n", context_id: savedContext.id, context_version: savedContext.version, ...messageMetadata },
-          },
-        ]);
+          metadata: { source: "n8n", context_id: savedContext.id, context_version: savedContext.version, creation_refs: creationRefs, ...messageMetadata },
+        });
+        const { data: insertedMessages, error: messageError } = await admin.from("messages").insert(messageRows).select("id,sender_type");
         if (messageError) throw messageError;
+        const responseMessageId = insertedMessages?.find((message: { sender_type?: string }) => message.sender_type === "ai")?.id;
+        const sourceMessageId = insertedMessages?.find((message: { sender_type?: string }) => message.sender_type === "human")?.id || existingHumanMessage?.id || null;
+        if (requestId) {
+          await admin.from("assistant_requests").update({ source_message_id: sourceMessageId, response_message_id: responseMessageId || null, completed_at: responseMessageId ? new Date().toISOString() : null, updated_at: new Date().toISOString() }).eq("request_id", requestId).eq("organization_id", body.organization_id);
+        }
         const { error: conversationStatusError } = await admin
           .from("conversations")
           .update({ status: "active", paused_at: null })
@@ -427,6 +587,151 @@ Deno.serve(async (req: Request) => {
       const decisionId = typeof decisionInfo.decision_id === "string" ? decisionInfo.decision_id : execution.decision_id;
       const authorized = decisionInfo.authorized === true;
       const requiresApproval = decisionInfo.requires_approval === true;
+      if (execution.case_id) {
+        const { data: existingEvaluations, error: existingEvaluationError } = await admin
+          .from("evaluations")
+          .select("id")
+          .eq("organization_id", body.organization_id)
+          .eq("case_id", execution.case_id)
+          .contains("input_data", { workflow_execution_id: execution.id })
+          .limit(1);
+        if (existingEvaluationError) throw existingEvaluationError;
+        if (!existingEvaluations?.length) {
+          const priorityValue = typeof decisionInfo.priority === "string" && ["low", "normal", "high", "urgent", "critical"].includes(decisionInfo.priority)
+            ? decisionInfo.priority
+            : null;
+          const confidenceValue = typeof decisionInfo.confidence === "number" && decisionInfo.confidence >= 0 && decisionInfo.confidence <= 1
+            ? decisionInfo.confidence
+            : null;
+          const { error: evaluationError } = await admin.from("evaluations").insert({
+            organization_id: body.organization_id,
+            case_id: execution.case_id,
+            email_id: typeof decisionInfo.email_id === "string" ? decisionInfo.email_id : null,
+            model: typeof decisionInfo.model === "string" ? decisionInfo.model : typeof outputData.model === "string" ? outputData.model : null,
+            evaluation_type: "case_analysis",
+            decision: typeof decisionInfo.outcome === "string"
+              ? decisionInfo.outcome
+              : requiresApproval ? "REQUIRE_APPROVAL" : authorized ? "AUTO_ELIGIBLE" : "DENIED",
+            confidence: confidenceValue,
+            priority: priorityValue,
+            requires_human: requiresApproval || decisionInfo.requires_human === true,
+            requires_approval: requiresApproval,
+            reasoning: typeof decisionInfo.reasoning === "string"
+              ? decisionInfo.reasoning
+              : typeof decisionInfo.reason === "string" ? decisionInfo.reason : null,
+            input_data: { workflow_execution_id: execution.id, action_id: execution.action_id, input: executionInput },
+            output_data: outputData,
+          });
+          if (evaluationError) throw evaluationError;
+        }
+        if (requiresApproval) {
+          let existingApprovalQuery = admin
+            .from("approvals")
+            .select("id")
+            .eq("organization_id", body.organization_id)
+            .eq("case_id", execution.case_id)
+            .eq("status", "pending");
+          existingApprovalQuery = execution.action_id
+            ? existingApprovalQuery.eq("action_id", execution.action_id)
+            : existingApprovalQuery.is("action_id", null);
+          const { data: existingApprovals, error: existingApprovalError } = await existingApprovalQuery.limit(1);
+          if (existingApprovalError) throw existingApprovalError;
+          if (!existingApprovals?.length) {
+            const decisionPayload = decisionInfo.payload && typeof decisionInfo.payload === "object"
+              ? decisionInfo.payload as Record<string, unknown>
+              : {};
+            const analysisDraft = typeof decisionInfo.draft === "string"
+              ? decisionInfo.draft
+              : typeof decisionPayload.draft === "string"
+                ? decisionPayload.draft
+                : typeof decisionInfo.summary === "string"
+                  ? decisionInfo.summary
+                  : typeof decisionInfo.reasoning === "string" ? decisionInfo.reasoning : null;
+            const { error: approvalError } = await admin.from("approvals").insert({
+              organization_id: body.organization_id,
+              case_id: execution.case_id,
+              action_id: execution.action_id,
+              status: "pending",
+              decision: { ...decisionInfo, workflow_execution_id: execution.id, ...(analysisDraft ? { draft: analysisDraft } : {}) },
+              comment: typeof decisionInfo.reason === "string"
+                ? decisionInfo.reason
+                : "El análisis del caso requiere validación humana.",
+            });
+            if (approvalError) throw approvalError;
+          }
+        }
+        const extracted = decisionInfo.extracted && typeof decisionInfo.extracted === "object" && !Array.isArray(decisionInfo.extracted)
+          ? decisionInfo.extracted as Record<string, unknown>
+          : null;
+        const hasExtraction = extracted && (
+          typeof extracted.amount === "number" || typeof extracted.deadline === "string"
+          || typeof extracted.client_name === "string" || typeof extracted.client_email === "string"
+          || typeof extracted.client_company === "string"
+        );
+        if (hasExtraction) {
+          const { data: caseRow, error: caseReadError } = await admin
+            .from("cases")
+            .select("id, contact_id, metadata")
+            .eq("id", execution.case_id)
+            .maybeSingle();
+          if (caseReadError) throw caseReadError;
+          if (caseRow) {
+            const metadata = caseRow.metadata && typeof caseRow.metadata === "object" && !Array.isArray(caseRow.metadata)
+              ? { ...(caseRow.metadata as Record<string, unknown>) }
+              : {};
+            if ((metadata.amount === undefined || metadata.amount === null)
+              && typeof extracted.amount === "number" && isFinite(extracted.amount) && extracted.amount >= 0) {
+              metadata.amount = extracted.amount;
+            }
+            if ((metadata.currency === undefined || metadata.currency === null)
+              && typeof extracted.currency === "string" && extracted.currency.trim()) {
+              metadata.currency = extracted.currency.trim().slice(0, 8);
+            }
+            if ((metadata.deadline === undefined || metadata.deadline === null)
+              && typeof extracted.deadline === "string" && /^\d{4}-\d{2}-\d{2}/.test(extracted.deadline)) {
+              metadata.deadline = extracted.deadline.slice(0, 10);
+            }
+            metadata.detected = { ...extracted, detected_at: new Date().toISOString(), workflow_execution_id: execution.id };
+            const updates: Record<string, unknown> = { metadata };
+            const clientEmail = typeof extracted.client_email === "string" ? extracted.client_email.trim() : "";
+            const automatedSender = /noreply|no-reply|mailer-daemon|postmaster|notification|account-security|do-not-reply/i.test(clientEmail);
+            if (!caseRow.contact_id && clientEmail && !automatedSender) {
+              const { data: contactMatches, error: contactError } = await admin
+                .from("contacts")
+                .select("id")
+                .eq("organization_id", body.organization_id)
+                .eq("email", clientEmail)
+                .limit(2);
+              if (contactError) throw contactError;
+              if (contactMatches?.length === 1) {
+                updates.contact_id = contactMatches[0].id;
+              } else if (!contactMatches?.length) {
+                const clientName = typeof extracted.client_name === "string" && extracted.client_name.trim()
+                  ? extracted.client_name.trim().slice(0, 200)
+                  : clientEmail;
+                const clientCompany = typeof extracted.client_company === "string" && extracted.client_company.trim()
+                  ? extracted.client_company.trim().slice(0, 200)
+                  : null;
+                const { data: newContact, error: newContactError } = await admin
+                  .from("contacts")
+                  .insert({
+                    organization_id: body.organization_id,
+                    name: clientName,
+                    email: clientEmail,
+                    company: clientCompany,
+                    metadata: { created_by: "pe02_extraction", workflow_execution_id: execution.id },
+                  })
+                  .select("id")
+                  .single();
+                if (newContactError) throw newContactError;
+                if (newContact?.id) updates.contact_id = newContact.id;
+              }
+            }
+            const { error: caseUpdateError } = await admin.from("cases").update(updates).eq("id", execution.case_id);
+            if (caseUpdateError) throw caseUpdateError;
+          }
+        }
+      }
       const targetWorkflowCode = typeof decisionInfo.target_workflow_code === "string"
         ? decisionInfo.target_workflow_code
         : (execution.input_data?.input_data?.target_workflow_code as string | undefined) || null;

@@ -1,89 +1,561 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { createAction, getOperationError } from "@/lib/actions";
 import { demoCases, type DemoCase } from "@/lib/demo-data";
 import { isDemoId } from "@/components/dashboard/action-feedback";
+import { CaseEditForm, type CaseEditFormValues } from "@/components/dashboard/case-edit-form";
 import { DelegationForm, type DelegationFormValues } from "@/components/dashboard/delegation-form";
 import { FollowUpForm, type FollowUpFormValues } from "@/components/dashboard/follow-up-form";
 import { ActionCenter } from "@/components/dashboard/action-center";
 import { MarkdownMessage } from "@/components/format-message";
 import { OperationDialog, OperationDialogContent, OperationDialogDescription, OperationDialogHeader, OperationDialogTitle } from "@/components/dashboard/operation-dialog";
 import { toast } from "sonner";
-import { formatDateTime, formatRelativeTime } from "@/lib/utils";
+import { formatDate, formatDateTime, formatRelativeTime } from "@/lib/utils";
 import { findCaseConversation, getMessageText, loadConversationMessages, type ConversationMessage } from "@/lib/conversations";
 import { useRealtimeTable } from "@/lib/supabase/realtime";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { CaseStatusBadge, PriorityBadge } from "@/components/cases/status-badge";
-import { ArrowLeft, Bot, CalendarClock, Check, ChevronRight, CircleCheck, FileText, Mail, MessageSquare, MoreHorizontal, Send, ShieldCheck, Sparkles, UserRound } from "lucide-react";
+import { ArrowLeft, Bot, CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, CircleCheck, FileText, LoaderCircle, Mail, MessageSquare, MoreHorizontal, Pencil, Send, ShieldCheck, Sparkles, UserRound, type LucideIcon } from "lucide-react";
+import type { CaseStatus, PriorityLevel } from "@/types/database";
+
+type CaseDetail = {
+  id: string;
+  case_number: number;
+  title: string;
+  description: string | null;
+  status: CaseStatus;
+  priority: PriorityLevel;
+  client: string;
+  company: string;
+  department: string;
+  assignee: string;
+  contact_id: string | null;
+  department_id: string | null;
+  assigned_to: string | null;
+  source: string | null;
+  metadata: Record<string, unknown>;
+  requires_approval: boolean;
+  requires_human: boolean;
+  created_at: string;
+  updated_at: string;
+  resolved_at: string | null;
+  closed_at: string | null;
+};
+
+type Embedded<T> = T | T[] | null;
+
+type EmailRow = {
+  id: string;
+  direction: string | null;
+  subject: string | null;
+  sender: unknown;
+  received_at: string | null;
+  sent_at: string | null;
+  created_at: string;
+};
+
+type CaseRow = Omit<CaseDetail, "client" | "company" | "department" | "assignee" | "metadata"> & {
+  metadata: Record<string, unknown> | null;
+  contacts: Embedded<{ name: string | null; company: string | null; email: string | null }>;
+  departments: Embedded<{ name: string | null }>;
+  users: Embedded<{ full_name: string | null }>;
+};
+
+type TimelineKind = "email" | "agent" | "approval" | "follow_up" | "action" | "case";
+
+type TimelineEvent = {
+  id: string;
+  kind: TimelineKind;
+  title: string;
+  description: string | null;
+  at: string;
+  failed?: boolean;
+};
+
+type ApprovalRow = { id: string; status: string; comment: string | null; requested_at: string; responded_at: string | null };
+type FollowUpRow = { id: string; status: string; reason: string | null; scheduled_for: string; created_at: string };
+type DelegationRow = { id: string; reason: string | null; created_at: string };
+type ActionRow = { id: string; action_type: string; status: string; workflow_name: string | null; created_at: string; completed_at: string | null };
+type WorkflowEventRow = { id: string; event_type: string; event_data: unknown; created_at: string; workflow_execution_id: string | null };
+
+type CaseEvaluation = {
+  decision: string | null;
+  confidence: number | null;
+  priority: PriorityLevel | null;
+  requires_human: boolean | null;
+  requires_approval: boolean | null;
+  reasoning: string | null;
+  model: string | null;
+  created_at: string;
+};
+
+const CASE_SELECT = "id,case_number,title,description,status,priority,updated_at,created_at,resolved_at,closed_at,requires_approval,requires_human,source,metadata,contact_id,department_id,assigned_to,contacts(name,company,email),departments(name),users!cases_assigned_to_fkey(full_name)";
+
+const ACTION_LABELS: Record<string, string> = {
+  approve_email: "Correo aprobado",
+  reject_approval: "Aprobación rechazada",
+  delegate_case: "Delegación del caso",
+  send_email: "Correo enviado",
+  create_email_draft: "Borrador de correo generado",
+  create_case: "Caso creado",
+  link_emails_to_case: "Correos vinculados al caso",
+  create_artifact: "Documento generado",
+  cancel_artifact: "Documento cancelado",
+  discard_email_draft: "Borrador descartado",
+  schedule_follow_up: "Seguimiento programado",
+  resolve_case: "Resolución del caso",
+  verify_case: "Verificación del caso",
+  close_case: "Cierre del caso",
+  analyze_case: "Análisis del caso",
+  execute_workflow: "Ejecución de workflow",
+};
+
+const ACTION_STATUS_LABELS: Record<string, string> = {
+  pending: "pendiente",
+  queued: "en cola",
+  running: "en proceso",
+  completed: "completada",
+  failed: "falló",
+  cancelled: "cancelada",
+  expired: "expirada",
+};
+
+const DECISION_LABELS: Record<string, string> = {
+  requires_approval: "Requiere aprobación humana",
+  requires_human: "Requiere atención humana",
+  approved: "Aprobado",
+  rejected: "Rechazado",
+  auto: "Gestión automática",
+  automatic: "Gestión automática",
+  resolved: "Resuelto",
+};
+
+const TIMELINE_PREVIEW_COUNT = 4;
+const DESCRIPTION_CLAMP_LENGTH = 160;
+
+function TimelineDescription({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const clamp = !expanded && text.length > DESCRIPTION_CLAMP_LENGTH;
+  return (
+    <div className="mt-1">
+      <p className={`text-xs text-muted-foreground ${clamp ? "line-clamp-2" : ""}`}>{text}</p>
+      {text.length > DESCRIPTION_CLAMP_LENGTH ? (
+        <button
+          type="button"
+          className="mt-1 inline-flex items-center gap-0.5 text-[11px] font-medium text-primary hover:underline"
+          onClick={() => setExpanded((current) => !current)}
+        >
+          {expanded ? <><ChevronUp className="h-3 w-3" />Ver menos</> : <><ChevronDown className="h-3 w-3" />Ver más</>}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+const TIMELINE_STYLES: Record<TimelineKind, { icon: LucideIcon; className: string }> = {
+  email: { icon: Mail, className: "bg-info/15 text-info" },
+  agent: { icon: Bot, className: "bg-[#d7e7e2] text-[#28584e]" },
+  approval: { icon: FileText, className: "bg-warning/15 text-warning" },
+  follow_up: { icon: CalendarClock, className: "bg-primary/10 text-primary" },
+  action: { icon: Sparkles, className: "bg-[#d7e7e2] text-[#28584e]" },
+  case: { icon: CircleCheck, className: "bg-success/15 text-success" },
+};
+
+function firstRow<T>(value: Embedded<T>): T | null {
+  return Array.isArray(value) ? value[0] ?? null : value ?? null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (typeof value === "string") {
+    try { return JSON.parse(value) as Record<string, unknown>; } catch { return {}; }
+  }
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function humanize(value: string) {
+  const text = value.replace(/[._:/-]+/g, " ").trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : "Evento";
+}
+
+function senderLabel(sender: unknown) {
+  const record = asRecord(sender);
+  const name = record.name || record.email || record.address;
+  if (typeof name === "string" && name.trim()) return name;
+  return typeof sender === "string" && sender.trim() ? sender : null;
+}
+
+function metadataField(metadata: Record<string, unknown>, keys: string[]) {
+  for (const key of keys) {
+    const value = metadata[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+function demoToCaseDetail(demo: DemoCase): CaseDetail {
+  return { ...demo, source: "demo", metadata: {}, resolved_at: null, closed_at: null, contact_id: null, department_id: null, assigned_to: null };
+}
+
+function mapCaseRow(row: CaseRow): CaseDetail {
+  const contact = firstRow(row.contacts);
+  const department = firstRow(row.departments);
+  const assignee = firstRow(row.users);
+  return {
+    id: row.id,
+    case_number: row.case_number,
+    title: row.title,
+    description: row.description,
+    status: row.status,
+    priority: row.priority,
+    client: contact?.name || "Sin contacto",
+    company: contact?.company || "—",
+    department: department?.name || "—",
+    assignee: assignee?.full_name || "Sin asignar",
+    contact_id: row.contact_id ?? null,
+    department_id: row.department_id ?? null,
+    assigned_to: row.assigned_to ?? null,
+    source: row.source,
+    metadata: row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata) ? row.metadata : {},
+    requires_approval: row.requires_approval,
+    requires_human: row.requires_human,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    resolved_at: row.resolved_at,
+    closed_at: row.closed_at,
+  };
+}
+
+const WORKFLOW_TIMELINE_NAMES: Record<string, string> = {
+  PE01: "Registro de entrada",
+  PE02: "Análisis del caso",
+  PE03: "Borrador de correo",
+  PE04: "Delegación",
+  PE05: "Revisión de respuesta",
+  PE06: "Seguimiento",
+  PE07: "Envío de correo",
+  PE08: "Asistente",
+  PE09: "Flujo PE09",
+  PE10: "Flujo PE10",
+  PE11: "Reconciliación",
+  PE12: "Cierre del caso",
+  PE13: "Conversación del caso",
+  COMMAND01: "Comando",
+  CREATOR01: "Generación de contenido",
+  DOC_ANALYSIS01: "Análisis de documento",
+  ORQ01: "Orquestador",
+};
+
+function workflowEventInfo(eventType: string, data: Record<string, unknown>): { title: string; description: string | null; failed?: boolean } {
+  if (eventType === "authority.requires_approval") {
+    return { title: "Aprobación requerida", description: typeof data.reason === "string" ? data.reason : "La política de autoridad exige validación humana." };
+  }
+  if (eventType === "pe01.intake.recorded") return { title: "Solicitud registrada", description: null };
+  if (eventType === "pe02.analysis.completed") {
+    const decision = asRecord(data.decision);
+    const summary = typeof decision.summary === "string" ? decision.summary : typeof decision.reason === "string" ? decision.reason : null;
+    return { title: "El agente completó el análisis del caso", description: summary };
+  }
+  if (eventType === "pe02.command.dispatch_failed") return { title: "No se pudo despachar el comando del análisis", description: null, failed: true };
+  if (eventType === "pe03.draft.prepared") {
+    return { title: "Borrador de respuesta preparado", description: typeof data.subject === "string" ? data.subject : null };
+  }
+  if (eventType === "pe05.reply.checked") return { title: "Respuesta revisada por el agente", description: null };
+  if (eventType === "pe13.case_conversation.responded") return { title: "El agente respondió en la conversación", description: null };
+  if (eventType === "orchestration.parent_resumed") return { title: "El asistente retomó el flujo principal", description: null };
+  if (eventType === "orchestration.child_dispatch_failed") return { title: "No se pudo despachar una tarea del plan", description: null, failed: true };
+  if (eventType === "orchestration.plan_completed") return { title: "El plan de tareas terminó", description: null };
+  const n8n = /^n8n\.([A-Za-z0-9_]+)\.(\w+)$/i.exec(eventType);
+  if (n8n) {
+    const failed = n8n[2] !== "success";
+    const name = WORKFLOW_TIMELINE_NAMES[n8n[1].toUpperCase()] || `Flujo ${n8n[1]}`;
+    return { title: `${name} ${failed ? "falló" : "completado"}`, description: null, failed };
+  }
+  return { title: humanize(eventType), description: null, failed: /fail|error/i.test(eventType) };
+}
+
+type RunningAction = { id: string; action_type: string; workflow_name: string | null; created_at: string };
+const RUNNING_ACTION_STATUSES = new Set(["queued", "running"]);
+const ACTION_RUNNING_LABELS: Record<string, string> = {
+  analyze_case: "Analizando el caso",
+  create_email_draft: "Generando borrador de correo",
+  send_email: "Enviando correo",
+  link_emails_to_case: "Vinculando correos",
+  schedule_follow_up: "Programando seguimiento",
+};
+
+async function loadCaseTimeline(detail: CaseDetail): Promise<{ events: TimelineEvent[]; running: RunningAction[] }> {
+  const client = createClient();
+  const [emailsRes, linksRes, approvalsRes, followUpsRes, delegationsRes, actionsRes, workflowRes] = await Promise.all([
+    client.from("emails").select("id,direction,subject,sender,received_at,sent_at,created_at").eq("case_id", detail.id).order("created_at", { ascending: false }).limit(15),
+    client.from("email_case_links").select("email_id,source,created_at,emails(id,direction,subject,sender,received_at,sent_at,created_at)").eq("case_id", detail.id).order("created_at", { ascending: false }).limit(15),
+    client.from("approvals").select("id,status,comment,requested_at,responded_at").eq("case_id", detail.id),
+    client.from("follow_ups").select("id,status,reason,scheduled_for,created_at").eq("case_id", detail.id),
+    client.from("delegations").select("id,reason,created_at").eq("case_id", detail.id),
+    client.from("actions").select("id,action_type,status,workflow_name,created_at,completed_at").eq("case_id", detail.id).order("created_at", { ascending: false }).limit(15),
+    client.from("workflow_events").select("id,event_type,event_data,created_at,workflow_execution_id").eq("case_id", detail.id).order("created_at", { ascending: false }).limit(15),
+  ]);
+  const events: TimelineEvent[] = [];
+  const seenEmails = new Set<string>();
+  const linkedEmailIds = new Set<string>(
+    ((linksRes.data ?? []) as Array<{ email_id: string | null }>).map((link) => link.email_id).filter((value): value is string => Boolean(value)),
+  );
+  const pushEmail = (email: EmailRow, linked = false) => {
+    if (seenEmails.has(email.id)) return;
+    seenEmails.add(email.id);
+    const inbound = email.direction !== "outbound";
+    const sender = inbound ? senderLabel(email.sender) : null;
+    events.push({
+      id: `email-${email.id}`,
+      kind: "email",
+      title: linked || linkedEmailIds.has(email.id) ? "Correo enlazado" : inbound ? "Correo recibido" : "Correo enviado",
+      description: [sender, email.subject].filter(Boolean).join(" · ") || null,
+      at: email.received_at || email.sent_at || email.created_at,
+    });
+  };
+  for (const link of (linksRes.data ?? []) as Array<{ email_id: string | null; emails: Embedded<EmailRow> }>) {
+    const email = firstRow(link.emails);
+    if (email) pushEmail(email, true);
+  }
+  for (const email of (emailsRes.data ?? []) as EmailRow[]) pushEmail(email);
+  for (const approval of (approvalsRes.data ?? []) as ApprovalRow[]) {
+    events.push({ id: `approval-${approval.id}-requested`, kind: "approval", title: "Aprobación solicitada", description: approval.comment || "El agente requiere validación humana para continuar.", at: approval.requested_at });
+    if (approval.responded_at && approval.status !== "pending") {
+      events.push({ id: `approval-${approval.id}-resolved`, kind: "approval", title: approval.status === "approved" ? "Aprobación aprobada" : approval.status === "rejected" ? "Aprobación rechazada" : `Aprobación ${humanize(approval.status).toLowerCase()}`, description: approval.comment, at: approval.responded_at, failed: approval.status === "rejected" });
+    }
+  }
+  for (const followUp of (followUpsRes.data ?? []) as FollowUpRow[]) {
+    events.push({ id: `follow-up-${followUp.id}`, kind: "follow_up", title: "Seguimiento programado", description: followUp.reason || `Programado para ${formatDateTime(followUp.scheduled_for)}`, at: followUp.created_at });
+  }
+  for (const delegation of (delegationsRes.data ?? []) as DelegationRow[]) {
+    events.push({ id: `delegation-${delegation.id}`, kind: "action", title: "Caso delegado", description: delegation.reason, at: delegation.created_at });
+  }
+  for (const action of (actionsRes.data ?? []) as ActionRow[]) {
+    events.push({
+      id: `action-${action.id}`,
+      kind: "action",
+      title: ACTION_LABELS[action.action_type] || humanize(action.action_type),
+      description: [action.workflow_name, ACTION_STATUS_LABELS[action.status]].filter(Boolean).join(" · ") || null,
+      at: action.completed_at || action.created_at,
+      failed: action.status === "failed",
+    });
+  }
+  const workflowRows = (workflowRes.data ?? []) as WorkflowEventRow[];
+  const domainExecutions = new Set(
+    workflowRows.filter((row) => !/^n8n\./i.test(row.event_type)).map((row) => row.workflow_execution_id).filter((value): value is string => Boolean(value)),
+  );
+  for (const event of workflowRows) {
+    if (/^n8n\./i.test(event.event_type) && event.workflow_execution_id && domainExecutions.has(event.workflow_execution_id)) continue;
+    const info = workflowEventInfo(event.event_type, asRecord(event.event_data));
+    events.push({ id: `workflow-${event.id}`, kind: "agent", title: info.title, description: info.description, at: event.created_at, failed: info.failed });
+  }
+  if (detail.closed_at) events.push({ id: "case-closed", kind: "case", title: "Caso cerrado", description: null, at: detail.closed_at });
+  if (detail.resolved_at) events.push({ id: "case-resolved", kind: "case", title: "Caso resuelto", description: null, at: detail.resolved_at });
+  events.push({ id: "case-created", kind: "case", title: "Caso creado", description: detail.source ? `Origen: ${detail.source}` : null, at: detail.created_at });
+  const seen = new Set<string>();
+  const sorted = events
+    .sort((a, b) => +new Date(b.at) - +new Date(a.at))
+    .filter((event) => {
+      const key = `${event.kind}|${event.title}|${event.description}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 12);
+  const running = ((actionsRes.data ?? []) as ActionRow[]).filter((action) => RUNNING_ACTION_STATUSES.has(action.status));
+  return { events: sorted, running };
+}
 
 export default function CaseDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const [item, setItem] = useState<DemoCase>(demoCases.find((c) => c.id === id) || demoCases[0]);
+  const [item, setItem] = useState<CaseDetail | null>(() => {
+    if (!id || !isDemoId(id)) return null;
+    return demoToCaseDetail(demoCases.find((c) => c.id === id) || demoCases[0]);
+  });
+  const [loadingCase, setLoadingCase] = useState(!item);
+  const [caseError, setCaseError] = useState<"not_found" | "error" | null>(null);
+  const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
+  const [runningActions, setRunningActions] = useState<RunningAction[]>([]);
+  const [evaluation, setEvaluation] = useState<CaseEvaluation | null>(null);
+  const [pendingApproval, setPendingApproval] = useState(false);
+  const [nextFollowUp, setNextFollowUp] = useState<string | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [messageInput, setMessageInput] = useState("");
   const [sendingMessage, setSendingMessage] = useState(false);
   const [messageNotice, setMessageNotice] = useState<string | null>(null);
   const [conversationStatus, setConversationStatus] = useState<"active" | "paused" | "closed">("active");
-  const [dialog, setDialog] = useState<"delegation" | "follow-up" | null>(null);
+  const [dialog, setDialog] = useState<"delegation" | "follow-up" | "edit" | null>(null);
+  const [timelineExpanded, setTimelineExpanded] = useState(false);
   const [actionCenterOpen, setActionCenterOpen] = useState(false);
   const [processing, setProcessing] = useState(false);
+
+  const reload = useCallback(async (showLoader = false) => {
+    if (!id || isDemoId(id)) return;
+    if (showLoader) setLoadingCase(true);
+    const client = createClient();
+    const { data, error } = await client.from("cases").select(CASE_SELECT).eq("id", id).maybeSingle();
+    if (error) {
+      setCaseError("error");
+    } else if (!data) {
+      setItem(null);
+      setCaseError("not_found");
+    } else {
+      const detail = mapCaseRow(data as unknown as CaseRow);
+      setItem(detail);
+      setCaseError(null);
+      const [evaluationRes, approvalRes, followUpRes, timelineData] = await Promise.all([
+        client.from("evaluations").select("decision,confidence,priority,requires_human,requires_approval,reasoning,model,created_at").eq("case_id", id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+        client.from("approvals").select("id").eq("case_id", id).eq("status", "pending").order("requested_at", { ascending: false }).limit(1).maybeSingle(),
+        client.from("follow_ups").select("scheduled_for").eq("case_id", id).eq("status", "pending").order("scheduled_for", { ascending: true }).limit(1).maybeSingle(),
+        loadCaseTimeline(detail),
+      ]);
+      setEvaluation((evaluationRes.data as CaseEvaluation | null) ?? null);
+      setPendingApproval(Boolean(approvalRes.data));
+      setNextFollowUp((followUpRes.data as { scheduled_for: string } | null)?.scheduled_for ?? null);
+      setTimeline(timelineData.events);
+      setRunningActions(timelineData.running);
+    }
+    setLoadingCase(false);
+  }, [id]);
+
+  useEffect(() => {
+    if (!id) return;
+    if (isDemoId(id)) {
+      const detail = demoToCaseDetail(demoCases.find((c) => c.id === id) || demoCases[0]);
+      setItem(detail);
+      setLoadingCase(false);
+      setCaseError(null);
+      setEvaluation(null);
+      setPendingApproval(false);
+      setNextFollowUp(null);
+      setRunningActions([]);
+      setTimeline([
+        { id: "demo-updated", kind: "case", title: "Caso actualizado", description: "El caso registró cambios recientes.", at: detail.updated_at },
+        { id: "demo-created", kind: "case", title: "Caso creado", description: "El caso se registró en el sistema.", at: detail.created_at },
+      ]);
+      return;
+    }
+    void reload(true);
+  }, [id, reload]);
+
+  const caseFilter = useMemo(() => (id && !isDemoId(id) ? { column: "id", value: id } : undefined), [id]);
+  const caseEventsFilter = useMemo(() => (id && !isDemoId(id) ? { column: "case_id", value: id } : undefined), [id]);
+  const refreshCase = useCallback(() => { void reload(); }, [reload]);
+  useRealtimeTable("cases", refreshCase, caseFilter);
+  useRealtimeTable("approvals", refreshCase, caseEventsFilter);
+  useRealtimeTable("workflow_events", refreshCase, caseEventsFilter);
+  useRealtimeTable("actions", refreshCase, caseEventsFilter);
+
   const refreshConversation = useCallback(async () => {
     if (!conversationId) return;
     try {
       setMessages(await loadConversationMessages(conversationId));
       const { data: conversation } = await (createClient() as any).from("conversations").select("status").eq("id", conversationId).maybeSingle();
-      if (conversation?.status === "active" 
-        || conversation?.status === "paused" 
+      if (conversation?.status === "active"
+        || conversation?.status === "paused"
         || conversation?.status === "closed") setConversationStatus(conversation.status);
     } catch { setMessageNotice("No se pudo actualizar la conversación del caso."); }
   }, [conversationId]);
-  useRealtimeTable("messages", refreshConversation, conversationId ? { column: "conversation_id", value: conversationId } : undefined);
+  const messagesFilter = useMemo(() => (conversationId ? { column: "conversation_id", value: conversationId } : undefined), [conversationId]);
+  useRealtimeTable("messages", refreshConversation, messagesFilter);
+
   async function updateConversation(operation: "resume" | "close") {
     if (!conversationId) return;
-    const { error } = await createClient().functions.invoke("conversation-control", 
+    const { error } = await createClient().functions.invoke("conversation-control",
       { body: { operation, conversation_id: conversationId } });
     if (error) { setMessageNotice("No se pudo actualizar la conversación."); return; }
     setConversationStatus(operation === "close" ? "closed" : "active");
     setMessageNotice(operation === "close" ? "Caso finalizado." : "Conversación reanudada.");
     await refreshConversation();
-    if (operation === "close") setItem((current) => ({ ...current, status: "closed", updated_at: new Date().toISOString() }));
+    if (operation === "close") {
+      const now = new Date().toISOString();
+      setItem((current) => (current ? { ...current, status: "closed", updated_at: now, closed_at: now } : current));
+    }
   }
   async function resolveCase() {
     if (!id || processing) return;
     setProcessing(true);
     try {
-      if (isDemoId(id)) { 
-        setItem((current) => ({ 
-          ...current, 
-          status: "resolved", 
-          updated_at: new Date().toISOString() 
-        })); 
-        toast.success("Caso resuelto en la vista demo; no se guardó en Supabase."); 
-        return; 
+      if (isDemoId(id)) {
+        setItem((current) => (current ? {
+          ...current,
+          status: "resolved",
+          updated_at: new Date().toISOString()
+        } : current));
+        toast.success("Caso resuelto en la vista demo; no se guardó en Supabase.");
+        return;
       }
       await createAction("resolve_case", { case_id: id });
       toast.success("Caso enviado a resolución.");
+      void reload();
     } catch (error) { toast.error(getOperationError(error)); }
     finally { setProcessing(false); }
   }
-  async function runCaseAction(actionType: "verify_case" | "close_case") {
+  async function runCaseAction(actionType: "verify_case" | "close_case" | "analyze_case") {
     if (!id || processing) return;
+    setProcessing(true);
+    const feedback: Record<typeof actionType, string> = {
+      verify_case: "Caso enviado a verificación.",
+      close_case: "Caso enviado a cierre.",
+      analyze_case: "Análisis del caso en proceso; el resultado quedará disponible en aprobaciones.",
+    };
+    try {
+      if (isDemoId(id)) {
+        toast.info("Esta acción requiere un caso conectado a Supabase.");
+        return;
+      }
+      await createAction(actionType, {
+        case_id: id,
+        ...(actionType === "analyze_case" ? { idempotency_key: `analyze_case:${id}:${Date.now()}` } : {}),
+      });
+      toast.success(feedback[actionType]);
+      setActionCenterOpen(false);
+      void reload();
+    } catch (error) {
+      toast.error(getOperationError(error));
+    } finally {
+      setProcessing(false);
+    }
+  }
+
+  async function saveCaseInfo(values: CaseEditFormValues) {
+    if (!id || !item) return;
     setProcessing(true);
     try {
       if (isDemoId(id)) {
         toast.info("Esta acción requiere un caso conectado a Supabase.");
         return;
       }
-      await createAction(actionType, { case_id: id });
-      toast.success(actionType === "verify_case" ? "Caso enviado a verificación." : "Caso enviado a cierre.");
-      setActionCenterOpen(false);
+      const amount = values.amount ? Number(values.amount) : null;
+      const { error } = await (createClient() as any)
+        .from("cases")
+        .update({
+          title: values.title,
+          description: values.description || null,
+          priority: values.priority,
+          status: values.status,
+          contact_id: values.contact_id || null,
+          assigned_to: values.assigned_to || null,
+          department_id: values.department_id || null,
+          metadata: {
+            ...item.metadata,
+            ...(amount !== null && Number.isFinite(amount) ? { amount } : {}),
+            ...(values.deadline ? { deadline: values.deadline } : {}),
+          },
+        })
+        .eq("id", id);
+      if (error) throw error;
+      toast.success("Información del caso actualizada.");
+      setDialog(null);
+      void reload();
     } catch (error) {
       toast.error(getOperationError(error));
     } finally {
@@ -94,13 +566,14 @@ export default function CaseDetailPage() {
   async function delegateCase(values: DelegationFormValues) {
     if (!id) return;
     setProcessing(true);
-    try { if (isDemoId(id)) toast.success("Delegación simulada; no se guardó en Supabase."); else { await 
-      createAction("delegate_case", { 
-        case_id: id, 
-        input_data: values 
-      }); 
-      toast.success("Delegación enviada a procesamiento."); 
-    } 
+    try { if (isDemoId(id)) toast.success("Delegación simulada; no se guardó en Supabase."); else { await
+      createAction("delegate_case", {
+        case_id: id,
+        input_data: values
+      });
+      toast.success("Delegación enviada a procesamiento.");
+      void reload();
+    }
     setDialog(null); }
     catch (error) { toast.error(getOperationError(error)); }
     finally { setProcessing(false); }
@@ -108,51 +581,41 @@ export default function CaseDetailPage() {
   async function createFollowUp(values: FollowUpFormValues) {
     if (!id) return;
     setProcessing(true);
-    try { if (isDemoId(id)) toast.success("Seguimiento simulado; no se guardó en Supabase."); else { await 
-      createAction("schedule_follow_up", { 
-        case_id: id, 
-        input_data: { 
-          ...values, 
-          scheduled_for: new Date(values.scheduled_for).toISOString() 
-        } 
-      }); 
-      toast.success("Seguimiento enviado a procesamiento."); 
-    } 
+    try { if (isDemoId(id)) toast.success("Seguimiento simulado; no se guardó en Supabase."); else { await
+      createAction("schedule_follow_up", {
+        case_id: id,
+        input_data: {
+          ...values,
+          scheduled_for: new Date(values.scheduled_for).toISOString()
+        }
+      });
+      toast.success("Seguimiento enviado a procesamiento.");
+      void reload();
+    }
     setDialog(null); }
     catch (error) { toast.error(getOperationError(error)); }
     finally { setProcessing(false); }
   }
-  useEffect(() => { 
-    if (id?.startsWith("demo-")) return; 
-    (async () => { 
-      const { data } = await createClient().from("cases").select("id,case_number,title,description,status,priority,updated_at,created_at,requires_approval,requires_human").eq("id", id).single(); 
-      if (data) setItem(Object.assign({}, data, { 
-        client: "Cliente", 
-        company: "—", 
-        department: "—", 
-        assignee: "—" 
-      }) as DemoCase); 
-    })(); 
-  }, [id]);
-  
+
   useEffect(() => {
-    if (!id || id.startsWith("demo-")) return;
+    if (!id || isDemoId(id)) return;
     (async () => {
       try {
         const conversation = await findCaseConversation(id);
         if (!conversation?.id) return;
         setConversationId(conversation.id);
         const { data: conversationState } = await (createClient() as any).from("conversations").select("status").eq("id", conversation.id).maybeSingle();
-        setConversationStatus(conversationState?.status === "paused" 
+        setConversationStatus(conversationState?.status === "paused"
           || conversationState?.status === "closed" ? conversationState.status : "active");
         setMessages(await loadConversationMessages(conversation.id));
       } catch { setMessageNotice("No se pudo cargar la conversación del caso."); }
     })();
   }, [id]);
-  async function waitForCaseResponse(id: string) {
+
+  async function waitForCaseResponse(targetConversationId: string) {
     for (let attempt = 0; attempt < 12; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
-      const stored = await loadConversationMessages(id);
+      const stored = await loadConversationMessages(targetConversationId);
       setMessages(stored);
       if (stored.some((message) => message.sender_type === "ai" && message.content)) return true;
     }
@@ -161,7 +624,7 @@ export default function CaseDetailPage() {
   async function sendCaseMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = messageInput.trim();
-    if (!content || !id || id.startsWith("demo-") || sendingMessage) return;
+    if (!content || !id || isDemoId(id) || sendingMessage) return;
     setSendingMessage(true); setMessageNotice(null); setMessageInput("");
     try {
       const { data, error } = await createClient().functions.invoke("case-messages", { body: { case_id: id, conversation_id: conversationId, content } });
@@ -177,10 +640,54 @@ export default function CaseDetailPage() {
     } catch { setMessageNotice("No se pudo enviar el mensaje. Inténtalo de nuevo."); }
     finally { setSendingMessage(false); }
   }
-  
+
+  if (!item) {
+    return (
+      <div className="space-y-6">
+        <Link href="/cases" className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="h-3.5 w-3.5" />Volver a casos
+        </Link>
+        <Card>
+          {loadingCase ? (
+            <LoadingState label="Cargando caso..." />
+          ) : caseError === "not_found" ? (
+            <EmptyState title="Caso no encontrado" description="El caso no existe o no tienes acceso a él." />
+          ) : (
+            <ErrorState message="No pudimos cargar la información del caso." onRetry={() => void reload(true)} />
+          )}
+        </Card>
+      </div>
+    );
+  }
+
+  const decisionLabel = evaluation?.decision
+    ? DECISION_LABELS[evaluation.decision] || DECISION_LABELS[evaluation.decision.toLowerCase()] || humanize(evaluation.decision)
+    : item.requires_approval ? "Requiere aprobación humana" : item.requires_human ? "Requiere atención humana" : "Gestión automática";
+  const confidenceLabel = evaluation?.confidence == null ? null : `${Math.round(evaluation.confidence <= 1 ? evaluation.confidence * 100 : evaluation.confidence)}%`;
+  const amountValue = metadataField(item.metadata, ["amount", "monto", "deal_amount", "total", "value"]);
+  const currencyValue = metadataField(item.metadata, ["currency"]);
+  const currencyCode = typeof currencyValue === "string" && /^[A-Za-z]{3}$/.test(currencyValue) ? currencyValue.toUpperCase() : null;
+  const amountLabel = typeof amountValue === "number"
+    ? currencyCode && currencyCode !== "USD"
+      ? new Intl.NumberFormat("es-ES", { style: "currency", currency: currencyCode }).format(amountValue)
+      : `$${amountValue.toLocaleString("es-ES")}`
+    : typeof amountValue === "string" ? amountValue : "—";
+  const detected = asRecord(item.metadata.detected);
+  const detectedClient = !item.contact_id
+    ? [detected.client_name, detected.client_email, detected.client_company]
+        .filter((v): v is string => typeof v === "string" && !!v.trim())
+        .join(" · ") || null
+    : null;
+  const deadlineValue = metadataField(item.metadata, ["deadline", "due_date", "fecha_limite", "expires_at", "sla"]) ?? nextFollowUp;
+  const deadlineLabel = (() => {
+    if (deadlineValue == null) return "—";
+    const date = new Date(String(deadlineValue));
+    return Number.isNaN(date.getTime()) ? String(deadlineValue) : formatDate(date);
+  })();
+
   return (
   <>
-  <OperationDialog open={dialog === "delegation"} 
+  <OperationDialog open={dialog === "delegation"}
     onOpenChange={(open) => setDialog(open ? "delegation" : null)}>
     <OperationDialogContent>
       <OperationDialogHeader>
@@ -190,7 +697,39 @@ export default function CaseDetailPage() {
       <DelegationForm onSubmit={delegateCase} onCancel={() => setDialog(null)} submitting={processing} />
     </OperationDialogContent>
   </OperationDialog>
-  
+
+  <OperationDialog open={dialog === "edit"} onOpenChange={(open) => setDialog(open ? "edit" : null)}>
+    <OperationDialogContent>
+      <OperationDialogHeader>
+        <OperationDialogTitle>Editar información del caso</OperationDialogTitle>
+        <OperationDialogDescription>Actualiza manualmente los datos del caso; los cambios se guardan de inmediato.</OperationDialogDescription>
+      </OperationDialogHeader>
+      {item ? (
+        <CaseEditForm
+          submitting={processing}
+          onCancel={() => setDialog(null)}
+          onSubmit={saveCaseInfo}
+          defaultValues={{
+            title: item.title,
+            description: item.description || "",
+            priority: item.priority,
+            status: item.status,
+            contact_id: item.contact_id || "",
+            assigned_to: item.assigned_to || "",
+            department_id: item.department_id || "",
+            amount: typeof item.metadata.amount === "number" || typeof item.metadata.amount === "string" ? String(item.metadata.amount) : "",
+            deadline: typeof item.metadata.deadline === "string" ? item.metadata.deadline.slice(0, 10) : "",
+          }}
+          optionLabels={{
+            contact: item.contact_id ? item.client : undefined,
+            assignee: item.assigned_to ? item.assignee : undefined,
+            department: item.department_id ? item.department : undefined,
+          }}
+        />
+      ) : null}
+    </OperationDialogContent>
+  </OperationDialog>
+
   <OperationDialog open={dialog === "follow-up"} onOpenChange={(open) => setDialog(open ? "follow-up" : null)}>
     <OperationDialogContent>
       <OperationDialogHeader>
@@ -207,6 +746,8 @@ export default function CaseDetailPage() {
     title="Acciones del caso"
     description="Estas acciones se validan y procesan mediante el workflow correspondiente."
     actions={[
+      { id: "analyze", label: "Analizar caso", description: "Ejecuta un análisis del caso y registra el resultado en aprobaciones.", workflow: "PE02", icon: <Sparkles className="h-4 w-4" />,
+        onSelect: () => void runCaseAction("analyze_case") },
       { id: "verify", label: "Verificar caso", description: "Confirma que la gestión cumple las condiciones del caso.", workflow: "PE12", icon: <ShieldCheck className="h-4 w-4" />,
         onSelect: () => void runCaseAction("verify_case") },
       { id: "close", label: "Cerrar caso", description: "Registra el cierre definitivo después de la resolución.", workflow: "PE12", icon: <CircleCheck className="h-4 w-4" />, tone: "warning" as const,
@@ -222,7 +763,7 @@ export default function CaseDetailPage() {
     <Link href="/cases" className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
       <ArrowLeft className="h-3.5 w-3.5" />Volver a casos
     </Link>
-    
+
     <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
       <div>
         <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -231,7 +772,7 @@ export default function CaseDetailPage() {
           <CaseStatusBadge status={item.status} />
         </div>
         <h1 className="text-3xl font-semibold tracking-[-.04em] max-w-3xl">{item.title}</h1>
-        <p className="text-muted-foreground mt-2 max-w-2xl">{item.description}</p>
+        {item.description ? <p className="text-muted-foreground mt-2 max-w-2xl">{item.description}</p> : null}
       </div>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => setActionCenterOpen(true)} disabled={processing}>
@@ -242,45 +783,58 @@ export default function CaseDetailPage() {
         </Button>
       </div>
     </div>
-    
+
     <div className="grid gap-6 xl:grid-cols-[1fr_340px]">
       <div className="space-y-6">
         <Card>
           <CardHeader className="flex-row items-center justify-between">
-            <CardTitle className="text-[13px] uppercase tracking-wide">Línea de tiempo
-              </CardTitle>
-              <span className="text-xs text-muted-foreground">{formatRelativeTime(item.updated_at)}
-                </span>
-                </CardHeader>
-                <CardContent>
-                  <div className="relative pl-7 space-y-7 before:absolute before:left-2 before:top-2 before:bottom-2 before:w-px before:bg-border">
-                    <div className="relative">
-                    <span className="absolute -left-6.5 top-0 h-4.25 w-4.25 rounded-full bg-info/15 text-info flex items-center justify-center">
-                    <Mail className="h-3 w-3" />
-                    </span>
-                    <p className="text-sm font-medium">Correo recibido</p>
-                    <p className="text-xs text-muted-foreground mt-1">Mariana López envió una solicitud relacionada con este caso.</p>
-                    <p className="font-mono text-[10px] text-muted-foreground mt-2">Hoy · 09:42</p>
-                  </div>
-                  <div className="relative">
-                    <span className="absolute -left-6.5 top-0 h-4.25 w-4.25 rounded-full bg-[#d7e7e2] text-[#28584e] flex items-center justify-center">
-                      <Bot className="h-3 w-3" />
-                    </span>
-                    <p className="text-sm font-medium">Agente evaluó el caso</p>
-                    <p className="text-xs text-muted-foreground mt-1">Clasificado como urgente y requiere aprobación humana.</p>
-                    <p className="font-mono text-[10px] text-muted-foreground mt-2">Hoy · 09:43</p>
-                  </div>
-                  <div className="relative">
-                    <span className="absolute -left-6.5 top-0 h-4.25 w-4.25 rounded-full bg-warning/15 text-warning flex items-center justify-center">
-                      <FileText className="h-3 w-3" />
-                    </span>
-                    <p className="text-sm font-medium">Aprobación solicitada</p>
-                    <p className="text-xs text-muted-foreground mt-1">El borrador de respuesta está listo para revisión.</p>
-                    <p className="font-mono text-[10px] text-muted-foreground mt-2">Hoy · 09:45</p>
-                  </div>
+            <CardTitle className="text-[13px] uppercase tracking-wide">Línea de tiempo</CardTitle>
+            <span className="text-xs text-muted-foreground">{formatRelativeTime(item.updated_at)}</span>
+          </CardHeader>
+          <CardContent>
+            {timeline.length === 0 ? (
+              <p className="text-xs text-muted-foreground">Aún no hay actividad registrada para este caso.</p>
+            ) : (
+              <>
+                <div className="relative pl-7 space-y-7 before:absolute before:left-2 before:top-2 before:bottom-2 before:w-px before:bg-border">
+                  {runningActions.map((action) => (
+                    <div key={`running-${action.id}`} className="relative">
+                      <span className="absolute -left-6.5 top-0 h-4.25 w-4.25 rounded-full flex items-center justify-center bg-primary/10 text-primary">
+                        <LoaderCircle className="h-3 w-3 animate-spin" />
+                      </span>
+                      <p className="text-sm font-medium">{ACTION_RUNNING_LABELS[action.action_type] || `${ACTION_LABELS[action.action_type] || humanize(action.action_type)} en curso`}</p>
+                      <p className="text-xs text-muted-foreground mt-1 animate-pulse">{[action.workflow_name, "en curso…"].filter(Boolean).join(" · ")}</p>
+                    </div>
+                  ))}
+                  {(timelineExpanded ? timeline : timeline.slice(0, TIMELINE_PREVIEW_COUNT)).map((event) => {
+                    const style = TIMELINE_STYLES[event.kind];
+                    const Icon = style.icon;
+                    return (
+                      <div key={event.id} className="relative">
+                        <span className={`absolute -left-6.5 top-0 h-4.25 w-4.25 rounded-full flex items-center justify-center ${event.failed ? "bg-destructive/10 text-destructive" : style.className}`}>
+                          <Icon className="h-3 w-3" />
+                        </span>
+                        <p className="text-sm font-medium">{event.title}</p>
+                        {event.description ? <TimelineDescription text={event.description} /> : null}
+                        <p className="font-mono text-[10px] text-muted-foreground mt-2">{formatDateTime(event.at)}</p>
+                      </div>
+                    );
+                  })}
                 </div>
-              </CardContent>
-            </Card>
+                {timeline.length > TIMELINE_PREVIEW_COUNT ? (
+                  <Button variant="ghost" size="sm" className="mt-5 w-full justify-center text-muted-foreground"
+                    onClick={() => setTimelineExpanded((expanded) => !expanded)}>
+                    {timelineExpanded ? (
+                      <><ChevronUp />Ver menos eventos</>
+                    ) : (
+                      <><ChevronDown />Ver {timeline.length - TIMELINE_PREVIEW_COUNT} eventos más</>
+                    )}
+                  </Button>
+                ) : null}
+              </>
+            )}
+          </CardContent>
+        </Card>
       <Card>
         <CardHeader className="flex-row items-center justify-between">
           <CardTitle className="text-[13px] uppercase tracking-wide">Análisis del agente</CardTitle>
@@ -294,19 +848,21 @@ export default function CaseDetailPage() {
               <div>
                 <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Prioridad detectada</p>
                 <div className="mt-1">
-                  <PriorityBadge priority="urgent" />
+                  <PriorityBadge priority={evaluation?.priority || item.priority} />
                 </div>
               </div>
               <div className="border-l pl-3">
                 <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Decisión</p>
-                <p className="text-xs font-medium mt-1">Requiere aprobación humana</p>
+                <p className="text-xs font-medium mt-1">{decisionLabel}</p>
               </div>
-              <div className="border-l pl-3">
-                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Confianza</p>
-                <p className="text-xs font-semibold mt-1">94%</p>
-              </div>
+              {confidenceLabel ? (
+                <div className="border-l pl-3">
+                  <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Confianza</p>
+                  <p className="text-xs font-semibold mt-1">{confidenceLabel}</p>
+                </div>
+              ) : null}
             </div>
-            <p className="text-sm leading-relaxed">El cliente solicita una autorización comercial con un límite de tiempo inferior a 48 horas.</p>
+            <p className="text-sm leading-relaxed">{evaluation?.reasoning || item.description || "El agente aún no registró un análisis para este caso."}</p>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mt-5">
             <div>
@@ -315,12 +871,18 @@ export default function CaseDetailPage() {
             </div>
             <div>
               <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Monto</p>
-              <p className="text-xs font-medium mt-1">$12,500</p>
+              <p className="text-xs font-medium mt-1">{amountLabel}</p>
             </div>
             <div>
               <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Fecha límite</p>
-              <p className="text-xs font-medium mt-1">25 ago 2026</p>
+              <p className="text-xs font-medium mt-1">{deadlineLabel}</p>
             </div>
+            {detectedClient ? (
+              <div>
+                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Cliente detectado</p>
+                <p className="text-xs font-medium mt-1">{detectedClient}</p>
+              </div>
+            ) : null}
           </div>
         </CardContent>
       </Card>
@@ -328,7 +890,7 @@ export default function CaseDetailPage() {
         <CardHeader>
           <CardTitle className="text-[13px] uppercase tracking-wide">Conversación</CardTitle>
         </CardHeader>
-          
+
           <CardContent>
             <div className="space-y-4">
               {messages.length === 0 && <p className="text-xs text-muted-foreground">Aún no hay mensajes en esta conversación.</p>}
@@ -367,7 +929,7 @@ export default function CaseDetailPage() {
        <aside className="space-y-6">
         <Card>
           <CardHeader>
-            <CardTitle className="text-[13px] uppercase tracking-wide">Información del caso</CardTitle> 
+            <CardTitle className="text-[13px] uppercase tracking-wide">Información del caso</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex items-start gap-3">
@@ -400,6 +962,24 @@ export default function CaseDetailPage() {
               <span className="text-muted-foreground">Actualizado</span>
               <span>{formatDateTime(item.updated_at)}</span>
             </div>
+            {item.resolved_at ? (
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-muted-foreground">Resuelto</span>
+                <span>{formatDateTime(item.resolved_at)}</span>
+              </div>
+            ) : null}
+            {item.closed_at ? (
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-muted-foreground">Cerrado</span>
+                <span>{formatDateTime(item.closed_at)}</span>
+              </div>
+            ) : null}
+            <div className="border-t pt-4">
+              <Button variant="outline" className="w-full justify-start"
+                onClick={() => setDialog("edit")} disabled={processing}>
+                <Pencil />Editar información <ChevronRight className="ml-auto" />
+              </Button>
+            </div>
           </CardContent>
         </Card>
         <Card>
@@ -407,17 +987,29 @@ export default function CaseDetailPage() {
           <CardHeader>
             <CardTitle className="text-[13px] uppercase tracking-wide">Acciones pendientes</CardTitle>
           </CardHeader>
-          
+
           <CardContent className="space-y-2">
-            <Button variant="outline" className="w-full justify-start" 
-              onClick={() => toast.info("No hay una aprobación vinculada disponible para revisar.")}>
-              <FileText />Revisar aprobación <ChevronRight className="ml-auto" />
+            <Button variant="outline" className="w-full justify-start"
+              onClick={() => void runCaseAction("analyze_case")} disabled={processing}>
+              <Sparkles />Analizar caso <ChevronRight className="ml-auto" />
             </Button>
-            <Button variant="outline" className="w-full justify-start" 
+            {pendingApproval ? (
+              <Link href="/operations?tab=approvals" className="block">
+                <Button variant="outline" className="w-full justify-start">
+                  <FileText />Revisar aprobación <ChevronRight className="ml-auto" />
+                </Button>
+              </Link>
+            ) : (
+              <Button variant="outline" className="w-full justify-start"
+                onClick={() => toast.info("Este caso no tiene aprobaciones pendientes.")}>
+                <FileText />Revisar aprobación <ChevronRight className="ml-auto" />
+              </Button>
+            )}
+            <Button variant="outline" className="w-full justify-start"
               onClick={() => setDialog("delegation")}>
               <UsersIcon />Delegar caso <ChevronRight className="ml-auto" />
             </Button>
-            <Button variant="outline" className="w-full justify-start" 
+            <Button variant="outline" className="w-full justify-start"
               onClick={() => setDialog("follow-up")}>
               <CalendarClock />Crear seguimiento <ChevronRight className="ml-auto" />
             </Button>

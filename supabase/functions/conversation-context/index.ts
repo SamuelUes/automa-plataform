@@ -81,6 +81,10 @@ function result(data: unknown, count: number, cap: number, source: string, refs:
   return {
     data,
     refs,
+    source,
+    source_version: "v1",
+    retrieved_at: new Date().toISOString(),
+    freshness: "fresh",
     coverage: {
       status: count >= cap ? "PARTIAL" : "COMPLETE",
       missing_sources: [],
@@ -99,6 +103,7 @@ function emptyResult(source: string) {
 const EMAIL_DRAFT_SELECT = "id,organization_id,case_id,conversation_id,email_id,status,subject,body,metadata,created_at,updated_at";
 const EMAIL_SELECT = "id,organization_id,thread_id,case_id,direction,evaluation,sender,recipients,subject,body_text,received_at,sent_at,created_at,metadata";
 const CASE_SELECT = "id,organization_id,case_number,title,description,status,priority,assigned_to,department_id,metadata,created_at,updated_at,resolved_at,closed_at";
+const CASE_SEARCH_SELECT = "id,organization_id,case_number,title,description,status,priority,assigned_to,department_id,metadata,created_at,updated_at,resolved_at,closed_at";
 const ACTION_SELECT = "id,organization_id,case_id,conversation_id,action_type,status,input_data,output_data,error_data,created_at,started_at,completed_at";
 
 function draftFilters(request: ContextBrokerRequest, conversation: Conversation, caseId?: string | null): QuerySpec["filters"] {
@@ -150,8 +155,17 @@ async function loadEmails(adapter: QueryAdapter, request: ContextBrokerRequest) 
   if (p.direction) filters.push(["direction", "eq", p.direction]);
   if (p.from) filters.push(["created_at", "gte", p.from]);
   if (p.to) filters.push(["created_at", "lte", p.to]);
-  if (p.query) filters.push(["subject", "ilike", `%${escapeLike(String(p.query))}%`]);
-  const data = await query(adapter, "emails", { select: EMAIL_SELECT, filters, order: [["created_at", false], ["id", false]], limit });
+  const order: Array<[string, boolean]> = [["created_at", false], ["id", false]];
+  if (!p.query) {
+    const data = await query(adapter, "emails", { select: EMAIL_SELECT, filters, order, limit });
+    return result(data, data.length, limit, "emails");
+  }
+  const queryText = `%${escapeLike(String(p.query))}%`;
+  const [bySubject, byBody] = await Promise.all([
+    query(adapter, "emails", { select: EMAIL_SELECT, filters: [...filters, ["subject", "ilike", queryText]], order, limit }),
+    query(adapter, "emails", { select: EMAIL_SELECT, filters: [...filters, ["body_text", "ilike", queryText]], order, limit }),
+  ]);
+  const data = [...bySubject, ...byBody].filter((email, index, all) => all.findIndex((candidate) => candidate.id === email.id) === index).slice(0, limit);
   return result(data, data.length, limit, "emails");
 }
 
@@ -193,8 +207,15 @@ export async function executeContextBroker(adapter: QueryAdapter, request: Conte
       if (p.status) draftFilters.push(["status", "eq", p.status]);
       return loadSource(adapter, "email_drafts", EMAIL_DRAFT_SELECT, draftFilters, normalizeLimit(p.limit, MAX.drafts));
     }
-    case "list_case_delegations": return loadSource(adapter, "delegations", "id,organization_id,case_id,assigned_to,assigned_by,department_id,reason,status,metadata,created_at,completed_at", [["organization_id", "eq", request.organization_id], ["case_id", "eq", p.case_id || scope.case_id]], normalizeLimit(p.limit, MAX.delegations));
-    case "list_case_followups": return loadSource(adapter, "follow_ups", "id,organization_id,case_id,scheduled_for,reason,status,attempt_count,metadata,created_at,completed_at", [["organization_id", "eq", request.organization_id], ["case_id", "eq", p.case_id || scope.case_id]], normalizeLimit(p.limit, MAX.follow_ups), [["scheduled_for", true], ["id", true]]);
+    case "list_case_delegations": return loadSource(adapter, "delegations", "id,organization_id,case_id,assigned_to,assigned_by,department_id,reason,status,metadata,created_at,completed_at", [["organization_id", "eq", request.organization_id], ["case_id", "eq", p.case_id || scope.case_id], ...(p.status ? [["status", "eq", p.status] as [string, "eq", unknown]] : [])], normalizeLimit(p.limit, MAX.delegations));
+    case "list_case_followups": return loadSource(adapter, "follow_ups", "id,organization_id,case_id,scheduled_for,reason,status,attempt_count,metadata,created_at,completed_at", [["organization_id", "eq", request.organization_id], ["case_id", "eq", p.case_id || scope.case_id], ...(p.status ? [["status", "eq", p.status] as [string, "eq", unknown]] : [])], normalizeLimit(p.limit, MAX.follow_ups), [["scheduled_for", true], ["id", true]]);
+    case "search_cases": {
+      const limit = normalizeLimit(p.limit, 40);
+      const filters: QuerySpec["filters"] = [["organization_id", "eq", request.organization_id]];
+      if (p.status) filters.push(["status", "eq", p.status]);
+      if (p.query) filters.push(["title", "ilike", `%${escapeLike(String(p.query))}%`]);
+      return loadSource(adapter, "cases", CASE_SEARCH_SELECT, filters, limit);
+    }
     case "get_case_context": {
       const caseId = p.case_id || scope.case_id;
       if (!caseId) return { data: null, refs: [], coverage: { status: "COMPLETE", missing_sources: [], truncated: false, sources: [] } };
@@ -203,11 +224,12 @@ export async function executeContextBroker(adapter: QueryAdapter, request: Conte
     case "get_related_activity": return loadSource(adapter, "actions", "id,organization_id,case_id,conversation_id,action_type,status,input_data,output_data,error_data,created_at,started_at,completed_at", [["organization_id", "eq", request.organization_id], ...(scope.case_id || p.case_id ? [["case_id", "eq", p.case_id || scope.case_id] as [string, "eq", unknown]] : []), ...(p.conversation_id || request.conversation_id ? [["conversation_id", "eq", p.conversation_id || request.conversation_id] as [string, "eq", unknown]] : [])], normalizeLimit(p.limit, MAX.actions));
     case "get_context_snapshot": {
       const limit = normalizeLimit(p.limit, 40);
-      const sources = ["messages", "context", "case", "emails", "email_drafts", "delegations", "follow_ups", "actions"];
+      const sources = ["messages", "context", "case", "cases", "emails", "email_drafts", "delegations", "follow_ups", "actions"];
       const loaders: Array<[string, Promise<unknown>]> = [
         ["messages", loadSource(adapter, "messages", "id,conversation_id,user_id,sender_type,role,channel,content,content_json,metadata,created_at", [["conversation_id", "eq", request.conversation_id]], Math.min(limit, MAX.messages), [["created_at", false], ["id", false]])],
         ["context", loadSource(adapter, "context", "id,organization_id,conversation_id,case_id,context_type,content_json,version,created_at,updated_at", [["organization_id", "eq", request.organization_id], ["conversation_id", "eq", request.conversation_id]], 1, [["created_at", false], ["id", false]], false)],
         ["case", scope.case_id ? loadSource(adapter, "cases", CASE_SELECT, [["organization_id", "eq", request.organization_id], ["id", "eq", scope.case_id]], 1, [["created_at", false], ["id", false]], false) : Promise.resolve(emptyResult("case"))],
+        ["cases", loadSource(adapter, "cases", CASE_SEARCH_SELECT, [["organization_id", "eq", request.organization_id]], Math.min(limit, 40))],
         ["emails", loadSource(
           adapter,
           "emails",
@@ -222,7 +244,7 @@ export async function executeContextBroker(adapter: QueryAdapter, request: Conte
         ["actions", loadSource(adapter, "actions", ACTION_SELECT, [["organization_id", "eq", request.organization_id], ["conversation_id", "eq", request.conversation_id]], MAX.actions)],
       ];
       const settled = await Promise.allSettled(loaders.map(([, promise]) => promise));
-      const output: Record<string, unknown> = { conversation: scope, messages: [], context: null, case: null, emails: [], email_drafts: [], delegations: [], follow_ups: [], actions: [] };
+      const output: Record<string, unknown> = { conversation: scope, messages: [], context: null, case: null, cases: [], emails: [], email_drafts: [], delegations: [], follow_ups: [], actions: [] };
       const refs: unknown[] = [];
       const missing: string[] = [];
       const truncated: string[] = [];

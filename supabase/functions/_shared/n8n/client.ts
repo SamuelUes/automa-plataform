@@ -42,7 +42,9 @@ export async function triggerWorkflow(payload: N8nWorkflowPayload): Promise<N8nR
   const ingressSecret = Deno.env.get("N8N_INGRESS_SECRET");
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   if (ingressSecret) headers["x-prologistica-secret"] = ingressSecret;
-  const workflowPath = payload.workflow_code ? `/webhook/prologistica-${payload.workflow_code.toLowerCase()}` : "/webhook/prologistica";
+  const workflowPath = payload.workflow_code
+    ? `/webhook/prologistica-${payload.workflow_code.toLowerCase().replaceAll("_", "-")}`
+    : "/webhook/prologistica";
   const response = await fetch(`${getN8nUrl()}${workflowPath}`, { 
     method: "POST", 
     headers, 

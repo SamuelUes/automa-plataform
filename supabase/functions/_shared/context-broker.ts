@@ -7,6 +7,7 @@ export const contextBrokerOperations = [
   "search_messages",
   "list_email_drafts",
   "get_case_context",
+  "search_cases",
   "list_case_delegations",
   "list_case_followups",
   "get_related_activity",
@@ -75,6 +76,13 @@ const caseContextParameters = z.object({
   limit: boundedLimit,
 }).strict();
 
+const searchCaseParameters = z.object({
+  query: z.string().trim().min(1).max(500).optional(),
+  status,
+  limit: boundedLimit,
+  cursor,
+}).strict();
+
 const caseListParameters = z.object({
   case_id: uuid.optional(),
   status,
@@ -110,6 +118,7 @@ export const contextBrokerRequestSchema = z.discriminatedUnion("operation", [
   requestSchema("search_messages", searchMessageParameters),
   requestSchema("list_email_drafts", emailDraftParameters),
   requestSchema("get_case_context", caseContextParameters),
+  requestSchema("search_cases", searchCaseParameters),
   requestSchema("list_case_delegations", caseListParameters),
   requestSchema("list_case_followups", caseListParameters),
   requestSchema("get_related_activity", relatedActivityParameters),

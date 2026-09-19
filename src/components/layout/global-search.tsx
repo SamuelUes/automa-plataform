@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { hasRole } from "@/lib/permissions";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { BriefcaseBusiness, FileCheck2, Inbox, LayoutDashboard, Mail, Search, Settings, Users, Workflow, X } from "lucide-react";
+import { BriefcaseBusiness, FileCheck2, Inbox, LayoutDashboard, Mail, Search, Settings, Users, Workflow, X, Zap } from "lucide-react";
 
 type SearchResults = {
   cases: Array<{ id: string; case_number: number; title: string }>;
@@ -28,7 +28,9 @@ const commands: SearchItem[] = [
   { id: "nav-dashboard", label: "Ir al inicio", meta: "Navegación", href: "/dashboard", icon: LayoutDashboard },
   { id: "nav-cases", label: "Ver casos", meta: "Operaciones", href: "/cases", icon: BriefcaseBusiness },
   { id: "nav-emails", label: "Abrir correos", meta: "Operaciones", href: "/emails", icon: Inbox },
-  { id: "nav-approvals", label: "Revisar aprobaciones", meta: "Decisiones", href: "/approvals", icon: FileCheck2 },
+  { id: "nav-approvals", label: "Revisar aprobaciones", meta: "Decisiones", href: "/operations?tab=approvals", icon: FileCheck2 },
+  { id: "nav-delegations", label: "Ver delegaciones", meta: "Operaciones", href: "/operations?tab=delegations", icon: Users },
+  { id: "nav-follow-ups", label: "Ver seguimientos", meta: "Operaciones", href: "/operations?tab=follow-ups", icon: Zap },
   { id: "nav-automations", label: "Ver automatizaciones", meta: "Sistema", href: "/automations", icon: Workflow },
   { id: "nav-settings", label: "Abrir configuración", meta: "Sistema", href: "/settings", icon: Settings },
 ];
@@ -62,7 +64,8 @@ export function GlobalSearch() {
   const visibleCommands = useMemo(
     () => commands.filter((item) => {
       if (item.id === "nav-automations" || item.id === "nav-settings") return role === "owner";
-      if (item.id === "nav-cases") return hasRole(role, "manager");
+      if (item.id === "nav-cases" || item.id === "nav-delegations") return hasRole(role, "manager");
+      if (item.id === "nav-follow-ups") return hasRole(role, "admin");
       if (item.id === "nav-emails" || item.id === "nav-approvals") return hasRole(role, "agent");
       return true;
     }),

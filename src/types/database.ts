@@ -353,6 +353,7 @@ export type Database = {
           conversation_type: string;
           status: ConversationStatus;
           context: Json;
+          is_show: boolean;
           created_at: string;
           updated_at: string;
         };
@@ -365,11 +366,13 @@ export type Database = {
           conversation_type?: string;
           status?: ConversationStatus;
           context?: Json;
+          is_show?: boolean;
         };
         Update: {
           title?: string | null;
           status?: ConversationStatus;
           context?: Json;
+          is_show?: boolean;
         };
       };
       messages: {
@@ -402,6 +405,35 @@ export type Database = {
           content?: string | null;
           content_json?: Json;
         };
+      };
+      document_analyses: {
+        Row: {
+          id: string;
+          organization_id: string;
+          uploaded_by: string | null;
+          conversation_id: string | null;
+          request_id: string | null;
+          source_message_id: string | null;
+          workflow_execution_id: string | null;
+          parent_workflow_execution_id: string | null;
+          original_name: string;
+          mime_type: string;
+          byte_size: number;
+          checksum: string | null;
+          storage_path: string;
+          processing_status: string;
+          analysis_request: string | null;
+          extracted_metadata: Json;
+          analysis_result: Json;
+          error_data: Json;
+          metadata: Json;
+          created_at: string;
+          updated_at: string;
+          completed_at: string | null;
+          expires_at: string;
+        };
+        Insert: Record<string, unknown>;
+        Update: Record<string, unknown>;
       };
       actions: {
         Row: {
@@ -462,7 +494,7 @@ export type Database = {
           action_id: string | null;
           requested_from: string | null;
           status: ApprovalStatus;
-          decision: string | null;
+          decision: Json | null;
           comment: string | null;
           requested_at: string;
           responded_at: string | null;
@@ -474,12 +506,12 @@ export type Database = {
           action_id?: string | null;
           requested_from?: string | null;
           status?: ApprovalStatus;
-          decision?: string | null;
+          decision?: Json | null;
           comment?: string | null;
         };
         Update: {
           status?: ApprovalStatus;
-          decision?: string | null;
+          decision?: Json | null;
           comment?: string | null;
           responded_at?: string | null;
         };
@@ -548,6 +580,131 @@ export type Database = {
           attempt_count?: number;
           last_attempt_at?: string | null;
           completed_at?: string | null;
+        };
+      };
+      assistant_orchestration_plans: {
+        Row: {
+          id: string;
+          organization_id: string;
+          conversation_id: string;
+          parent_workflow_execution_id: string | null;
+          request_id: string;
+          created_by: string | null;
+          intent_kind: string;
+          status: string;
+          normalized_request: Json;
+          plan_json: Json;
+          policy_snapshot: Json;
+          max_steps: number;
+          max_retries: number;
+          requires_confirmation: boolean;
+          confirmation_status: string;
+          result_summary: Json;
+          error_data: Json;
+          idempotency_key: string;
+          current_step: string | null;
+          created_at: string;
+          started_at: string | null;
+          completed_at: string | null;
+          updated_at: string;
+        };
+        Insert: Record<string, unknown>;
+        Update: Record<string, unknown>;
+      };
+      assistant_requests: {
+        Row: {
+          request_id: string;
+          organization_id: string;
+          user_id: string | null;
+          conversation_id: string;
+          source_message_id: string | null;
+          source_channel: string;
+          parent_request_id: string | null;
+          parent_plan_id: string | null;
+          parent_workflow_execution_id: string | null;
+          context_id: string | null;
+          context_version: number | null;
+          intent_kind: string | null;
+          route: string | null;
+          status: string;
+          input_summary: string;
+          analysis_refs: Json;
+          plan_id: string | null;
+          response_message_id: string | null;
+          error_data: Json;
+          runtime_version: string;
+          idempotency_key: string;
+          created_at: string;
+          updated_at: string;
+          completed_at: string | null;
+        };
+        Insert: Record<string, unknown>;
+        Update: Record<string, unknown>;
+      };
+      email_case_links: {
+        Row: {
+          id: string;
+          organization_id: string;
+          email_id: string;
+          case_id: string;
+          created_by: string | null;
+          source: string;
+          idempotency_key: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          email_id: string;
+          case_id: string;
+          created_by?: string | null;
+          source?: string;
+          idempotency_key: string;
+        };
+        Update: {
+          source?: string;
+        };
+      };
+      email_automation_rules: {
+        Row: {
+          id: string;
+          organization_id: string;
+          created_by: string | null;
+          name: string;
+          description: string | null;
+          status: string;
+          trigger_type: string;
+          match_conditions: Json;
+          action_type: string;
+          action_config: Json;
+          version: number;
+          idempotency_key: string;
+          last_triggered_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          created_by?: string | null;
+          name: string;
+          description?: string | null;
+          status?: string;
+          trigger_type?: string;
+          match_conditions?: Json;
+          action_type?: string;
+          action_config?: Json;
+          version?: number;
+          idempotency_key: string;
+        };
+        Update: {
+          name?: string;
+          description?: string | null;
+          status?: string;
+          match_conditions?: Json;
+          action_config?: Json;
+          version?: number;
+          last_triggered_at?: string | null;
         };
       };
       workflow_definitions: {
