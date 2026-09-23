@@ -2,9 +2,17 @@ declare const Deno: { serve(handler: (request: Request) => Response | Promise<Re
 
 import { cors } from "../_shared/cors.ts";
 import { getAuthedClient } from "../_shared/auth.ts";
-import { adminClient, createCommand, createExecution } from "../_shared/integration.ts";
+import { adminClient, createCommand, createExecution, isUuid } from "../_shared/integration.ts";
 import { triggerWorkflow } from "../_shared/n8n/client.ts";
 import { actionInputSchema } from "../_shared/validation.ts";
+import { buildAuthorizeUrl, isCalendarProvider, revokeGrant, signState } from "../_shared/calendarOAuth.ts";
+import {
+  buildMailAuthorizeUrl,
+  isMailProvider,
+  revokeMailGrant,
+  signMailState,
+} from "../_shared/emailOAuth.ts";
+import { decryptSecret } from "../_shared/calendarCrypto.ts";
 
 const targetWorkflowByAction: Record<string, string> = {
   create_case: "COMMAND01",
@@ -20,17 +28,22 @@ const targetWorkflowByAction: Record<string, string> = {
   verify_case: "PE12",
   close_case: "PE12",
   analyze_case: "PE02",
+  schedule_meeting: "CAL01",
+  update_meeting: "CAL01",
+  cancel_meeting: "CAL01",
 };
 
 const privilegedActions = new Set(["close_case", "resolve_case", "verify_case"]);
 const sensitiveActions = new Set([
   "approve_email",
   "reject_approval",
-  "send_email",
   "delegate_case",
   "resolve_case",
   "verify_case",
   "close_case",
+  "schedule_meeting",
+  "update_meeting",
+  "cancel_meeting",
 ]);
 
 function evaluateAuthority(actionType: string, 
@@ -101,6 +114,49 @@ Deno.serve(async (req: Request) => {
       return Response.json({ error: "scheduled_for es obligatorio para crear un seguimiento" }, 
         { status: 422, headers: cors(req) });
     }
+    if (actionType === "schedule_meeting") {
+      const input = body.input_data || {};
+      if (typeof input.connection_id !== "string" || typeof input.title !== "string" || !input.title.trim()
+        || typeof input.start_at !== "string" || typeof input.end_at !== "string") {
+        return Response.json({ error: "connection_id, title, start_at y end_at son obligatorios para agendar una reunión." },
+          { status: 422, headers: cors(req) });
+      }
+      if (Number.isNaN(Date.parse(input.start_at)) || Number.isNaN(Date.parse(input.end_at))) {
+        return Response.json({ error: "start_at y end_at deben ser fechas ISO válidas." },
+          { status: 422, headers: cors(req) });
+      }
+    }
+    if (["update_meeting", "cancel_meeting"].includes(actionType) && typeof body.input_data?.event_id !== "string") {
+      return Response.json({ error: "event_id es obligatorio para actualizar o cancelar una reunión." },
+        { status: 422, headers: cors(req) });
+    }
+    if (actionType === "connect_calendar" && !isCalendarProvider(body.input_data?.provider)) {
+      return Response.json({ error: "provider (google|microsoft) es obligatorio para conectar un calendario." },
+        { status: 422, headers: cors(req) });
+    }
+    if (actionType === "disconnect_calendar" && typeof body.input_data?.connection_id !== "string") {
+      return Response.json({ error: "connection_id es obligatorio para desconectar un calendario." },
+        { status: 422, headers: cors(req) });
+    }
+    if (actionType === "connect_mailbox") {
+      if (!isMailProvider(body.input_data?.provider)) {
+        return Response.json({ error: "provider (google|microsoft) es obligatorio para conectar un buzón." },
+          { status: 422, headers: cors(req) });
+      }
+      const ownerType = body.input_data?.owner_type;
+      if (ownerType !== "personal" && ownerType !== "department") {
+        return Response.json({ error: "owner_type (personal|department) es obligatorio para conectar un buzón." },
+          { status: 422, headers: cors(req) });
+      }
+      if (ownerType === "department" && typeof body.input_data?.department_id !== "string") {
+        return Response.json({ error: "department_id es obligatorio para conectar un buzón de departamento." },
+          { status: 422, headers: cors(req) });
+      }
+    }
+    if (actionType === "disconnect_mailbox" && typeof body.input_data?.connection_id !== "string") {
+      return Response.json({ error: "connection_id es obligatorio para desconectar un buzón." },
+        { status: 422, headers: cors(req) });
+    }
     const targetWorkflowCode = targetWorkflowByAction[actionType] || body.workflow_code || (actionType === "schedule_follow_up" ? "PE06" : "PE02");
     if (privilegedActions.has(actionType)) {
       const { data: profile } = await client.from("users").select("organization_id,role").eq("id", user.id).single();
@@ -109,7 +165,7 @@ Deno.serve(async (req: Request) => {
         { status: 403, headers: cors(req) });
     }
 
-    const { data: profile } = await client.from("users").select("organization_id").eq("id", user.id).single();
+    const { data: profile } = await client.from("users").select("organization_id,role").eq("id", user.id).single();
     if (!profile) return Response.json(
       { error: "Usuario sin organización" },
       { status: 403, headers: cors(req) },
@@ -124,6 +180,58 @@ Deno.serve(async (req: Request) => {
     }
 
     const admin = adminClient();
+
+    let approvalGranted = false;
+    if (body.approval_id) {
+      const { data: approval } = await client.from("approvals").select("id,status,organization_id").eq("id", body.approval_id).eq("organization_id", profile.organization_id).maybeSingle();
+      approvalGranted = approval?.status === "approved";
+      if (approval && isUuid(body.input_data?.supersedes_action_id)) {
+        await admin.from("actions")
+          .update({ status: "cancelled", completed_at: new Date().toISOString() })
+          .eq("id", body.input_data.supersedes_action_id)
+          .eq("organization_id", profile.organization_id)
+          .eq("status", "pending");
+      }
+    }
+
+    if (actionType === "send_email") {
+      const connectionId = typeof body.input_data?.connection_id === "string" ? body.input_data.connection_id : "";
+      if (!connectionId) {
+        return Response.json({ error: "connection_id es obligatorio para enviar un correo: selecciona el buzón personal de origen." },
+          { status: 422, headers: cors(req) });
+      }
+      const { data: mailbox, error: mailboxError } = await admin.from("email_connections")
+        .select("id,owner_type,user_id,status,provider_account_email")
+        .eq("id", connectionId)
+        .eq("organization_id", profile.organization_id)
+        .maybeSingle();
+      if (mailboxError) throw mailboxError;
+      if (!mailbox) return Response.json(
+        { error: "El buzón seleccionado no existe o no pertenece a tu organización." },
+        { status: 404, headers: cors(req) },
+      );
+      if (mailbox.owner_type !== "personal") return Response.json(
+        { error: "Los buzones de departamento son de solo lectura; envía desde un buzón personal." },
+        { status: 409, headers: cors(req) },
+      );
+      if (mailbox.status !== "active") return Response.json(
+        { error: `El buzón seleccionado no está activo (estado: ${mailbox.status}).` },
+        { status: 409, headers: cors(req) },
+      );
+      const canSendFromAny = ["owner", "admin"].includes(profile.role);
+      if (mailbox.user_id !== user.id && !canSendFromAny && !approvalGranted) return Response.json(
+        { error: "Solo puedes enviar desde tus propios buzones conectados." },
+        { status: 403, headers: cors(req) },
+      );
+      const destination = typeof body.input_data?.destination === "string" && body.input_data.destination.trim()
+        ? body.input_data.destination.trim()
+        : (typeof body.input_data?.to === "string" ? body.input_data.to.trim() : "");
+      if (!destination || !String(body.input_data?.subject || "").trim() || !String(body.input_data?.body || "").trim()) {
+        return Response.json({ error: "to, subject y body son obligatorios para enviar un correo." },
+          { status: 422, headers: cors(req) });
+      }
+      body.input_data = { ...body.input_data, channel: "email", destination };
+    }
     const idempotencyKey = parsed.data.idempotency_key;
     const { data: existing } = await client.from("actions").select("id,status,action_type").eq("idempotency_key", idempotencyKey).maybeSingle();
     if (existing) return Response.json(
@@ -155,6 +263,47 @@ Deno.serve(async (req: Request) => {
         if (creationError) throw creationError;
       }
       return Response.json({ discarded: true, draft_id: draft.id, creation_id: creationId }, { headers: cors(req) });
+    }
+
+    let calendarConnection: { id: string; status: string; provider: string; refresh_token_encrypted: string | null } | null = null;
+    if (["schedule_meeting", "disconnect_calendar"].includes(actionType)) {
+      const connectionId = String(body.input_data.connection_id);
+      const { data: connection, error: connectionError } = await admin.from("calendar_connections")
+        .select("id,status,provider,refresh_token_encrypted")
+        .eq("id", connectionId)
+        .eq("organization_id", profile.organization_id)
+        .maybeSingle();
+      if (connectionError) throw connectionError;
+      if (!connection) return Response.json(
+        { error: "La conexión de calendario no existe o no pertenece a tu organización." },
+        { status: 404, headers: cors(req) },
+      );
+      if (actionType === "schedule_meeting" && connection.status !== "active") {
+        return Response.json(
+          { error: `La conexión de calendario no está activa (estado: ${connection.status}).` },
+          { status: 409, headers: cors(req) },
+        );
+      }
+      calendarConnection = connection;
+      body.input_data = { ...body.input_data, provider: connection.provider };
+    }
+
+    if (["update_meeting", "cancel_meeting"].includes(actionType)) {
+      const eventId = String(body.input_data.event_id);
+      const { data: event, error: eventError } = await admin.from("calendar_events")
+        .select("id,connection_id,external_event_id,status")
+        .eq("id", eventId)
+        .eq("organization_id", profile.organization_id)
+        .maybeSingle();
+      if (eventError) throw eventError;
+      if (!event) return Response.json(
+        { error: "El evento no existe o no pertenece a tu organización." },
+        { status: 404, headers: cors(req) },
+      );
+      if (event.status === "cancelled") {
+        return Response.json({ error: "El evento ya está cancelado." }, { status: 409, headers: cors(req) });
+      }
+      body.input_data = { ...body.input_data, connection_id: event.connection_id, external_event_id: event.external_event_id };
     }
 
     let creationId: string | null = null;
@@ -457,11 +606,6 @@ Deno.serve(async (req: Request) => {
       started_at: startedAt,
     }).select("id,status,action_type,workflow_id,workflow_name,input_data,created_at,started_at").single();
     if (actionError) throw actionError;
-    let approvalGranted = false;
-    if (body.approval_id) {
-      const { data: approval } = await client.from("approvals").select("id,status,organization_id").eq("id", body.approval_id).eq("organization_id", profile.organization_id).maybeSingle();
-      approvalGranted = approval?.status === "approved";
-    }
     const authority = evaluateAuthority(actionType, targetWorkflowCode, body.input_data || {}, approvalGranted);
     const { data: decision, error: decisionError } = await admin.from("authority_decisions").insert({
       organization_id: profile.organization_id,
@@ -535,8 +679,35 @@ Deno.serve(async (req: Request) => {
         event_data: authority,
         idempotency_key: `${idempotencyKey}:authority`,
       });
-      return Response.json({ action: { ...action, status: "pending" }, 
-        workflow_execution_id: executionId, authority }, 
+      let approvalId: string | null = null;
+      if (!["approve_email", "reject_approval"].includes(actionType)) {
+        const inputData = body.input_data || {};
+        const summary = typeof inputData.title === "string" ? inputData.title : null;
+        const timeRange = typeof inputData.start_at === "string" && typeof inputData.end_at === "string"
+          ? `${inputData.start_at} → ${inputData.end_at}`
+          : null;
+        const { data: approvalRow, error: approvalInsertError } = await admin.from("approvals").insert({
+          organization_id: profile.organization_id,
+          case_id: body.case_id || null,
+          action_id: action.id,
+          requested_from: user.id,
+          status: "pending",
+          decision: {
+            ...authority,
+            action_type: actionType,
+            input_data: inputData,
+            title: summary || actionType,
+            draft: [summary, timeRange, typeof inputData.description === "string" ? inputData.description : null]
+              .filter(Boolean).join("\n") || null,
+            workflow_execution_id: executionId,
+          },
+          comment: authority.reason,
+        }).select("id").single();
+        if (approvalInsertError) throw approvalInsertError;
+        approvalId = approvalRow?.id ?? null;
+      }
+      return Response.json({ action: { ...action, status: "pending" },
+        workflow_execution_id: executionId, authority, approval_id: approvalId },
         { status: 202, headers: cors(req) });
     }
 
@@ -578,6 +749,81 @@ Deno.serve(async (req: Request) => {
       }).eq("id", body.case_id).eq("organization_id", profile.organization_id);
       if (error) throw error;
       domainOutput = { ...authority, state: "delegated", assigned_to: body.input_data?.assigned_to || null };
+    } else if (actionType === "connect_calendar" && isCalendarProvider(body.input_data?.provider)) {
+      const state = await signState({
+        user_id: user.id,
+        org_id: profile.organization_id,
+        provider: body.input_data.provider,
+      });
+      const authorizeUrl = await buildAuthorizeUrl(body.input_data.provider, state);
+      domainOutput = { ...authority, state: "oauth_redirect", provider: body.input_data.provider, authorize_url: authorizeUrl };
+    } else if (actionType === "connect_mailbox" && isMailProvider(body.input_data?.provider)) {
+      const ownerType = body.input_data.owner_type === "department" ? "department" : "personal";
+      if (ownerType === "department") {
+        const { data: department, error: departmentError } = await admin.from("departments")
+          .select("id")
+          .eq("id", body.input_data.department_id)
+          .eq("organization_id", profile.organization_id)
+          .maybeSingle();
+        if (departmentError) throw departmentError;
+        if (!department) return Response.json(
+          { error: "El departamento no existe o no pertenece a tu organización." },
+          { status: 404, headers: cors(req) },
+        );
+      }
+      const state = await signMailState({
+        user_id: user.id,
+        org_id: profile.organization_id,
+        provider: body.input_data.provider,
+        owner_type: ownerType,
+        department_id: body.input_data.department_id || null,
+      });
+      const authorizeUrl = await buildMailAuthorizeUrl(body.input_data.provider, state);
+      domainOutput = { ...authority, state: "oauth_redirect", provider: body.input_data.provider, authorize_url: authorizeUrl };
+    } else if (actionType === "disconnect_mailbox" && body.input_data?.connection_id) {
+      const { data: mailbox, error: mailboxError } = await admin.from("email_connections")
+        .select("id,owner_type,user_id,provider,refresh_token_encrypted")
+        .eq("id", String(body.input_data.connection_id))
+        .eq("organization_id", profile.organization_id)
+        .maybeSingle();
+      if (mailboxError) throw mailboxError;
+      if (!mailbox) return Response.json(
+        { error: "El buzón no existe o no pertenece a tu organización." },
+        { status: 404, headers: cors(req) },
+      );
+      const canManageAny = ["owner", "admin"].includes(profile.role);
+      if (mailbox.owner_type === "personal" && mailbox.user_id !== user.id && !canManageAny) {
+        return Response.json({ error: "Solo puedes desconectar tus propios buzones." }, { status: 403, headers: cors(req) });
+      }
+      const refreshToken = await decryptSecret(mailbox.refresh_token_encrypted).catch(() => null);
+      if (refreshToken && isMailProvider(mailbox.provider)) {
+        await revokeMailGrant(mailbox.provider, refreshToken);
+      }
+      const { error } = await admin.from("email_connections").update({
+        status: "paused",
+        sync_cursor: null,
+        access_token_encrypted: null,
+        refresh_token_encrypted: null,
+        token_expires_at: null,
+        oauth_scope: null,
+      }).eq("id", mailbox.id).eq("organization_id", profile.organization_id);
+      if (error) throw error;
+      domainOutput = { ...authority, state: "disconnected", connection_id: mailbox.id };
+    } else if (actionType === "disconnect_calendar" && body.input_data?.connection_id) {
+      const refreshToken = await decryptSecret(calendarConnection?.refresh_token_encrypted).catch(() => null);
+      if (refreshToken && calendarConnection && isCalendarProvider(calendarConnection.provider)) {
+        await revokeGrant(calendarConnection.provider, refreshToken);
+      }
+      const { error } = await admin.from("calendar_connections").update({
+        status: "paused",
+        sync_cursor: null,
+        access_token_encrypted: null,
+        refresh_token_encrypted: null,
+        token_expires_at: null,
+        oauth_scope: null,
+      }).eq("id", String(body.input_data.connection_id)).eq("organization_id", profile.organization_id);
+      if (error) throw error;
+      domainOutput = { ...authority, state: "disconnected", connection_id: body.input_data.connection_id };
     } else if (["verify_case", "resolve_case", "close_case"].includes(actionType) && body.case_id) {
       const statusByAction: Record<string, string> = { verify_case: "verified", resolve_case: "resolved", close_case: "closed" };
       const status = statusByAction[actionType];
@@ -627,6 +873,7 @@ Deno.serve(async (req: Request) => {
         action_id: action.id,
         approval_id: body.approval_id || undefined,
         requested_by: user.id,
+        user_id: user.id,
         organization_id: profile.organization_id,
         case_id: body.case_id || null,
         action_type: actionType,
@@ -634,7 +881,8 @@ Deno.serve(async (req: Request) => {
         decision_id: decision.id,
         workflow_code: targetWorkflowCode,
         workflow_execution_id: executionId,
-        input_data: actionInputData,
+        idempotency_key: idempotencyKey,
+        input_data: body.input_data || {},
       });
       await admin.from("commands").update({ status: "dispatched" }).eq("id", commandId);
       const { error: queuedActionError } = await admin
@@ -659,12 +907,13 @@ Deno.serve(async (req: Request) => {
     }
   } catch (error) {
     const errorCode = error instanceof Error ? error.message : "UNKNOWN_ERROR";
+    console.error("actions.error", { code: errorCode, stack: error instanceof Error ? error.stack?.slice(0, 600) : String(error).slice(0, 400) });
     const status = errorCode === "UNAUTHORIZED" ? 401 : errorCode === "AUTH_SERVICE_UNAVAILABLE" ? 503 : 500;
     const message = status === 401
       ? "No autorizado"
       : status === 503
         ? "El servicio de autenticación está temporalmente no disponible. Inténtalo de nuevo."
-        : "No se pudo crear la acción";
+        : `No se pudo crear la acción (${errorCode.slice(0, 160)})`;
     return Response.json({ error: message }, { status, headers: cors(req) });
   }
 });

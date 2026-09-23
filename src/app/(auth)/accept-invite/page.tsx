@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { createAction, getOperationError } from "@/lib/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,7 +17,9 @@ import {
   Command,
   Loader2,
   Mail,
+  Plug,
 } from "lucide-react";
+import { toast } from "sonner";
 
 export default function AcceptInvitePage() {
   const router = useRouter();
@@ -26,6 +29,7 @@ export default function AcceptInvitePage() {
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [loading, setLoading] = useState(false);
+  const [connecting, setConnecting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
 
@@ -68,7 +72,6 @@ export default function AcceptInvitePage() {
       }
 
       setDone(true);
-      window.setTimeout(() => router.push("/dashboard"), 1600);
       return;
     }
 
@@ -91,6 +94,34 @@ export default function AcceptInvitePage() {
 
     setDone(true);
     window.setTimeout(() => router.push("/login"), 2000);
+  }
+
+  async function connectMailbox(provider: "microsoft" | "google") {
+    if (connecting) return;
+    const tab = window.open("", "_blank");
+    setConnecting(provider);
+    try {
+      const result = await createAction("connect_mailbox", {
+        input_data: { provider, owner_type: "personal" },
+        idempotency_key: `connect-mailbox:${provider}:${crypto.randomUUID()}`,
+      });
+      const authorizeUrl = result?.authority?.authorize_url;
+      if (typeof authorizeUrl !== "string" || !authorizeUrl) {
+        throw new Error("El servidor no devolvió la URL de autorización del proveedor.");
+      }
+      if (tab) {
+        tab.location.href = authorizeUrl;
+        toast.success("Completa la autorización en la pestaña que se abrió.");
+      } else {
+        window.location.assign(authorizeUrl);
+        return;
+      }
+    } catch (connectError) {
+      tab?.close();
+      toast.error(getOperationError(connectError));
+    } finally {
+      setConnecting(null);
+    }
   }
 
   if (checkingSession) {
@@ -122,17 +153,51 @@ export default function AcceptInvitePage() {
         </div>
 
         {done ? (
-          <div className="space-y-4">
-            <CheckCircle2 className="h-10 w-10 text-success" />
-            <h1 className="text-3xl font-semibold tracking-tight">
-              {sessionEmail ? "Cuenta lista" : "Contraseña creada"}
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              {sessionEmail
-                ? "Tu contraseña se guardó correctamente. Te estamos llevando al Command Center."
-                : "Ya puedes iniciar sesión con tu correo y la contraseña que acabas de crear."}
-            </p>
-          </div>
+          sessionEmail ? (
+            <div className="space-y-6">
+              <div className="space-y-4">
+                <CheckCircle2 className="h-10 w-10 text-success" />
+                <h1 className="text-3xl font-semibold tracking-tight">Cuenta lista</h1>
+                <p className="text-sm text-muted-foreground">
+                  Tu contraseña se guardó correctamente. Conecta tu buzón para leer tu bandeja
+                  y enviar correo desde la plataforma, o continúa al Command Center.
+                </p>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Button
+                  variant="outline"
+                  onClick={() => void connectMailbox("microsoft")}
+                  disabled={connecting !== null}
+                >
+                  <Plug className="mr-2 h-4 w-4" />
+                  {connecting === "microsoft" ? "Redirigiendo…" : "Microsoft 365"}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => void connectMailbox("google")}
+                  disabled={connecting !== null}
+                >
+                  <Plug className="mr-2 h-4 w-4" />
+                  {connecting === "google" ? "Redirigiendo…" : "Gmail"}
+                </Button>
+              </div>
+              <Button className="w-full h-10" onClick={() => router.push("/dashboard")}>
+                Continuar al Command Center
+                <ArrowRight />
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                Puedes conectar tu buzón más tarde en Configuración → Correos conectados.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <CheckCircle2 className="h-10 w-10 text-success" />
+              <h1 className="text-3xl font-semibold tracking-tight">Contraseña creada</h1>
+              <p className="text-sm text-muted-foreground">
+                Ya puedes iniciar sesión con tu correo y la contraseña que acabas de crear.
+              </p>
+            </div>
+          )
         ) : (
           <>
             <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">

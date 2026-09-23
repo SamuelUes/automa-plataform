@@ -87,7 +87,7 @@ Deno.serve(async (req: Request) => {
     const isOwner = profile.role === "owner";
 
     if (operation === "get") {
-      const [organization, departments, users, conversations, cases, commands] = await Promise.all([
+      const [organization, departments, users, conversations, cases, commands, emailConnections] = await Promise.all([
         userClient
           .from("organizations")
           .select("id,name,slug,settings,is_active,created_at,updated_at")
@@ -95,7 +95,7 @@ Deno.serve(async (req: Request) => {
           .single(),
         userClient
           .from("departments")
-          .select("id,name,description,is_active,created_at,updated_at")
+          .select("id,name,description,email,is_active,created_at,updated_at")
           .eq("organization_id", organizationId)
           .order("name"),
         userClient
@@ -121,6 +121,11 @@ Deno.serve(async (req: Request) => {
           .eq("organization_id", organizationId)
           .order("created_at", { ascending: false })
           .limit(100),
+        userClient
+          .from("email_connections")
+          .select("id,owner_type,user_id,department_id,provider,provider_account_email,status,last_synced_at,last_error,created_at")
+          .eq("organization_id", organizationId)
+          .order("created_at", { ascending: true }),
       ]);
 
       // Fetch last_sign_in_at from auth.users via RPC to distinguish invited (never signed in) from active users.
@@ -149,6 +154,7 @@ Deno.serve(async (req: Request) => {
           conversations: conversations.data || [],
           cases: cases.data || [],
           commands: commands.data || [],
+          email_connections: emailConnections.data || [],
         },
         { headers: cors(req) }
       );
@@ -468,15 +474,45 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      const email =
+        body.email === null || body.email === ""
+          ? null
+          : typeof body.email === "string" && /^\S+@\S+\.\S+$/.test(body.email.trim())
+            ? body.email.trim().toLowerCase()
+            : undefined;
+      if (email === undefined) {
+        return Response.json(
+          { error: "El correo del departamento no es válido." },
+          { status: 422, headers: cors(req) }
+        );
+      }
+
+      if (email) {
+        const { data: emailOwner } = await adminClient
+          .from("departments")
+          .select("id")
+          .eq("organization_id", organizationId)
+          .eq("email", email)
+          .neq("id", body.id || "")
+          .maybeSingle();
+        if (emailOwner) {
+          return Response.json(
+            { error: "Ese correo ya está asignado a otro departamento." },
+            { status: 409, headers: cors(req) }
+          );
+        }
+      }
+
       const payload = {
         name,
         description: typeof body.description === "string" ? body.description.trim() : null,
+        email,
         organization_id: organizationId,
       };
       const query = body.id
         ? adminClient.from("departments").update(payload).eq("id", body.id).eq("organization_id", organizationId)
         : adminClient.from("departments").insert(payload);
-      const { data, error } = await query.select("id,name,description,is_active,created_at,updated_at").single();
+      const { data, error } = await query.select("id,name,description,email,is_active,created_at,updated_at").single();
 
       if (error) throw error;
       return Response.json({ department: data }, { headers: cors(req) });

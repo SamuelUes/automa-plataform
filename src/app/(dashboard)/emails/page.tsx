@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
@@ -10,7 +10,7 @@ import { formatRelativeTime } from "@/lib/utils";
 import { createAction, getOperationError } from "@/lib/actions";
 import { isDemoId } from "@/components/dashboard/action-feedback";
 import { EmailComposeForm, type EmailComposeValues } from "@/components/dashboard/email-compose-form";
-import { OperationDialog, OperationDialogContent, OperationDialogDescription, OperationDialogHeader, OperationDialogTitle } from "@/components/dashboard/operation-dialog";
+import { OperationDialog, OperationDialogContent, OperationDialogDescription, OperationDialogFooter, OperationDialogHeader, OperationDialogTitle } from "@/components/dashboard/operation-dialog";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,10 +21,19 @@ import { PriorityBadge } from "@/components/cases/status-badge";
 import { ActionCenter } from "@/components/dashboard/action-center";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { useRealtimeTable } from "@/lib/supabase/realtime";
-import { Archive, ArrowUpRight, BriefcaseBusiness, ChevronLeft, Code2, FileCheck2, Inbox, Mail, MoreHorizontal, Paperclip, RefreshCw, Reply, Search, SlidersHorizontal, Sparkles, Star } from "lucide-react";
+import { Loader2, Archive, ArrowDownLeft, ArrowUpRight, ArrowUpDown, BriefcaseBusiness, ChevronLeft, Code2, FileCheck2, Inbox, Mail, MoreHorizontal, Paperclip, RefreshCw, Reply, RotateCcw, Search, Send, Sparkles, Star } from "lucide-react";
 
 const demoMode = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
 type LinkableCase = { id: string; case_number: number; title: string };
+type MailboxOption = {
+  id: string;
+  owner_type: "personal" | "department";
+  provider: string;
+  provider_account_email: string | null;
+  user_id: string | null;
+  department_id: string | null;
+  status: string;
+};
 
 function parseJsonValue<T>(value: unknown, fallback: T): T {
   if (typeof value === "object" && value !== null) return value as T;
@@ -89,11 +98,14 @@ function formatEmailBody(body: string) {
 
 export default function EmailsPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const emailIdFromUrl = searchParams.get("emailId");
   const [emails, setEmails] = useState<DemoEmail[]>(demoMode ? demoEmails : []);
   const [emailDrafts, setEmailDrafts] = useState<Record<string, EmailDraftSummary>>({});
-  const [selectedId, setSelectedId] = useState(demoMode ? demoEmails[0].id : "");
+  const [selectedId, setSelectedId] = useState(emailIdFromUrl || (demoMode ? demoEmails[0].id : ""));
   const [mobilePanel, setMobilePanel] = useState<"inbox" | "detail">("inbox");
   const [filter, setFilter] = useState("all");
+  const [directionFilter, setDirectionFilter] = useState<"all" | "inbound" | "outbound">("all");
   const [search, setSearch] = useState("");
   const [composeOpen, setComposeOpen] = useState(false);
   const [actionCenterOpen, setActionCenterOpen] = useState(false);
@@ -108,15 +120,57 @@ export default function EmailsPage() {
   const [draftOpen, setDraftOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [showRawBody, setShowRawBody] = useState(false);
+  const [mailboxes, setMailboxes] = useState<MailboxOption[]>([]);
+  const [mailboxScope, setMailboxScope] = useState<"mine" | "department" | "all">("mine");
+  const [fromConnectionId, setFromConnectionId] = useState("");
+  const [canSeeAll, setCanSeeAll] = useState(false);
+  const [myDepartmentId, setMyDepartmentId] = useState<string | null>(null);
+  const [myUserId, setMyUserId] = useState("");
+  const [departments, setDepartments] = useState<Array<{ id: string; name: string }>>([]);
+  const [sortDir, setSortDir] = useState<"desc" | "asc">("desc");
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analyzeOpen, setAnalyzeOpen] = useState(false);
+  const [analyzeScope, setAnalyzeScope] = useState<"mine" | "department" | "all">("mine");
+  const [analyzeMode, setAnalyzeMode] = useState<"count" | "hours">("count");
+  const [analyzeCount, setAnalyzeCount] = useState(10);
+  const [analyzeHours, setAnalyzeHours] = useState(24);
+  const [creatingCase, setCreatingCase] = useState(false);
   const waitingForSyncRef = useRef(false);
   const previousIdsRef = useRef<Set<string>>(new Set());
   const syncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const loadMailboxes = useCallback(async () => {
+    const client = createClient() as any;
+    const { data: { user } } = await client.auth.getUser();
+    if (!user) return;
+    const [{ data: profile }, { data: connections, error: connectionsError }, { data: departmentRows, error: departmentsError }] = await Promise.all([
+      client.from("users").select("role,department_id").eq("id", user.id).maybeSingle(),
+      client.from("email_connections").select("id,owner_type,provider,provider_account_email,user_id,department_id,status").order("created_at", { ascending: true }),
+      client.from("departments").select("id,name").order("name"),
+    ]);
+    if (connectionsError) throw connectionsError;
+    if (departmentsError) throw departmentsError;
+    setDepartments((departmentRows || []) as Array<{ id: string; name: string }>);
+    const role = String(profile?.role || "viewer");
+    const isPrivileged = ["owner", "admin"].includes(role);
+    setCanSeeAll(isPrivileged);
+    setMyDepartmentId(profile?.department_id || null);
+    setMyUserId(user.id);
+    const rows = (connections || []) as MailboxOption[];
+    setMailboxes(rows.filter((mailbox) =>
+      mailbox.owner_type === "personal"
+        ? mailbox.user_id === user.id || isPrivileged
+        : mailbox.department_id === profile?.department_id || isPrivileged
+    ));
+    const personal = (rows as MailboxOption[]).find((mailbox) => mailbox.owner_type === "personal" && mailbox.user_id === user.id && mailbox.status === "active");
+    setFromConnectionId((current) => current || personal?.id || "");
+  }, []);
 
   const loadEmails = useCallback(async (): Promise<DemoEmail[]> => {
     const client = createClient() as any;
     const { data, error } = await client
       .from("emails")
-      .select("id,subject,body_text,body_html,direction,evaluation,sender,received_at,case_id,metadata")
+      .select("id,subject,body_text,body_html,direction,evaluation,sender,received_at,case_id,email_connection_id,department_id,metadata")
       .order("created_at", { ascending: false })
       .limit(50);
     if (error) throw error;
@@ -160,6 +214,8 @@ export default function EmailsPage() {
       metadata: unknown;
       received_at: string | null;
       case_id: string | null;
+      email_connection_id: string | null;
+      department_id: string | null;
     }) => {
       const sender = parseJsonValue<Record<string, unknown>>(email.sender, {});
       const metadata = parseJsonValue<Record<string, unknown>>(email.metadata, {});
@@ -179,6 +235,8 @@ export default function EmailsPage() {
         body: email.body_text || "",
         bodyHtml: email.body_html || undefined,
         draft: latestDrafts[email.id],
+        emailConnectionId: email.email_connection_id || undefined,
+        departmentId: email.department_id || undefined,
       } as DemoEmail;
     });
     setEmails(mappedEmails);
@@ -203,10 +261,21 @@ export default function EmailsPage() {
   }, [loadEmails]);
 
   const handleEmailRealtimeChange = useCallback((payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {
-    if (payload.eventType !== "INSERT" || !waitingForSyncRef.current) return;
-    const emailId = typeof payload.new.id === "string" ? payload.new.id : "";
-    if (!emailId || previousIdsRef.current.has(emailId)) return;
-    void finishInboxRefresh();
+    if (payload.eventType === "INSERT") {
+      if (!waitingForSyncRef.current) return;
+      const emailId = typeof payload.new.id === "string" ? payload.new.id : "";
+      if (!emailId || previousIdsRef.current.has(emailId)) return;
+      void finishInboxRefresh();
+      return;
+    }
+    if (payload.eventType === "UPDATE") {
+      // PE01 persists the analysis on the same row: refresh the badge live.
+      const updated = payload.new as { id?: unknown; evaluation?: unknown };
+      const emailId = typeof updated.id === "string" ? updated.id : "";
+      const evaluation = typeof updated.evaluation === "string" ? updated.evaluation : null;
+      if (!emailId || !evaluation) return;
+      setEmails((current) => current.map((email) => email.id === emailId ? { ...email, priority: (evaluation as DemoEmail["priority"]) } : email));
+    }
   }, [finishInboxRefresh]);
 
   useRealtimeTable("emails", handleEmailRealtimeChange);
@@ -232,9 +301,9 @@ export default function EmailsPage() {
     }, 15000);
     try {
       await createAction("execute_workflow", {
-        workflow_code: "PE05",
+        workflow_code: "PE14",
         input_data: { mode: "inbound_sync", lookback_hours: 72 },
-        idempotency_key: `pe05:inbound_sync:${crypto.randomUUID()}`,
+        idempotency_key: `pe14:inbound_sync:${crypto.randomUUID()}`,
       });
     } catch (error) {
       waitingForSyncRef.current = false;
@@ -289,18 +358,59 @@ export default function EmailsPage() {
     setSending(true);
     try { 
       if (isDemoId(selected?.id)) toast.success("Correo simulado; no se guardó en Supabase."); 
-      else { 
-        await createAction("send_email", { 
-          case_id: selected?.caseId || null, 
-          message_id: selected?.id, 
-          input_data: values 
-        }); 
-        toast.success("Correo enviado a procesamiento."); 
-      } 
-      setComposeOpen(false); 
+      else {
+        const result = await createAction("send_email", {
+          case_id: selected?.caseId || null,
+          input_data: { ...values, connection_id: fromConnectionId || null, email_id: selected?.id },
+          idempotency_key: `send_email:${crypto.randomUUID()}`,
+        });
+        toast.success(result?.approval_id
+          ? "Envío registrado; quedó pendiente de aprobación."
+          : "Correo enviado a procesamiento.");
+      }
+      setComposeOpen(false);
     }
     catch (error) { toast.error(getOperationError(error)); }
     finally { setSending(false); }
+  }
+
+  async function createCaseFromEmail() {
+    if (!selected || creatingCase) return;
+    setActionCenterOpen(false);
+    if (isDemoId(selected.id)) {
+      toast.info("Los correos simulados no generan casos en Supabase.");
+      return;
+    }
+    setCreatingCase(true);
+    try {
+      const result = await createAction("create_case", {
+        input_data: {
+          title: selected.subject || `Correo de ${selected.sender}`,
+          description: `De: ${selected.sender} <${selected.email}>\n\n${selected.body}`.slice(0, 12000),
+          priority: selected.priority === "urgent" || selected.priority === "critical" ? "urgent" : "normal",
+          source_email_id: selected.id,
+        },
+        idempotency_key: `create-case-email:${selected.id}:${crypto.randomUUID()}`,
+      });
+      const newCase = result?.case;
+      if (newCase?.id) {
+        const { error } = await (createClient() as any)
+          .from("emails")
+          .update({ case_id: newCase.id })
+          .eq("id", selected.id);
+        if (error) throw error;
+        setEmails((current) => current.map((email) => email.id === selected.id ? { ...email, caseId: newCase.id, caseNumber: newCase.case_number || 0 } : email));
+        toast.success(`Caso #${newCase.case_number} creado desde el correo.`);
+        router.push(`/cases/${newCase.id}`);
+      } else {
+        toast.success("Caso creado desde el correo.");
+      }
+      setActionCenterOpen(false);
+    } catch (error) {
+      toast.error(getOperationError(error));
+    } finally {
+      setCreatingCase(false);
+    }
   }
 
   async function openLinkCase() {
@@ -322,6 +432,56 @@ export default function EmailsPage() {
     } catch (error) {
       toast.error(getOperationError(error));
     }
+  }
+
+  async function runAnalysis(emailIds: string[], label: string) {
+    if (!emailIds.length) {
+      toast.info(`No hay correos para analizar en ${label}.`);
+      return;
+    }
+    setAnalyzing(true);
+    try {
+      for (let index = 0; index < emailIds.length; index += 15) {
+        const chunk = emailIds.slice(index, index + 15);
+        await createAction("execute_workflow", {
+          workflow_code: "PE01",
+          input_data: { email_ids: chunk, mode: "email_analysis" },
+          idempotency_key: `pe01:analyze:${crypto.randomUUID()}`,
+        });
+      }
+      toast.success(`Análisis enviado para ${emailIds.length} correo${emailIds.length === 1 ? "" : "s"} (${label}).`);
+      setAnalyzeOpen(false);
+    } catch (error) {
+      toast.error(getOperationError(error));
+    } finally {
+      setAnalyzing(false);
+    }
+  }
+
+  function analyzeSelected() {
+    if (!selected || isDemoId(selected.id)) {
+      toast.info("Los correos simulados no se pueden analizar.");
+      return;
+    }
+    void runAnalysis([selected.id], "el correo seleccionado");
+  }
+
+  function analyzeBulk(now: number) {
+    const myMailboxIds = new Set(mailboxes
+      .filter((mailbox) => mailbox.owner_type === "personal" && mailbox.user_id === myUserId)
+      .map((mailbox) => mailbox.id));
+    const inScope = emails.filter((email) =>
+      (analyzeScope === "all" || (analyzeScope === "mine"
+        ? Boolean(email.emailConnectionId && myMailboxIds.has(email.emailConnectionId))
+        : Boolean(myDepartmentId && email.departmentId === myDepartmentId)))
+    && !isDemoId(email.id))
+      .sort((a, b) => +new Date(b.receivedAt) - +new Date(a.receivedAt));
+    const cutoff = analyzeMode === "hours" ? now - analyzeHours * 3600_000 : null;
+    const ids = (cutoff === null
+      ? inScope.slice(0, analyzeCount)
+      : inScope.filter((email) => +new Date(email.receivedAt) >= cutoff))
+      .map((email) => email.id);
+    void runAnalysis(ids, analyzeScope === "mine" ? "mi buzón" : analyzeScope === "department" ? "mi departamento" : "toda la organización");
   }
 
   async function linkSelectedCase(caseId: string) {
@@ -349,15 +509,95 @@ export default function EmailsPage() {
   }
 
   useEffect(() => {
-    if (!demoMode) void loadEmails().catch((error) => toast.error(getOperationError(error)));
-  }, [loadEmails]);
-  
-  const visible = useMemo(() => emails.filter((email) =>  
-    (!search || `${email.subject} ${email.sender} ${email.company}`.toLowerCase().includes(search.toLowerCase())) 
-  && (filter === "all" || (filter === "approval" && email.requiresApproval) 
-  || filter === email.priority)), [emails, filter, search]);
+    if (!demoMode) {
+      void loadMailboxes().catch((error) => toast.error(getOperationError(error)));
+      void loadEmails().catch((error) => toast.error(getOperationError(error)));
+    }
+  }, [loadEmails, loadMailboxes]);
 
-  const selected = visible.find((email) => email.id === selectedId) || visible[0] || emails[0];
+  const hasPersonalMailbox = useMemo(() =>
+    mailboxes.some((mailbox) => mailbox.owner_type === "personal" && mailbox.user_id === myUserId),
+  [mailboxes, myUserId]);
+
+  useEffect(() => {
+    if (demoMode || hasPersonalMailbox) return;
+    setMailboxScope((current) => current === "mine" && myDepartmentId ? "department" : current);
+  }, [hasPersonalMailbox, myDepartmentId]);
+
+  const accessibleEmails = useMemo(() => {
+    const myMailboxIds = new Set(mailboxes
+      .filter((mailbox) => mailbox.owner_type === "personal" && mailbox.user_id === myUserId)
+      .map((mailbox) => mailbox.id));
+    return emails.filter((email) => mailboxScope === "all"
+      ? canSeeAll
+      : mailboxScope === "mine"
+        ? Boolean(email.emailConnectionId && myMailboxIds.has(email.emailConnectionId))
+        : Boolean(myDepartmentId && email.departmentId === myDepartmentId));
+  }, [emails, mailboxScope, mailboxes, myUserId, myDepartmentId, canSeeAll]);
+
+  const visible = useMemo(() => accessibleEmails
+    .filter((email) => (!search || `${email.subject} ${email.sender} ${email.company}`.toLowerCase().includes(search.toLowerCase()))
+      && (directionFilter === "all" || email.direction === directionFilter)
+      && (filter === "all" || (filter === "approval" && email.requiresApproval) || filter === email.priority))
+    .sort((a, b) => sortDir === "desc"
+      ? +new Date(b.receivedAt) - +new Date(a.receivedAt)
+      : +new Date(a.receivedAt) - +new Date(b.receivedAt)),
+  [accessibleEmails, filter, directionFilter, search, sortDir]);
+
+  const mailboxLabelById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const mailbox of mailboxes) {
+      const departmentName = departments.find((department) => department.id === mailbox.department_id)?.name;
+      map.set(mailbox.id, mailbox.owner_type === "department"
+        ? `Departamento · ${departmentName || mailbox.provider_account_email || "buzón"}`
+        : `Personal · ${mailbox.provider_account_email || mailbox.provider}`);
+    }
+    return map;
+  }, [mailboxes, departments]);
+
+  const mailboxKindById = useMemo(() => {
+    const map = new Map<string, "personal" | "department">();
+    for (const mailbox of mailboxes) map.set(mailbox.id, mailbox.owner_type);
+    return map;
+  }, [mailboxes]);
+
+  const visibleSections = useMemo(() => {
+    if (mailboxScope === "mine") {
+      return visible.length ? [{ label: "Mi buzón personal", emails: visible }] : [];
+    }
+    const byLabel = new Map<string, DemoEmail[]>();
+    for (const email of visible) {
+      const label = (email.emailConnectionId && mailboxLabelById.get(email.emailConnectionId)) || "Bandeja compartida";
+      const bucket = byLabel.get(label);
+      if (bucket) bucket.push(email);
+      else byLabel.set(label, [email]);
+    }
+    return [...byLabel.entries()].map(([label, sectionEmails]) => ({ label, emails: sectionEmails }));
+  }, [visible, mailboxScope, mailboxLabelById]);
+
+  useEffect(() => {
+    if (emailIdFromUrl && emails.some((email) => email.id === emailIdFromUrl)) {
+      setSelectedId(emailIdFromUrl);
+      setMobilePanel("detail");
+    }
+  }, [emailIdFromUrl, emails]);
+
+  function selectEmail(emailId: string) {
+    setSelectedId(emailId);
+    setMobilePanel("detail");
+    router.replace(`/emails?emailId=${encodeURIComponent(emailId)}`, { scroll: false });
+  }
+
+  function clearFilters() {
+    setSearch("");
+    setMailboxScope("mine");
+    setDirectionFilter("all");
+    setFilter("all");
+    setSortDir("desc");
+  }
+
+  const hasActiveFilters = Boolean(search || mailboxScope !== "mine" || directionFilter !== "all" || filter !== "all" || sortDir !== "desc");
+  const selected = visible.find((email) => email.id === selectedId) || emails.find((email) => email.id === selectedId) || visible[0] || emails[0];
   const selectedDraft = selected ? emailDrafts[selected.id] : undefined;
   const selectedBodyHtml = useMemo(() => selected?.bodyHtml ? sanitizeEmailHtml(selected.bodyHtml) : "", [selected]);
   
@@ -369,11 +609,47 @@ export default function EmailsPage() {
     title="Acciones del correo"
     description={selected ? `${selected.subject || "Sin asunto"}. Elige una acción.` : "Selecciona un correo para continuar."}
     actions={selected ? [
-      { id: "reply", label: "Responder", description: "Prepara una respuesta dirigida al remitente.", workflow: "PE07", icon: <Reply className="h-4 w-4" />, onSelect: () => { setActionCenterOpen(false); setUsingDraft(false); setComposeMode("reply"); setComposeOpen(true); } },
-      { id: "forward", label: "Reenviar", description: "Prepara una copia del mensaje para otro destinatario.", workflow: "PE07", icon: <ArrowUpRight className="h-4 w-4" />, onSelect: () => { setActionCenterOpen(false); setUsingDraft(false); setComposeMode("forward"); setComposeOpen(true); } },
-      { id: "case", label: "Abrir caso relacionado", description: "Navega al caso asociado al correo.", icon: <BriefcaseBusiness className="h-4 w-4" />, disabled: !selected.caseId, onSelect: () => { if (selected.caseId) router.push(`/cases/${selected.caseId}`); setActionCenterOpen(false); } },
-      { id: "link-case", label: selected.caseId ? "Cambiar caso relacionado" : "Enlazar a un caso", description: selected.caseId ? "Cambia o elimina el caso asociado al correo." : "Asocia este correo a un caso existente.", icon: <BriefcaseBusiness className="h-4 w-4" />, onSelect: () => { void openLinkCase(); } },
-      { id: "copy-subject", label: "Copiar asunto", description: "Copia el asunto para usarlo en otra acción.", icon: <FileCheck2 className="h-4 w-4" />, onSelect: () => { void navigator.clipboard?.writeText(selected.subject || "Sin asunto"); setActionCenterOpen(false); toast.success("Asunto copiado."); } },
+      { id: "reply", 
+        label: "Responder", 
+        description: "Prepara una respuesta dirigida al remitente.", 
+        workflow: "PE07", 
+        icon: <Reply className="h-4 w-4" />, 
+        onSelect: () => { setActionCenterOpen(false); 
+        setUsingDraft(false); 
+        setComposeMode("reply"); 
+        setComposeOpen(true); } },
+      { id: "forward", 
+        label: "Reenviar", 
+        description: "Prepara una copia del mensaje para otro destinatario.", 
+        workflow: "PE07", 
+        icon: <ArrowUpRight className="h-4 w-4" />, 
+        onSelect: () => { setActionCenterOpen(false); 
+        setUsingDraft(false); 
+        setComposeMode("forward"); 
+        setComposeOpen(true); } },
+      { id: "case", 
+        label: "Abrir caso relacionado", 
+        description: "Navega al caso asociado al correo.", 
+        icon: <BriefcaseBusiness className="h-4 w-4" />, 
+        disabled: !selected.caseId, 
+        onSelect: () => { if (selected.caseId) router.push(`/cases/${selected.caseId}`);  
+        setActionCenterOpen(false); } },
+      { id: "create-case", 
+        label: "Crear caso desde este correo", 
+        description: "Genera un nuevo caso con el contenido del correo y lo enlaza.", 
+        icon: <BriefcaseBusiness className="h-4 w-4" />, 
+        disabled: creatingCase, 
+        onSelect: () => { void createCaseFromEmail(); } },
+      { id: "link-case", 
+        label: selected.caseId ? "Cambiar caso relacionado" : "Enlazar a un caso", 
+        description: selected.caseId ? "Cambia o elimina el caso asociado al correo." : "Asocia este correo a un caso existente.", 
+        icon: <BriefcaseBusiness className="h-4 w-4" />, 
+        onSelect: () => { void openLinkCase(); } },
+      { id: "copy-subject", 
+        label: "Copiar asunto", 
+        description: "Copia el asunto para usarlo en otra acción.", 
+        icon: <FileCheck2 className="h-4 w-4" />, 
+        onSelect: () => { void navigator.clipboard?.writeText(selected.subject || "Sin asunto"); setActionCenterOpen(false); toast.success("Asunto copiado."); } },
     ] : []}
   />
   <OperationDialog open={linkCaseOpen} onOpenChange={setLinkCaseOpen}>
@@ -401,7 +677,7 @@ export default function EmailsPage() {
     </OperationDialogContent>
   </OperationDialog>
   <OperationDialog open={composeOpen} onOpenChange={setComposeOpen}>
-    <OperationDialogContent>
+    <OperationDialogContent className="max-h-[90dvh] max-w-4xl">
       <OperationDialogHeader>
         <OperationDialogTitle>{composeMode === "reply" ? "Responder correo" : composeMode === "forward" ? "Reenviar correo" : "Redactar correo"}</OperationDialogTitle>
         <OperationDialogDescription>
@@ -410,11 +686,76 @@ export default function EmailsPage() {
       </OperationDialogHeader>
       <EmailComposeForm
         key={`${selected?.id || "email"}:${composeMode}:${usingDraft ? selectedDraft?.id || "draft" : "empty"}`}
-        initial={composeMode === "reply" ? { to: selected?.email, subject: selectedDraft?.subject || (selected?.subject ? `Re: ${selected.subject}` : ""), body: usingDraft ? selectedDraft?.body || "" : "" } : composeMode === "forward" ? { subject: selected?.subject ? `Fwd: ${selected.subject}` : "", body: selected?.body } : undefined}
-        onSubmit={sendEmail} 
+        initial={composeMode === "reply" ? { to: selected?.email, subject: selectedDraft?.subject || (selected?.subject ? `Re: ${selected.subject}` : ""), body: usingDraft ? selectedDraft?.body || "" : "" } : composeMode === "forward" ? { subject: selected?.subject ? `Fwd: ${selected.subject}` : "", body: selected?.body || "", bodyHtml: selected?.bodyHtml || "", format: "text" } : undefined}
+        mailboxes={mailboxes.filter((mailbox) => mailbox.owner_type === "personal" && mailbox.user_id === myUserId && mailbox.status === "active")}
+        fromConnectionId={fromConnectionId}
+        onFromChange={setFromConnectionId}
+        onSubmit={sendEmail}
         onCancel={() => { setUsingDraft(false); setComposeOpen(false); }}
-        submitting={sending} 
+        submitting={sending}
       />
+    </OperationDialogContent>
+  </OperationDialog>
+  <OperationDialog open={analyzeOpen} onOpenChange={setAnalyzeOpen}>
+    <OperationDialogContent>
+      <OperationDialogHeader>
+        <OperationDialogTitle>Analizar correos con IA</OperationDialogTitle>
+        <OperationDialogDescription>
+          PE01 clasifica intención, urgencia y resumen de cada correo seleccionado. El análisis corre en segundo plano.
+        </OperationDialogDescription>
+      </OperationDialogHeader>
+      <div className="grid gap-4">
+        <label className="grid gap-1.5 text-sm">Alcance
+          <select
+            value={analyzeScope}
+            onChange={(event) => setAnalyzeScope(event.target.value as "mine" | "department" | "all")}
+            className="h-10 rounded-md border bg-background px-3 text-sm"
+          >
+            <option value="mine">Mi buzón</option>
+            <option value="department">Mi departamento</option>
+            {canSeeAll && <option value="all">Toda la organización</option>}
+          </select>
+        </label>
+        <label className="grid gap-1.5 text-sm">Criterio
+          <select
+            value={analyzeMode}
+            onChange={(event) => setAnalyzeMode(event.target.value as "count" | "hours")}
+            className="h-10 rounded-md border bg-background px-3 text-sm"
+          >
+            <option value="count">Los últimos N correos</option>
+            <option value="hours">Recibidos en las últimas X horas</option>
+          </select>
+        </label>
+        {analyzeMode === "count" ? (
+          <label className="grid gap-1.5 text-sm">Cantidad
+            <Input
+              type="number"
+              min={1}
+              max={50}
+              value={analyzeCount}
+              onChange={(event) => setAnalyzeCount(Math.max(1, Math.min(50, Number(event.target.value) || 1)))}
+            />
+          </label>
+        ) : (
+          <label className="grid gap-1.5 text-sm">Horas hacia atrás
+            <Input
+              type="number"
+              min={1}
+              max={72}
+              value={analyzeHours}
+              onChange={(event) => setAnalyzeHours(Math.max(1, Math.min(72, Number(event.target.value) || 1)))}
+            />
+          </label>
+        )}
+        <p className="text-xs text-muted-foreground">Se analizan hasta 15 correos por llamada; los lotes grandes se envían en varios grupos.</p>
+      </div>
+      <OperationDialogFooter>
+        <Button variant="outline" onClick={() => setAnalyzeOpen(false)} disabled={analyzing}>Cancelar</Button>
+        <Button onClick={() => analyzeBulk(Date.now())} disabled={analyzing}>
+          {analyzing ? <Loader2 className="animate-spin" /> : <Sparkles />}
+          {analyzing ? "Enviando…" : "Analizar correos"}
+        </Button>
+      </OperationDialogFooter>
     </OperationDialogContent>
   </OperationDialog>
   <Sheet open={draftOpen} onOpenChange={setDraftOpen}>
@@ -465,47 +806,103 @@ export default function EmailsPage() {
         <Button onClick={() => { setUsingDraft(false); setComposeMode("new"); setComposeOpen(true); }}>
           <Mail />Redactar correo
         </Button>
+        <Button variant="outline" onClick={() => { setAnalyzeScope(mailboxScope); setAnalyzeOpen(true); }} disabled={analyzing} style={{ background: "linear-gradient(to right, rgba(226, 219, 120, 0.6), rgba(150, 108, 12, 0.6), rgba(130, 100, 8, 0.8))" }}>
+          <Sparkles />{analyzing ? "Analizando…" : "Analizar"}
+        </Button>
       </div>
     </div>
-    <div className="flex flex-col sm:flex-row gap-3">
-      <div className="relative w-full min-w-0 sm:max-w-md sm:flex-1">
+    <div className="grid gap-3 rounded-lg border bg-muted/20 p-3 lg:grid-cols-[minmax(240px,1fr)_auto] lg:items-end">
+      <div className="relative w-full min-w-0">
         <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar en correos..." className="pl-9" />
+        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar en correos..." className="bg-background pl-9" />
       </div>
-      <div className="flex flex-wrap gap-2">
-        <Button variant={filter === "all" ? "secondary" : "outline"} size="sm" onClick={() => setFilter("all")}>
-          <Inbox />Todos <span className="font-mono text-[10px]">{emails.length}</span>
+      <select
+        aria-label="Buzón"
+        value={mailboxScope}
+        onChange={(event) => setMailboxScope(event.target.value as "mine" | "department" | "all")}
+        className="h-10 rounded-md border bg-background px-3 text-sm"
+      >
+        <option value="mine">Mi buzón</option>
+        <option value="department">Mi departamento</option>
+        {/* {canSeeAll && <option value="all">Toda la organización</option>} */}
+      </select>
+      <div className="flex min-w-0 flex-wrap items-center gap-2 lg:col-span-2">
+        <span className="mr-1 text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground">Vista</span>
+        <Button variant={directionFilter === "all" ? "secondary" : "outline"} size="sm" onClick={() => setDirectionFilter("all")}>
+          <Inbox />Todos <span className="font-mono text-[10px]">{accessibleEmails.length}</span>
         </Button>
+        <Button variant={directionFilter === "inbound" ? "secondary" : "outline"} size="sm" onClick={() => setDirectionFilter("inbound")}>
+          <ArrowDownLeft />Recibidos <span className="font-mono text-[10px]">{accessibleEmails.filter((email) => email.direction === "inbound").length}</span>
+        </Button>
+        <Button variant={directionFilter === "outbound" ? "secondary" : "outline"} size="sm" onClick={() => setDirectionFilter("outbound")}>
+          <Send />Enviados <span className="font-mono text-[10px]">{accessibleEmails.filter((email) => email.direction === "outbound").length}</span>
+        </Button>
+        <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
         <Button variant={filter === "urgent" ? "secondary" : "outline"} size="sm" onClick={() => setFilter("urgent")}>Urgentes</Button>
         <Button variant={filter === "approval" ? "secondary" : "outline"} size="sm" onClick={() => setFilter("approval")}>
           <FileCheck2 />Requieren aprobación
         </Button>
-        <Button variant="outline" size="sm" onClick={() => toast.info("Usa las bandejas y búsqueda para filtrar los correos.")}>
-          <SlidersHorizontal />Más filtros
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setSortDir((current) => current === "desc" ? "asc" : "desc")}
+          aria-label={sortDir === "desc" ? "Ordenar por más antiguos" : "Mostrar más recientes"}
+          title={sortDir === "desc" ? "Mostrando más recientes primero" : "Mostrando más antiguos primero"}
+        >
+          <ArrowUpDown />
+          {sortDir === "desc" ? "Más recientes" : "Más antiguos"}
         </Button>
+        {hasActiveFilters ? (
+          <Button variant="ghost" size="sm" onClick={clearFilters} title="Restablecer filtros">
+            <RotateCcw />Limpiar filtros
+          </Button>
+        ) : null}
       </div>
     </div>
-            
+
       <Card className="overflow-hidden">
       <div className="grid min-w-0 grid-cols-1 divide-x md:grid-cols-[minmax(260px,300px)_minmax(0,1fr)]">
         <div className={`min-w-0 md:block ${mobilePanel === "inbox" ? "block" : "hidden"}`}>
           <div className="h-12 px-4 border-b flex items-center justify-between">
             <span className="text-xs font-semibold">Bandeja de entrada</span>
             <span className="text-[11px] text-muted-foreground">{visible.length} mensajes</span>
-            </div>{visible.map((email) => 
-            <button key={email.id} onClick={() => { setSelectedId(email.id); setMobilePanel("detail"); }} className={`w-full text-left p-4 border-b transition-colors ${selected?.id === email.id ? "bg-muted/55 border-l-2 border-l-foreground" : "hover:bg-muted/30"}`}>
-              <div className="flex items-start gap-2">
-                <PriorityBadge priority={email.priority} />
-                <span className="ml-auto text-[10px] text-muted-foreground">
-                  {formatRelativeTime(email.receivedAt)}
-                </span>
-              </div>
-              <p className="text-xs font-medium mt-3 truncate">{email.sender}</p>
-              <p className="text-xs mt-1 truncate">{email.subject}</p>
-              <p className="text-[11px] text-muted-foreground mt-1.5 line-clamp-1">{email.preview}</p>{email.requiresApproval && 
-                <Badge variant="warning" className="mt-3">
-                  <FileCheck2 className="h-3 w-3 mr-1" />Aprobación</Badge>}</button>)}
-                {visible.length === 0 ? <EmptyState compact title="Sin correos" description="No hay mensajes que coincidan con los filtros seleccionados." /> : null}
+            </div>
+            {visibleSections.map((section) => (
+              <section key={section.label} aria-label={section.label}>
+                <div className="flex items-center justify-between gap-2 border-b bg-muted/40 px-4 py-1.5">
+                  <span className="truncate text-[10px] font-mono uppercase tracking-[.14em] text-muted-foreground">{section.label}</span>
+                  <span className="shrink-0 text-[10px] text-muted-foreground">{section.emails.length}</span>
+                </div>
+                {section.emails.map((email) => (
+                <button key={email.id} onClick={() => selectEmail(email.id)} className={`w-full text-left p-4 border-b transition-colors ${selected?.id === email.id ? "bg-muted/55" : "hover:bg-muted/30"}`}>
+                  <div className="flex items-center gap-2">
+                    <PriorityBadge priority={email.priority} />
+                    <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-[.08em] ${email.direction === "outbound" ? "border-blue-500/25 bg-blue-500/10 text-blue-700 dark:text-blue-300" : "border-red-500/25 bg-purple-500/10 text-purple-700 dark:text-red-300"}`}>
+                      {email.direction === "outbound" ? <Send className="h-3 w-3" /> : <ArrowDownLeft className="h-3 w-3" />}
+                      {email.direction === "outbound" ? "Enviado" : "Recibido"}
+                    </span>
+                    <span className="ml-auto text-[10px] text-muted-foreground">
+                      {formatRelativeTime(email.receivedAt)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 mt-3">
+                    <p className={`text-xs truncate ${selected?.id === email.id ? "font-semibold" : "font-medium"}`}>{email.sender}</p>
+                    {email.emailConnectionId ? (
+                      <span className={`ml-auto shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-[.08em] ${mailboxKindById.get(email.emailConnectionId) === "department" ? "border-cyan-500/25 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300" : "border-green-500/40 bg-green-500/10 text-green-700 dark:text-green-300"}`}>
+                        {mailboxKindById.get(email.emailConnectionId) === "department" ? "Departamento" : "Personal"}
+                      </span>
+                    ) : (
+                      <span className="inline-flex shrink-0 items-center rounded border border-border px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-[.08em] text-muted-foreground">Compartida</span>
+                    )}
+                  </div>
+                  <p className="text-xs mt-1 truncate" title={email.subject}>{email.subject}</p>
+                  <p className="text-[11px] text-muted-foreground mt-1.5 line-clamp-1" title={email.preview}>{email.preview}</p>{email.requiresApproval &&
+                    <Badge variant="warning" className="mt-3">
+                      <FileCheck2 className="h-3 w-3 mr-1" />Aprobación</Badge>}</button>
+                ))}
+            </section>
+            ))}
+            {visible.length === 0 ? <EmptyState compact title="Sin correos" description="No hay mensajes que coincidan con los filtros seleccionados." /> : null}
               </div>{selected && (
                 <div className={`min-w-0 md:block ${mobilePanel === "detail" ? "block" : "hidden"}`}>
                   <div className="flex min-h-12 items-center justify-between gap-2 border-b px-3 sm:px-5">
@@ -553,7 +950,7 @@ export default function EmailsPage() {
                       </div>
                       <Star className="h-4 w-4 text-muted-foreground" />
                     </div>
-                    <div className="max-w-3xl py-7">
+                    <div className="min-w-0 py-7">
                       {selected.bodyHtml && (
                         <div className="mb-4 flex justify-end">
                           <Button
@@ -570,7 +967,7 @@ export default function EmailsPage() {
                       {selectedBodyHtml && !showRawBody ? (
                         <div
                           aria-label={`Contenido de ${selected.subject}`}
-                          className="email-html-content w-full overflow-visible rounded-md border bg-background p-4 text-sm leading-6 break-words [&_a]:break-words [&_img]:h-auto [&_img]:max-w-full [&_table]:max-w-full"
+                          className="email-html-content w-full min-w-0 overflow-x-auto rounded-md border bg-white p-4 text-sm leading-6 text-slate-900 break-words [&_a]:break-words [&_img]:h-auto [&_img]:max-w-full [&_table]:max-w-full [&_td]:break-words [&_body]:bg-white [&_body]:text-slate-900"
                           dangerouslySetInnerHTML={{ __html: selectedBodyHtml }}
                         />
                       ) : (
@@ -601,6 +998,9 @@ export default function EmailsPage() {
                       </Button>
                       <Button variant="outline" onClick={() => { setUsingDraft(false); setComposeMode("forward"); setComposeOpen(true); }}>
                         Reenviar
+                      </Button>
+                      <Button variant="outline" onClick={() => analyzeSelected()} disabled={analyzing} style={{ background: "linear-gradient(to right, rgba(226, 219, 120, 0.6), rgba(150, 108, 12, 0.4), rgba(128, 130, 8, 0.8))" }}>
+                        <Sparkles />{analyzing ? "Analizando…" : "Analizar"}
                       </Button>
                     </div>
                   </div>

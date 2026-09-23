@@ -16,6 +16,13 @@ export type ActionType =
   | "verify_case"
   | "close_case"
   | "analyze_case"
+  | "schedule_meeting"
+  | "update_meeting"
+  | "cancel_meeting"
+  | "connect_calendar"
+  | "disconnect_calendar"
+  | "connect_mailbox"
+  | "disconnect_mailbox"
   | "execute_workflow";
 
 export async function createAction(

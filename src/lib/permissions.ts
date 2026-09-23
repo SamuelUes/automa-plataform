@@ -14,6 +14,7 @@ export const PAGE_PERMISSIONS: Record<string, Role> = {
   "/emails": "agent",
   "/approvals": "agent",
   "/operations": "agent",
+  "/calendar": "agent",
   "/cases": "manager",
   "/delegations": "manager",
   "/assistant": "manager",

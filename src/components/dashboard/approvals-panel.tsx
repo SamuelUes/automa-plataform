@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
-import { createAction, getOperationError } from "@/lib/actions";
+import { createAction, getOperationError, type ActionType } from "@/lib/actions";
 import { formatDateTime, formatRelativeTime } from "@/lib/utils";
 import { ActionCenter } from "@/components/dashboard/action-center";
 import { MarkdownMessage } from "@/components/format-message";
@@ -19,7 +19,8 @@ import { ArrowUpRight, BriefcaseBusiness, Check, CheckCircle2, ChevronRight, Eye
 type ApprovalPriority = "urgent" | "high" | "medium" | "low";
 type Approval = {
   id: string;
-  caseId: string;
+  actionId: string | null;
+  caseId: string | null;
   caseNumber: number;
   title: string;
   company: string;
@@ -28,16 +29,19 @@ type Approval = {
   reason: string;
   priority: ApprovalPriority;
   decisionPayload: Record<string, unknown>;
+  actionType: string | null;
 };
 
 type ApprovalGroup = {
-  caseId: string;
+  key: string;
+  caseId: string | null;
   caseNumber: number;
   title: string;
   company: string;
   priority: ApprovalPriority;
   lastRequestedAt: string;
   approvals: Approval[];
+  actionType: string | null;
 };
 
 const priorityMeta: Record<ApprovalPriority, { label: string; variant: "danger" | "warning" | "info" | "secondary" }> = {
@@ -70,7 +74,7 @@ export function ApprovalsPanel() {
   const loadApprovals = useCallback(async () => {
     const { data, error } = await (createClient() as any)
       .from("approvals")
-      .select("id,case_id,status,requested_at,decision,comment,cases(case_number,title,priority,contacts(company))")
+      .select("id,case_id,action_id,status,requested_at,decision,comment,cases(case_number,title,priority,contacts(company))")
       .eq("status", "pending")
       .order("requested_at", { ascending: true });
     setLoading(false);
@@ -82,17 +86,20 @@ export function ApprovalsPanel() {
       const priority = typeof relatedCase?.priority === "string" && relatedCase.priority in priorityMeta
         ? relatedCase.priority as ApprovalPriority
         : "medium";
+      const actionType = typeof decisionPayload.action_type === "string" ? decisionPayload.action_type : null;
       return {
         id: row.id,
-        caseId: row.case_id,
+        actionId: typeof row.action_id === "string" ? row.action_id : null,
+        caseId: row.case_id ?? null,
         caseNumber: relatedCase?.case_number || 0,
-        title: relatedCase?.title || "Aprobación pendiente",
-        company: contact?.company || "Cliente sin empresa",
+        title: relatedCase?.title || (typeof decisionPayload.title === "string" ? decisionPayload.title : null) || "Aprobación pendiente",
+        company: contact?.company || (actionType ? "Calendario" : "Cliente sin empresa"),
         requestedAt: row.requested_at,
         draft: decisionPayload.draft ? String(decisionPayload.draft) : "Consulta el caso relacionado para revisar el contenido propuesto.",
         reason: row.comment || "Esta acción requiere validación humana.",
         priority,
         decisionPayload,
+        actionType,
       };
     }) ?? [];
     setApprovals(next);
@@ -103,11 +110,12 @@ export function ApprovalsPanel() {
   const groups = useMemo<ApprovalGroup[]>(() => {
     const byCase = new Map<string, Approval[]>();
     for (const approval of approvals) {
-      const list = byCase.get(approval.caseId) ?? [];
+      const key = approval.caseId ?? approval.id;
+      const list = byCase.get(key) ?? [];
       list.push(approval);
-      byCase.set(approval.caseId, list);
+      byCase.set(key, list);
     }
-    return [...byCase.values()].map((items) => {
+    return [...byCase.entries()].map(([key, items]) => {
       const sorted = [...items].sort((a, b) => +new Date(a.requestedAt) - +new Date(b.requestedAt));
       const first = sorted[0];
       const priority = sorted.reduce<ApprovalPriority>(
@@ -115,6 +123,7 @@ export function ApprovalsPanel() {
         "low",
       );
       return {
+        key,
         caseId: first.caseId,
         caseNumber: first.caseNumber,
         title: first.title,
@@ -122,15 +131,16 @@ export function ApprovalsPanel() {
         priority,
         lastRequestedAt: sorted[sorted.length - 1].requestedAt,
         approvals: sorted,
+        actionType: first.actionType,
       };
     }).sort((a, b) => +new Date(a.approvals[0].requestedAt) - +new Date(b.approvals[0].requestedAt));
   }, [approvals]);
 
-  const openCase = groups.find((group) => group.caseId === openCaseId) ?? null;
+  const openCase = groups.find((group) => group.key === openCaseId) ?? null;
   const draftApproval = approvals.find((approval) => approval.id === draftApprovalId) ?? null;
 
   function openGroup(group: ApprovalGroup) {
-    setOpenCaseId(group.caseId);
+    setOpenCaseId(group.key);
     setDraftApprovalId(null);
     setDraftPos(null);
     setEditingId(null);
@@ -183,10 +193,21 @@ export function ApprovalsPanel() {
         .eq("status", "pending");
       if (updateError) throw updateError;
       try {
-        await createAction(decision, {
+        const payloadAction = approval.actionType && !["approve_email", "reject_approval"].includes(approval.actionType)
+          ? approval.actionType
+          : null;
+        const dispatchType = decision === "approve_email" && payloadAction ? payloadAction : decision;
+        const payloadInput = approval.decisionPayload.input_data && typeof approval.decisionPayload.input_data === "object"
+          ? approval.decisionPayload.input_data as Record<string, unknown>
+          : {};
+        await createAction(dispatchType as ActionType, {
           case_id: approval.caseId,
           approval_id: approval.id,
-          input_data: { decision, draft: approval.draft, ...(comment ? { comment } : {}) },
+          input_data: {
+            ...(dispatchType === payloadAction ? payloadInput : { decision, draft: approval.draft }),
+            ...(comment ? { comment } : {}),
+            ...(approval.actionId ? { supersedes_action_id: approval.actionId } : {}),
+          },
         });
       } catch (actionError) {
         await (client as any)
@@ -251,9 +272,9 @@ export function ApprovalsPanel() {
       { id: "review", label: "Revisar aprobaciones", description: "Abre la cola de aprobaciones pendientes del caso.",
         icon: <Eye className="h-4 w-4" />,
         onSelect: () => { openGroup(actionItem); setActionItem(null); } },
-      { id: "case", label: "Abrir caso", description: "Consulta el contexto completo del caso relacionado.",
+      ...(actionItem.caseId ? [{ id: "case", label: "Abrir caso", description: "Consulta el contexto completo del caso relacionado.",
         icon: <BriefcaseBusiness className="h-4 w-4" />,
-        onSelect: () => { router.push(`/cases/${actionItem.caseId}`); setActionItem(null); } },
+        onSelect: () => { router.push(`/cases/${actionItem.caseId}`); setActionItem(null); } }] : []),
     ] : []}
   />
   <OperationDialog open={Boolean(rejecting)} onOpenChange={(open) => { if (!open) { setRejecting(null); setRejectComment(""); } }}>
@@ -317,7 +338,7 @@ export function ApprovalsPanel() {
         : null}
       <div className={loading || loadError || groups.length === 0 ? "hidden" : "space-y-3"}>
         {groups.map((group) =>
-          <Card key={group.caseId} className="cursor-pointer transition-colors hover:border-foreground/35" onClick={() => openGroup(group)}>
+          <Card key={group.key} className="cursor-pointer transition-colors hover:border-foreground/35" onClick={() => openGroup(group)}>
             <CardContent className="p-5">
               <div className="flex items-start gap-3">
                 <div className="h-9 w-9 rounded-lg bg-warning/12 text-warning flex items-center justify-center shrink-0">
@@ -326,7 +347,7 @@ export function ApprovalsPanel() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-mono text-[10px] text-muted-foreground">
-                      CASO #{group.caseNumber}
+                      {group.caseId ? `CASO #${group.caseNumber}` : "CALENDARIO"}
                     </span>
                     <Badge variant={priorityMeta[group.priority].variant}>
                       {priorityMeta[group.priority].label}
@@ -365,14 +386,16 @@ export function ApprovalsPanel() {
               Aprobaciones pendientes
             </p>
             <p className="text-[11px] text-muted-foreground truncate">
-              Caso #{openCase.caseNumber} · {openCase.title} · {openCase.company}
+              {openCase.caseId ? `Caso #${openCase.caseNumber}` : "Calendario"} · {openCase.title} · {openCase.company}
             </p>
           </div>
-          <Link href={`/cases/${openCase.caseId}`}>
-            <Button size="sm" variant="outline">
-              <ArrowUpRight />Ver caso
-            </Button>
-          </Link>
+          {openCase.caseId && (
+            <Link href={`/cases/${openCase.caseId}`}>
+              <Button size="sm" variant="outline">
+                <ArrowUpRight />Ver caso
+              </Button>
+            </Link>
+          )}
           <Button size="icon" variant="ghost" aria-label="Cerrar" onClick={closeGroup}>
             <X />
           </Button>
@@ -405,10 +428,10 @@ export function ApprovalsPanel() {
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button variant="outline" size="sm" onClick={() => setDraftApprovalId(draftApprovalId === approval.id ? null : approval.id)}>
-                    <Eye />{draftApprovalId === approval.id ? "Ocultar borrador" : "Ver borrador"}
+                    <Eye />{draftApprovalId === approval.id ? "Ocultar detalle" : approval.actionType ? "Ver detalle" : "Ver borrador"}
                   </Button>
                   <Button size="sm" onClick={() => void decide(approval, "approve_email")} disabled={processing === approval.id}>
-                    <Check />{processing === approval.id ? "Enviando..." : "Aprobar y enviar"}
+                    <Check />{processing === approval.id ? "Enviando..." : approval.actionType ? "Aprobar" : "Aprobar y enviar"}
                   </Button>
                   <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => setRejecting(approval)} disabled={processing === approval.id}>
                     <X />Rechazar
@@ -450,7 +473,7 @@ export function ApprovalsPanel() {
             <Mail className="h-4 w-4 text-muted-foreground" />
             <div className="flex-1 min-w-0">
               <p className="text-xs font-semibold">
-                Borrador de respuesta
+                {draftApproval.actionType ? "Detalle de la solicitud" : "Borrador de respuesta"}
               </p>
               <p className="text-[11px] text-muted-foreground truncate">
                 Caso #{draftApproval.caseNumber} · {draftApproval.company}
@@ -496,7 +519,7 @@ export function ApprovalsPanel() {
                 <Pencil />Editar
               </Button>
               <Button className="flex-1" onClick={() => void decide(draftApproval, "approve_email")} disabled={processing === draftApproval.id}>
-                <Check />{processing === draftApproval.id ? "Enviando..." : "Aprobar y enviar"}
+                <Check />{processing === draftApproval.id ? "Enviando..." : draftApproval.actionType ? "Aprobar" : "Aprobar y enviar"}
               </Button>
             </div>
           )}

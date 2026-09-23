@@ -1,6 +1,6 @@
 declare const Deno: { test(name: string, fn: () => void | Promise<void>): void };
 
-import { validateOrchestrationPlan } from "./validation.ts";
+import { actionInputSchema, validateOrchestrationPlan } from "./validation.ts";
 
 function baseTask(overrides: Record<string, unknown> = {}) {
   return {
@@ -83,4 +83,21 @@ Deno.test("validateOrchestrationPlan still rejects malformed tasks and dependenc
     tasks: [baseTask({ depends_on: ["ghost"] })],
   });
   if (unknownDependency.success) throw new Error("unknown dependency was accepted");
+});
+
+Deno.test("actionInputSchema accepts calendar action types", () => {
+  const calendarActions = [
+    "schedule_meeting",
+    "update_meeting",
+    "cancel_meeting",
+    "connect_calendar",
+    "disconnect_calendar",
+  ];
+  for (const actionType of calendarActions) {
+    const parsed = actionInputSchema.safeParse({
+      action_type: actionType,
+      idempotency_key: `calendar:test:${actionType}`,
+    });
+    if (!parsed.success) throw new Error(`action_type ${actionType} was rejected`);
+  }
 });

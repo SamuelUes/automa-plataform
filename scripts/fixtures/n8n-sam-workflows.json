@@ -93,6 +93,13 @@
       "trigger": "PE13 Case Conversation Webhook",
       "mode": "contract-only",
       "expected": ["conversation_validation", "channel_normalization", "context_lookup", "llm_response", "single_callback_persistence"]
+    },
+    {
+      "code": "CAL01",
+      "workflowId": "N4PMIrOqdgWSmjdC",
+      "trigger": "CAL01 Webhook",
+      "mode": "contract-only",
+      "expected": ["connection_lookup", "token_broker", "provider_rest", "incremental_sync", "callback"]
     }
   ],
   "archivedWorkflowIds": [

@@ -13,13 +13,14 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { CurrentUserProvider } from "@/components/providers/current-user-context";
 import { Logo } from "@/components/brand/logo";
 import { canAccessPath } from "@/lib/permissions";
-import { Bot, BriefcaseBusiness, ChevronRight, CircleHelp, Inbox, Layers, LayoutDashboard, LogOut, Menu, Moon, PanelLeft, Settings, Sun, Workflow } from "lucide-react";
+import { Bot, BriefcaseBusiness, CalendarDays, ChevronRight, CircleHelp, Inbox, Layers, LayoutDashboard, LogOut, Menu, Moon, PanelLeft, Settings, Sun, Workflow } from "lucide-react";
 import { useTheme } from "next-themes";
 
 const mainNav = [
   { href: "/dashboard", label: "Inicio", icon: LayoutDashboard },
   { href: "/cases", label: "Casos", icon: BriefcaseBusiness },
   { href: "/emails", label: "Correos", icon: Inbox },
+  { href: "/calendar", label: "Calendario", icon: CalendarDays },
 ];
 const operationsNav = [
   { href: "/operations", label: "Operaciones", icon: Layers },

@@ -707,6 +707,130 @@ export type Database = {
           last_triggered_at?: string | null;
         };
       };
+      calendar_connections: {
+        Row: {
+          id: string;
+          organization_id: string;
+          user_id: string;
+          provider: CalendarProvider;
+          provider_account_email: string | null;
+          provider_account_id: string | null;
+          access_token_encrypted: string | null;
+          refresh_token_encrypted: string | null;
+          token_expires_at: string | null;
+          oauth_scope: string | null;
+          calendars: Json;
+          status: CalendarConnectionStatus;
+          sync_cursor: string | null;
+          last_synced_at: string | null;
+          last_error: Json | null;
+          idempotency_key: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          user_id: string;
+          provider: CalendarProvider;
+          provider_account_email?: string | null;
+          provider_account_id?: string | null;
+          access_token_encrypted?: string | null;
+          refresh_token_encrypted?: string | null;
+          token_expires_at?: string | null;
+          oauth_scope?: string | null;
+          calendars?: Json;
+          status?: CalendarConnectionStatus;
+          sync_cursor?: string | null;
+          last_synced_at?: string | null;
+          last_error?: Json | null;
+          idempotency_key: string;
+        };
+        Update: {
+          provider_account_email?: string | null;
+          provider_account_id?: string | null;
+          access_token_encrypted?: string | null;
+          refresh_token_encrypted?: string | null;
+          token_expires_at?: string | null;
+          oauth_scope?: string | null;
+          calendars?: Json;
+          status?: CalendarConnectionStatus;
+          sync_cursor?: string | null;
+          last_synced_at?: string | null;
+          last_error?: Json | null;
+        };
+      };
+      calendar_events: {
+        Row: {
+          id: string;
+          organization_id: string;
+          connection_id: string;
+          external_event_id: string;
+          external_calendar_id: string | null;
+          title: string | null;
+          description: string | null;
+          location: string | null;
+          start_at: string;
+          end_at: string;
+          all_day: boolean;
+          time_zone: string | null;
+          status: CalendarEventStatus;
+          organizer: Json;
+          attendees: Json;
+          meeting_url: string | null;
+          recurrence: string | null;
+          case_id: string | null;
+          created_by_action_id: string | null;
+          raw: Json;
+          external_updated_at: string | null;
+          idempotency_key: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          connection_id: string;
+          external_event_id: string;
+          external_calendar_id?: string | null;
+          title?: string | null;
+          description?: string | null;
+          location?: string | null;
+          start_at: string;
+          end_at: string;
+          all_day?: boolean;
+          time_zone?: string | null;
+          status?: CalendarEventStatus;
+          organizer?: Json;
+          attendees?: Json;
+          meeting_url?: string | null;
+          recurrence?: string | null;
+          case_id?: string | null;
+          created_by_action_id?: string | null;
+          raw?: Json;
+          external_updated_at?: string | null;
+          idempotency_key: string;
+        };
+        Update: {
+          external_calendar_id?: string | null;
+          title?: string | null;
+          description?: string | null;
+          location?: string | null;
+          start_at?: string;
+          end_at?: string;
+          all_day?: boolean;
+          time_zone?: string | null;
+          status?: CalendarEventStatus;
+          organizer?: Json;
+          attendees?: Json;
+          meeting_url?: string | null;
+          recurrence?: string | null;
+          case_id?: string | null;
+          created_by_action_id?: string | null;
+          raw?: Json;
+          external_updated_at?: string | null;
+        };
+      };
       workflow_definitions: {
         Row: {
           id: string;
@@ -948,3 +1072,9 @@ export type ConversationStatus = "active" | "archived" | "closed";
 export type MessageRole = "user" | "assistant" | "system" | "tool";
 
 export type SenderType = "human" | "ai" | "system" | "workflow";
+
+export type CalendarProvider = "google" | "microsoft";
+
+export type CalendarConnectionStatus = "pending" | "active" | "paused" | "error";
+
+export type CalendarEventStatus = "confirmed" | "tentative" | "cancelled";

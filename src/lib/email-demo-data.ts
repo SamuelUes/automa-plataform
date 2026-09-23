@@ -24,6 +24,8 @@ export type DemoEmail = {
   body: string; 
   bodyHtml?: string;
   draft?: EmailDraftSummary;
+  emailConnectionId?: string;
+  departmentId?: string;
 };
 
 export const demoEmails: DemoEmail[] = [

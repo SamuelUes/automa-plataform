@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Badge } from "@/components/ui/badge";
@@ -14,14 +14,18 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SearchableCombobox } from "@/components/dashboard/searchable-combobox";
+import { CalendarConnectionsPanel } from "@/components/dashboard/calendar-connections-panel";
+import { EmailConnectionsPanel } from "@/components/dashboard/email-connections-panel";
 import { canAccessSettingsSection } from "@/lib/permissions";
 import { FunctionsHttpError } from "@supabase/supabase-js";
 import {
+  CalendarDays,
   Check,
   ChevronRight,
   CircleUserRound,
   Cpu,
   Database,
+  Inbox,
   KeyRound,
   Loader2,
   Mail,
@@ -53,7 +57,9 @@ type Section =
   | "organization"
   | "users"
   | "departments"
+  | "correos"
   | "notifications"
+  | "calendars"
   | "ai"
   | "automation"
   | "commands"
@@ -78,6 +84,7 @@ type SettingsData = {
     id: string;
     name: string;
     description: string | null;
+    email: string | null;
     is_active: boolean;
   }>;
   users: Array<{
@@ -95,6 +102,18 @@ type SettingsData = {
   conversations: Array<{ id: string; case_id: string | null; title: string | null; status: string; updated_at: string }>;
   cases: Array<{ id: string; case_number: number; title: string; status: string; updated_at: string }>;
   commands: Array<{ id: string; workflow_code: string; command_type: string; status: string; payload: Record<string, unknown>; idempotency_key: string; created_at: string; decision_id: string }>;
+  email_connections: Array<{
+    id: string;
+    owner_type: "personal" | "department";
+    user_id: string | null;
+    department_id: string | null;
+    provider: string;
+    provider_account_email: string | null;
+    status: string;
+    last_synced_at: string | null;
+    last_error: unknown;
+    created_at: string;
+  }>;
 };
 
 const fallbackData: SettingsData = {
@@ -117,6 +136,7 @@ const fallbackData: SettingsData = {
   conversations: [],
   cases: [],
   commands: [],
+  email_connections: [],
 };
 
 const sections: Array<{
@@ -128,7 +148,9 @@ const sections: Array<{
   { id: "organization", label: "Organización", icon: Database },
   { id: "users", label: "Usuarios y roles", icon: Users },
   { id: "departments", label: "Departamentos", icon: SlidersHorizontal },
+  { id: "correos", label: "Correos conectados", icon: Inbox },
   { id: "notifications", label: "Notificaciones", icon: Mail },
+  { id: "calendars", label: "Calendarios", icon: CalendarDays },
   { id: "ai", label: "Configuración de IA", icon: Cpu },
   { id: "automation", label: "Automatizaciones", icon: Workflow },
   { id: "commands", label: "Comandos", icon: TerminalSquare },
@@ -149,6 +171,7 @@ export default function SettingsPage() {
   );
   const [departmentName, setDepartmentName] = useState("");
   const [departmentDescription, setDepartmentDescription] = useState("");
+  const [departmentEmail, setDepartmentEmail] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteName, setInviteName] = useState("");
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -396,6 +419,7 @@ export default function SettingsPage() {
           operation: "department",
           name: departmentName,
           description: departmentDescription,
+          email: departmentEmail.trim() || null,
         },
       }
     );
@@ -416,6 +440,7 @@ export default function SettingsPage() {
 
     setDepartmentName("");
     setDepartmentDescription("");
+    setDepartmentEmail("");
     setMessage("Departamento creado correctamente.");
   }
 
@@ -587,9 +612,33 @@ export default function SettingsPage() {
               setName={setDepartmentName}
               description={departmentDescription}
               setDescription={setDepartmentDescription}
+              email={departmentEmail}
+              setEmail={setDepartmentEmail}
               saving={saving}
               onAdd={() => void addDepartment()}
             />
+          )}
+
+          {section === "correos" && (
+            <>
+              <SectionHeading
+                eyebrow="Integraciones"
+                title="Correos conectados"
+                description="Conecta tu buzón personal (Microsoft 365 o Gmail) para leer y enviar correo desde la plataforma. Los buzones de departamento son de solo lectura."
+              />
+              <Suspense fallback={null}>
+                <EmailConnectionsPanel
+                  connections={data.email_connections}
+                  departments={data.departments}
+                  currentUserId={data.profile.id}
+                  role={data.profile.role || "viewer"}
+                  onRefresh={() => void (async () => {
+                    const { data: response } = await createClient().functions.invoke("settings", { body: { operation: "get" } });
+                    if (response?.profile) setData(response as SettingsData);
+                  })()}
+                />
+              </Suspense>
+            </>
           )}
 
           {section === "notifications" && (
@@ -603,6 +652,18 @@ export default function SettingsPage() {
               }
               saving={saving}
             />
+          )}
+          {section === "calendars" && (
+            <>
+              <SectionHeading
+                eyebrow="Integraciones"
+                title="Calendarios conectados"
+                description="Conecta Google Calendar y Outlook para unificar tu agenda y agendar reuniones con aprobación."
+              />
+              <Suspense fallback={null}>
+                <CalendarConnectionsPanel />
+              </Suspense>
+            </>
           )}
           {section === "ai" && <AISection />}
           {section === "automation" && <AutomationSection />}
@@ -1048,6 +1109,8 @@ function DepartmentsSection({
   setName,
   description,
   setDescription,
+  email,
+  setEmail,
   saving,
   onAdd,
 }: {
@@ -1056,6 +1119,8 @@ function DepartmentsSection({
   setName: (value: string) => void;
   description: string;
   setDescription: (value: string) => void;
+  email: string;
+  setEmail: (value: string) => void;
   saving: boolean;
   onAdd: () => void;
 }) {
@@ -1064,7 +1129,7 @@ function DepartmentsSection({
       <SectionHeading
         eyebrow="Workspace"
         title="Departamentos"
-        description="Organiza los casos por equipos y responsabilidades."
+        description="Organiza los casos por equipos y responsabilidades. El correo del departamento recibe el correo entrante de clientes y otras áreas."
       />
 
       <Card>
@@ -1083,6 +1148,10 @@ function DepartmentsSection({
                   <p className="text-sm font-medium">{department.name}</p>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {department.description || "Sin descripción"}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5">
+                    <Mail className="h-3 w-3" />
+                    {department.email || "Sin correo de departamento"}
                   </p>
                 </div>
 
@@ -1108,6 +1177,13 @@ function DepartmentsSection({
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
                 placeholder="Descripción"
+              />
+              <Input
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="Correo del departamento (opcional)"
+                type="email"
+                className="sm:col-span-2"
               />
             </div>
 

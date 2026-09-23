@@ -9,6 +9,7 @@ import { cors } from "../_shared/cors.ts";
 import {
   createCommand,
   createExecution,
+  isUuid,
   WORKFLOW_RESULT_CONTRACT,
   workflowExternalEffects,
   workflowOutcome,
@@ -191,6 +192,49 @@ Deno.serve(async (req: Request) => {
       if (error) throw error;
     }
 
+    if (body.workflow_code === "CAL01" && status === "success" && execution.action_id) {
+      try {
+        const { data: calAction } = await admin
+          .from("actions")
+          .select("action_type,input_data")
+          .eq("id", execution.action_id)
+          .maybeSingle();
+        const payload = (calAction?.input_data as Record<string, unknown> | null)?.payload;
+        const p = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
+        const connectionId = typeof outputData.connection_id === "string" ? outputData.connection_id
+          : typeof p.connection_id === "string" ? p.connection_id : null;
+        const externalId = typeof outputData.external_event_id === "string" ? outputData.external_event_id
+          : typeof p.external_event_id === "string" ? p.external_event_id : null;
+        if (connectionId && externalId && calAction?.action_type === "cancel_meeting") {
+          await admin.from("calendar_events").update({ status: "cancelled" })
+            .eq("connection_id", connectionId).eq("external_event_id", externalId);
+        } else if (connectionId && externalId && typeof p.start_at === "string" && typeof p.end_at === "string") {
+          await admin.from("calendar_events").upsert({
+            organization_id: body.organization_id,
+            connection_id: connectionId,
+            external_event_id: externalId,
+            external_calendar_id: typeof p.external_calendar_id === "string" ? p.external_calendar_id : null,
+            title: typeof p.title === "string" ? p.title.slice(0, 500) : null,
+            description: typeof p.description === "string" ? p.description.slice(0, 4000) : null,
+            location: typeof p.location === "string" ? p.location.slice(0, 1000) : null,
+            start_at: p.start_at,
+            end_at: p.end_at,
+            all_day: p.all_day === true,
+            time_zone: typeof p.time_zone === "string" ? p.time_zone.slice(0, 120) : null,
+            status: "confirmed",
+            attendees: Array.isArray(p.attendees) ? p.attendees : [],
+            meeting_url: typeof outputData.meeting_url === "string" ? outputData.meeting_url : null,
+            case_id: execution.case_id || (isUuid(p.case_id) ? p.case_id : null),
+            created_by_action_id: execution.action_id,
+            raw: {},
+            idempotency_key: `cal01-callback:${execution.action_id}:${externalId}`,
+          }, { onConflict: "connection_id,external_event_id" });
+        }
+      } catch (calendarError) {
+        console.error("calendar_events immediate upsert failed", calendarError);
+      }
+    }
+
     let responseContent = typeof outputData.response === "string" ? outputData.response : null;
     const conversationId = execution.input_data?.conversation_id || execution.input_data?.input_data?.conversation_id || body.conversation_id || null;
     const requestId = execution.input_data?.request_id || execution.input_data?.input_data?.request_id || body.request_id || null;
@@ -319,7 +363,7 @@ Deno.serve(async (req: Request) => {
             case_id: resolvedCaseId,
             conversation_id: waitingTask.conversation_id,
             parent_workflow_execution_id: execution.parent_workflow_execution_id,
-            orchestration_id: orchestrationPlanId,
+            orchestration_id: execution.orchestration_id || execution.parent_workflow_execution_id,
             plan_id: waitingTask.plan_id,
             task_id: waitingTask.task_id,
             tool_call_id: waitingTask.tool_call_id || null,
