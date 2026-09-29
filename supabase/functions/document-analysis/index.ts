@@ -31,7 +31,7 @@ function admin() {
 function clip(value: string) { return value.length > maxText ? `${value.slice(0, maxText)}\n[contenido truncado]` : value; }
 function extension(name: string) { return name.toLowerCase().split(".").pop() || ""; }
 
-async function extract(file: File, name: string, mime: string) {
+async function extract(file: Blob, name: string, mime: string) {
   const ext = extension(name);
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (["txt", "csv", "json", "xml", "html", "md"].includes(ext) || mime.startsWith("text/")) {
@@ -88,8 +88,16 @@ Deno.serve(async (req: Request) => {
       return Response.json({ error: "ARCHIVE_SCOPE_MISMATCH" }, 
     { status: 403, headers: cors(req) });
     const results = [];
+    const analysisRequest = typeof body.analysis_request === "string" ? body.analysis_request.trim().slice(0, 4000) : null;
     for (const analysis of analyses) {
-      await client.from("document_analyses").update({ processing_status: "extracting" }).eq("id", analysis.id);
+      await client.from("document_analyses").update({
+        processing_status: "extracting",
+        analysis_request: analysisRequest || analysis.analysis_request,
+        conversation_id: typeof body.conversation_id === "string" ? body.conversation_id : null,
+        workflow_execution_id: typeof body.workflow_execution_id === "string" ? body.workflow_execution_id : null,
+        parent_workflow_execution_id: typeof body.parent_workflow_execution_id === "string" ? body.parent_workflow_execution_id : null,
+        request_id: typeof body.request_id === "string" ? body.request_id : null,
+      }).eq("id", analysis.id).eq("organization_id", body.organization_id);
       const { data: file, error: downloadError } = await client.storage.from(bucket).download(analysis.storage_path);
       if (downloadError || !file) throw downloadError || new Error("FILE_DOWNLOAD_FAILED");
       const extracted = await extract(
@@ -102,9 +110,13 @@ Deno.serve(async (req: Request) => {
         mime_type: analysis.mime_type, 
         text: extracted.text, 
         metadata: extracted.metadata, 
-        request: analysis.analysis_request 
+        request: analysisRequest || analysis.analysis_request 
       });
-      await client.from("document_analyses").update({ processing_status: "analyzing", extracted_metadata: extracted.metadata }).eq("id", analysis.id);
+      await client.from("document_analyses").update({
+        processing_status: "analyzing",
+        extracted_metadata: extracted.metadata,
+        analysis_request: analysisRequest || analysis.analysis_request,
+      }).eq("id", analysis.id).eq("organization_id", body.organization_id);
     }
     return Response.json({ 
       organization_id: body.organization_id, 

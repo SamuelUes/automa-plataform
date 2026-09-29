@@ -99,7 +99,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: connection, error: connectionError } = await admin
       .from("calendar_connections")
-      .select("id,organization_id,status,provider,access_token_encrypted,refresh_token_encrypted,token_expires_at,oauth_scope")
+      .select("id,organization_id,status,owner_type,user_id,department_id,provider,access_token_encrypted,refresh_token_encrypted,token_expires_at,oauth_scope")
       .eq("id", body.connection_id)
       .maybeSingle();
     if (connectionError) throw connectionError;
@@ -195,6 +195,31 @@ Deno.serve(async (req: Request) => {
       return Response.json({ success: true, connection_id: connection.id, update }, { headers: cors(req) });
     }
 
+    let calendarQuery = admin.from("calendars")
+      .select("id")
+      .eq("organization_id", connection.organization_id)
+      .eq("calendar_type", connection.owner_type === "department" ? "department" : "personal");
+    calendarQuery = connection.owner_type === "department"
+      ? calendarQuery.eq("department_id", connection.department_id)
+      : calendarQuery.eq("user_id", connection.user_id);
+    let { data: logicalCalendar } = await calendarQuery.maybeSingle();
+    if (!logicalCalendar?.id) {
+      const { data: createdCalendar, error: calendarError } = await admin.from("calendars").insert({
+        organization_id: connection.organization_id,
+        name: connection.owner_type === "department" ? "Calendario departamental" : "Calendario personal",
+        calendar_type: connection.owner_type === "department" ? "department" : "personal",
+        user_id: connection.owner_type === "department" ? null : connection.user_id,
+        department_id: connection.owner_type === "department" ? connection.department_id : null,
+      }).select("id").single();
+      if (calendarError) {
+        const { data: retriedCalendar } = await calendarQuery.maybeSingle();
+        logicalCalendar = retriedCalendar;
+        if (!logicalCalendar?.id) throw calendarError;
+      } else {
+        logicalCalendar = createdCalendar;
+      }
+    }
+
     const events = Array.isArray(body.events) ? body.events : [];
     const deletedIds = Array.isArray(body.deleted_ids)
       ? body.deleted_ids.filter((id: unknown) => typeof id === "string" && id.trim()).map((id: string) => id.trim().slice(0, 1024))
@@ -206,13 +231,30 @@ Deno.serve(async (req: Request) => {
       const event = normalizeEvent(rawEvent);
       if (!event) { skipped += 1; continue; }
       if (event.start_at && event.end_at) {
-        const { error } = await admin.from("calendar_events").upsert({
+        const { data: storedEvent, error } = await admin.from("calendar_events").upsert({
           organization_id: body.organization_id,
+          calendar_id: logicalCalendar.id,
           connection_id: connection.id,
           ...event,
           idempotency_key: `cal-sync:${connection.id}:${event.external_event_id}`,
-        }, { onConflict: "connection_id,external_event_id" });
+        }, { onConflict: "connection_id,external_event_id" }).select("id,follow_up_id").single();
         if (error) throw error;
+        if (storedEvent?.follow_up_id && event.start_at) {
+          await admin.from("follow_ups").update({ scheduled_for: event.start_at, metadata: { source: "calendar_sync", external_event_id: event.external_event_id } })
+            .eq("id", storedEvent.follow_up_id).eq("organization_id", body.organization_id);
+        }
+        if (storedEvent?.id) {
+          await admin.from("calendar_event_projections").upsert({
+            organization_id: body.organization_id,
+            calendar_event_id: storedEvent.id,
+            connection_id: connection.id,
+            external_event_id: event.external_event_id,
+            external_calendar_id: event.external_calendar_id,
+            status: "active",
+            last_synced_at: new Date().toISOString(),
+            external_updated_at: event.external_updated_at,
+          }, { onConflict: "calendar_event_id,connection_id" });
+        }
         upserted += 1;
       } else {
         const { error } = await admin.from("calendar_events").update({ status: "cancelled" })

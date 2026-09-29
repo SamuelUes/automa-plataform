@@ -128,17 +128,86 @@ export function getAssistantForms(message: Pick<ConversationMessage, "content_js
   return forms.filter((form): form is import("@/components/assistant/selection-form").AssistantSelectionForm => Boolean(form && typeof form === "object" && (form as { type?: unknown }).type === "selection_form"));
 }
 
+function formatTaskError(error: unknown) {
+  if (typeof error === "string") return error.trim() || undefined;
+  if (!error || typeof error !== "object" || Array.isArray(error)) return undefined;
+  const details = error as Record<string, unknown>;
+  const code = typeof details.code === "string" ? details.code.trim() : "";
+  const message = typeof details.message === "string" ? details.message.trim() : "";
+  const nodeName = typeof details.node_name === "string" ? details.node_name.trim() : "";
+  const summary = [code, message].filter(Boolean).join(": ");
+  return [summary || "La tarea falló.", nodeName ? `(${nodeName})` : ""].filter(Boolean).join(" ");
+}
+
+function extractTaskAnalysis(value: unknown, depth = 0): string | undefined {
+  if (depth > 5 || !value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (typeof record.response === "string" && record.response.trim()) return record.response.trim().slice(0, 30000);
+  for (const key of ["analyses", "source_analyses"]) {
+    const analyses = record[key];
+    if (!Array.isArray(analyses)) continue;
+    const text = analyses.map((item) => item && typeof item === "object" && typeof (item as Record<string, unknown>).analysis === "string" ? ((item as Record<string, unknown>).analysis as string).trim() : "").filter(Boolean).join("\n\n");
+    if (text) return text.slice(0, 30000);
+  }
+  for (const key of ["analysis", "result"]) {
+    const text = extractTaskAnalysis(record[key], depth + 1);
+    if (text) return text;
+  }
+  return undefined;
+}
+
 export function getTaskResults(message: Pick<ConversationMessage, "content_json">) {
   const results = message.content_json?.task_results || (message.content_json?.orchestration && typeof message.content_json.orchestration === "object" ? (message.content_json.orchestration as Record<string, unknown>).task_results : []);
   if (!Array.isArray(results)) return [];
-  return results.filter((result): result is { task_id: string; label?: string; status: string; summary?: string; error?: string } => Boolean(result && typeof result === "object" && typeof (result as { task_id?: unknown }).task_id === "string" && typeof (result as { status?: unknown }).status === "string")).map((result) => ({ taskId: result.task_id, label: result.label, status: result.status, summary: result.summary, error: result.error }));
+  return results.filter((result): result is Record<string, unknown> => Boolean(result && typeof result === "object" && !Array.isArray(result) && typeof (result as { task_id?: unknown }).task_id === "string" && typeof (result as { status?: unknown }).status === "string")).map((result) => {
+    const isAnalysis = result.action_type === "analyze_documents" || result.action_type === "document_analysis" || (result.task_id as string).includes("analyze");
+    const status = result.status as string;
+    return {
+      taskId: result.task_id as string,
+      label: typeof result.label === "string" ? result.label : undefined,
+      status,
+      summary: typeof result.summary === "string" ? result.summary : typeof result.summary_es === "string" ? result.summary_es : undefined,
+      analysis: isAnalysis && (status === "completed" || status === "success") ? extractTaskAnalysis(result.result) : undefined,
+      error: formatTaskError(result.error),
+    };
+  });
+}
+
+function extractCreationRef(value: unknown, taskId?: string, depth = 0): { creation_id: string; task_id?: string } | undefined {
+  if (depth > 5) return undefined;
+  if (typeof value === "string") {
+    try { return extractCreationRef(JSON.parse(value), taskId, depth + 1); } catch { return undefined; }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (typeof record.creation_id === "string") return { creation_id: record.creation_id, ...(taskId ? { task_id: taskId } : {}) };
+  for (const key of ["result_data", "result", "output_data", "data"]) {
+    const ref = extractCreationRef(record[key], taskId, depth + 1);
+    if (ref) return ref;
+  }
+  return undefined;
 }
 
 export function getCreationRefs(message: Pick<ConversationMessage, "content_json">) {
-  const refs = message.content_json?.creation_refs;
-  return Array.isArray(refs)
-    ? refs.filter((ref): ref is { creation_id: string; task_id?: string } => Boolean(ref && typeof ref === "object" && typeof (ref as { creation_id?: unknown }).creation_id === "string"))
+  const directRefs = message.content_json?.creation_refs;
+  const validDirectRefs = Array.isArray(directRefs)
+    ? directRefs.filter((ref): ref is { creation_id: string; task_id?: string } => Boolean(ref && typeof ref === "object" && typeof (ref as { creation_id?: unknown }).creation_id === "string"))
     : [];
+  if (validDirectRefs.length) return validDirectRefs;
+  const orchestration = message.content_json?.orchestration;
+  const results = message.content_json?.task_results || (orchestration && typeof orchestration === "object" ? (orchestration as Record<string, unknown>).task_results : []);
+  if (!Array.isArray(results)) return [];
+  const refs = results.map((task) => {
+    if (!task || typeof task !== "object" || Array.isArray(task)) return undefined;
+    const record = task as Record<string, unknown>;
+    const taskId = typeof record.task_id === "string" ? record.task_id : undefined;
+    for (const candidate of [record.result_data, record.result, record.output_data, record]) {
+      const ref = extractCreationRef(candidate, taskId);
+      if (ref) return ref;
+    }
+    return undefined;
+  }).filter((ref): ref is { creation_id: string; task_id?: string } => Boolean(ref));
+  return [...new Map(refs.map((ref) => [ref.creation_id, ref])).values()];
 }
 
 export function getAssistantDraft(message: Pick<ConversationMessage, "content_json">) {

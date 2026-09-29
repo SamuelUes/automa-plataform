@@ -11,6 +11,7 @@ export type AssistantMessage = {
   role: "user" | "assistant";
   content: string;
   createdAt: string;
+  createdAtIso?: string;
   requestId?: string | null;
   action?: { 
     intent: string; 
@@ -21,7 +22,7 @@ export type AssistantMessage = {
   };
   form?: AssistantSelectionForm;
   forms?: Array<AssistantSelectionForm & { task_id?: string }>;
-  taskResults?: Array<{ taskId: string; label?: string; status: string; summary?: string; error?: string }>;
+  taskResults?: Array<{ taskId: string; label?: string; status: string; summary?: string; analysis?: string; error?: string }>;
   creationRefs?: Array<{ creation_id: string; task_id?: string }>;
   draft?: { subject?: string; recipients?: string[]; body?: string; caseId?: string; status?: string };
   attachments?: AssistantAttachment[];

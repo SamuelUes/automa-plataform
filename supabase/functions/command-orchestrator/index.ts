@@ -194,6 +194,11 @@ Deno.serve(async (req) => {
     if (!parsed.success) return json(req, { error: "Contrato de comando no válido", details: parsed.error.flatten() }, 422);
     const body = parsed.data;
     const { admin, userId } = await getScope(req, body);
+    const readOnlyOperations = new Set(["search_emails"]);
+    const explicitlyAuthorized = body.input_data.explicit_order === true || body.input_data.confirmed === true;
+    if (!readOnlyOperations.has(body.operation) && !explicitlyAuthorized) {
+      return json(req, { error: "COMMAND_CONFIRMATION_REQUIRED", operation: body.operation }, 409);
+    }
     if (body.operation === "search_emails") return json(req, await searchEmails(admin, body.organization_id, body.input_data));
     if (body.operation === "create_case") return json(req, await createCase(admin, body), 201);
     if (body.operation === "link_emails_to_case") return json(req, await linkEmails(admin, body, userId), 201);

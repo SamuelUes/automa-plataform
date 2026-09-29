@@ -108,6 +108,7 @@ export type Database = {
           email: string | null;
           phone: string | null;
           company: string | null;
+          physical_address: string | null;
           metadata: Json;
           created_at: string;
           updated_at: string;
@@ -119,6 +120,7 @@ export type Database = {
           email?: string | null;
           phone?: string | null;
           company?: string | null;
+          physical_address?: string | null;
           metadata?: Json;
         };
         Update: {
@@ -126,6 +128,7 @@ export type Database = {
           email?: string | null;
           phone?: string | null;
           company?: string | null;
+          physical_address?: string | null;
           metadata?: Json;
         };
       };
@@ -410,6 +413,7 @@ export type Database = {
         Row: {
           id: string;
           organization_id: string;
+          document_id: string | null;
           uploaded_by: string | null;
           conversation_id: string | null;
           request_id: string | null;
@@ -434,6 +438,70 @@ export type Database = {
         };
         Insert: Record<string, unknown>;
         Update: Record<string, unknown>;
+      };
+      documents: {
+        Row: {
+          id: string;
+          organization_id: string;
+          case_id: string | null;
+          contact_id: string | null;
+          uploaded_by: string;
+          original_name: string;
+          mime_type: string;
+          byte_size: number;
+          checksum: string;
+          storage_path: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          case_id?: string | null;
+          contact_id?: string | null;
+          uploaded_by: string;
+          original_name: string;
+          mime_type: string;
+          byte_size: number;
+          checksum: string;
+          storage_path: string;
+        };
+        Update: {
+          case_id?: string | null;
+          contact_id?: string | null;
+        };
+      };
+      notifications: {
+        Row: {
+          id: string;
+          organization_id: string;
+          user_id: string | null;
+          department_id: string | null;
+          notification_type: string;
+          title: string;
+          body: string | null;
+          entity_type: string | null;
+          entity_id: string | null;
+          metadata: Json;
+          dedupe_key: string | null;
+          read_at: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          user_id?: string | null;
+          department_id?: string | null;
+          notification_type: string;
+          title: string;
+          body?: string | null;
+          entity_type?: string | null;
+          entity_id?: string | null;
+          metadata?: Json;
+          dedupe_key?: string | null;
+        };
+        Update: {
+          read_at?: string | null;
+        };
       };
       actions: {
         Row: {
@@ -711,7 +779,9 @@ export type Database = {
         Row: {
           id: string;
           organization_id: string;
-          user_id: string;
+          owner_type: CalendarOwnerType;
+          user_id: string | null;
+          department_id: string | null;
           provider: CalendarProvider;
           provider_account_email: string | null;
           provider_account_id: string | null;
@@ -731,7 +801,9 @@ export type Database = {
         Insert: {
           id?: string;
           organization_id: string;
-          user_id: string;
+          owner_type?: CalendarOwnerType;
+          user_id?: string | null;
+          department_id?: string | null;
           provider: CalendarProvider;
           provider_account_email?: string | null;
           provider_account_id?: string | null;
@@ -747,8 +819,10 @@ export type Database = {
           idempotency_key: string;
         };
         Update: {
+          owner_type?: CalendarOwnerType;
+          user_id?: string | null;
+          department_id?: string | null;
           provider_account_email?: string | null;
-          provider_account_id?: string | null;
           access_token_encrypted?: string | null;
           refresh_token_encrypted?: string | null;
           token_expires_at?: string | null;
@@ -760,12 +834,46 @@ export type Database = {
           last_error?: Json | null;
         };
       };
+      calendars: {
+        Row: {
+          id: string;
+          organization_id: string;
+          name: string;
+          calendar_type: CalendarType;
+          user_id: string | null;
+          department_id: string | null;
+          is_active: boolean;
+          metadata: Json;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          name: string;
+          calendar_type: CalendarType;
+          user_id?: string | null;
+          department_id?: string | null;
+          is_active?: boolean;
+          metadata?: Json;
+        };
+        Update: {
+          name?: string;
+          calendar_type?: CalendarType;
+          user_id?: string | null;
+          department_id?: string | null;
+          is_active?: boolean;
+          metadata?: Json;
+        };
+      };
       calendar_events: {
         Row: {
           id: string;
           organization_id: string;
-          connection_id: string;
-          external_event_id: string;
+          calendar_id: string;
+          event_type: CalendarEventType;
+          connection_id: string | null;
+          external_event_id: string | null;
           external_calendar_id: string | null;
           title: string | null;
           description: string | null;
@@ -780,6 +888,7 @@ export type Database = {
           meeting_url: string | null;
           recurrence: string | null;
           case_id: string | null;
+          follow_up_id: string | null;
           created_by_action_id: string | null;
           raw: Json;
           external_updated_at: string | null;
@@ -790,8 +899,10 @@ export type Database = {
         Insert: {
           id?: string;
           organization_id: string;
-          connection_id: string;
-          external_event_id: string;
+          calendar_id: string;
+          event_type?: CalendarEventType;
+          connection_id?: string | null;
+          external_event_id?: string | null;
           external_calendar_id?: string | null;
           title?: string | null;
           description?: string | null;
@@ -806,6 +917,7 @@ export type Database = {
           meeting_url?: string | null;
           recurrence?: string | null;
           case_id?: string | null;
+          follow_up_id?: string | null;
           created_by_action_id?: string | null;
           raw?: Json;
           external_updated_at?: string | null;
@@ -826,8 +938,47 @@ export type Database = {
           meeting_url?: string | null;
           recurrence?: string | null;
           case_id?: string | null;
+          follow_up_id?: string | null;
           created_by_action_id?: string | null;
           raw?: Json;
+          external_updated_at?: string | null;
+        };
+      };
+      calendar_event_projections: {
+        Row: {
+          id: string;
+          organization_id: string;
+          calendar_event_id: string;
+          connection_id: string;
+          external_event_id: string | null;
+          external_calendar_id: string | null;
+          status: CalendarProjectionStatus;
+          last_synced_at: string | null;
+          last_error: Json | null;
+          external_updated_at: string | null;
+          created_by_action_id: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          calendar_event_id: string;
+          connection_id: string;
+          external_event_id?: string | null;
+          external_calendar_id?: string | null;
+          status?: CalendarProjectionStatus;
+          last_synced_at?: string | null;
+          last_error?: Json | null;
+          external_updated_at?: string | null;
+          created_by_action_id?: string | null;
+        };
+        Update: {
+          external_event_id?: string | null;
+          external_calendar_id?: string | null;
+          status?: CalendarProjectionStatus;
+          last_synced_at?: string | null;
+          last_error?: Json | null;
           external_updated_at?: string | null;
         };
       };
@@ -1075,6 +1226,14 @@ export type SenderType = "human" | "ai" | "system" | "workflow";
 
 export type CalendarProvider = "google" | "microsoft";
 
+export type CalendarOwnerType = "personal" | "department";
+
+export type CalendarType = "personal" | "department" | "organization" | "project" | "sprint" | "goal";
+
+export type CalendarEventType = "manual" | "case_follow_up" | "external" | "project" | "sprint" | "goal";
+
 export type CalendarConnectionStatus = "pending" | "active" | "paused" | "error";
+
+export type CalendarProjectionStatus = "pending" | "active" | "failed" | "cancelled";
 
 export type CalendarEventStatus = "confirmed" | "tentative" | "cancelled";

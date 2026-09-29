@@ -14,7 +14,7 @@ import { SelectionForm } from "@/components/assistant/selection-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Bot, Check, CheckCircle2, CircleAlert, CircleDashed, Clock3, Command, Expand, FileCheck2, Loader2, MessageSquare, Minimize2, Paperclip, PanelRight, Plus, Send, ShieldCheck, Sparkles, Trash2, UserRound, X } from "lucide-react";
+import { Bot, Check, CheckCircle2, CircleAlert, CircleDashed, Clock3, Command, Expand, FileCheck2, FileText, Loader2, MessageSquare, Minimize2, Paperclip, PanelRight, Plus, Send, ShieldCheck, Sparkles, Trash2, UserRound, X } from "lucide-react";
 import { useCurrentUser } from "@/components/providers/current-user-context";
 
 const welcomeMessages: AssistantMessage[] = [{ id: "welcome", role: "assistant", content: "Hola!, Soy Pulso 👋.\n\nPuedo ayudarte a consultar la operación y preparar acciones. Las acciones sensibles siempre requieren tu confirmación.", createdAt: "ahora" }];
@@ -22,7 +22,8 @@ const quickCommands = ["¿Qué requiere mi atención?", "Muéstrame los seguimie
 
 type ConversationSummary = { id: string; title: string | null; updated_at: string };
 type ProgressState = { status: string; label: string } | null;
-type PlanState = { status: string; intent_kind: string; current_step: string | null; tasks: Array<{ task_id: string; workflow_code: string; action_type?: string; status: string }> } | null;
+type PlanState = { id: string; created_at: string; status: string; intent_kind: string; current_step: string | null; tasks: Array<{ task_id: string; workflow_code: string; action_type?: string; status: string }> };
+type ChatTimelineItem = { type: "message"; timestamp: number; message: AssistantMessage } | { type: "plan"; timestamp: number; plan: PlanState };
 
 function planStatusMeta(status: string) {
   if (status === "completed") return { label: "Completado", tone: "text-emerald-700 dark:text-emerald-300", dot: "bg-emerald-500", Icon: CheckCircle2 };
@@ -38,7 +39,7 @@ function taskLabel(task: { task_id: string; workflow_code: string }) {
     search_emails: "Buscar correos",
     link_emails_to_case: "Enlazar correos al caso",
     create_email_draft: "Preparar borrador",
-    create_document: "Preparar documento",
+    create_document: "Crear documento",
     document_analysis: "Analizar documento",
     analyze_documents: "Analizar documento",
   };
@@ -52,6 +53,73 @@ function taskStatusMeta(status: string) {
   if (status === "running") return { label: "En ejecución", tone: "text-sky-700 dark:text-sky-300", dot: "bg-sky-500", Icon: Loader2 };
   if (status === "waiting_approval" || status === "blocked") return { label: "Bloqueado", tone: "text-amber-700 dark:text-amber-300", dot: "bg-amber-500", Icon: Clock3 };
   return { label: "Pendiente", tone: "text-muted-foreground", dot: "bg-muted-foreground/50", Icon: CircleDashed };
+}
+
+function ExecutionPlanCard({ plan }: { plan: PlanState }) {
+  const planMeta = planStatusMeta(plan.status);
+  const completedTasks = plan.tasks.filter((task) => ["completed", "success"].includes(task.status)).length;
+  const PlanIcon = planMeta.Icon;
+  return (
+    <div className="mx-auto mb-4 w-full max-w-[650px] overflow-hidden rounded-2xl border border-border/80 bg-card shadow-sm" aria-label="Plan de ejecución">
+      <div className="border-b border-border/70 bg-muted/20 px-4 py-3 sm:px-5">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary"><Command className="h-3.5 w-3.5" /></span>
+              <div>
+                <p className="text-sm font-semibold tracking-[-.01em]">Plan de ejecución</p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">{completedTasks} de {plan.tasks.length} pasos completados</p>
+              </div>
+            </div>
+          </div>
+          <div className={`flex shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-background px-2.5 py-1 text-[11px] font-medium ${planMeta.tone}`}>
+            <PlanIcon className={`h-3.5 w-3.5 ${plan.status === "running" ? "animate-spin" : ""}`} />
+            {planMeta.label}
+          </div>
+        </div>
+        <div className="mt-3 h-1 overflow-hidden rounded-full bg-border/60"><div className={`h-full rounded-full transition-[width] duration-300 ${plan.status === "failed" ? "bg-red-500" : plan.status === "completed" ? "bg-emerald-500" : "bg-primary"}`} style={{ width: `${Math.round((completedTasks / plan.tasks.length) * 100)}%` }} /></div>
+      </div>
+      <div className="divide-y divide-border/60 px-4 sm:px-5">
+        {plan.tasks.map((task, index) => {
+          const taskMeta = taskStatusMeta(task.status);
+          const TaskIcon = taskMeta.Icon;
+          return <div key={task.task_id} className="flex items-center gap-3 py-3">
+            <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted/20 ${taskMeta.tone}`}><TaskIcon className={`h-3.5 w-3.5 ${task.status === "running" ? "animate-spin" : ""}`} /></div>
+            <div className="min-w-0 flex-1"><div className="flex items-center gap-2">
+              <span className="truncate text-xs font-medium text-foreground">{taskLabel({ task_id: task.action_type || task.task_id, workflow_code: task.workflow_code })}</span>
+              <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[9px] font-medium tracking-wide text-muted-foreground">{task.workflow_code}</span>
+            </div>
+            <p className={`mt-0.5 text-[11px] ${taskMeta.tone}`}>{taskMeta.label}</p></div>
+            <span className="hidden text-[10px] tabular-nums text-muted-foreground sm:block">Paso {index + 1}</span>
+          </div>;
+        })}
+      </div>
+    </div>
+  );
+}
+
+function analysisPreviewRecord(messageId: string, taskId: string, conversationId: string | null, analysis: string): CreationRecord {
+  const now = new Date().toISOString();
+  const title = "Análisis del documento";
+  return {
+    id: `analysis-preview-${crypto.randomUUID()}`,
+    organization_id: "",
+    case_id: null,
+    conversation_id: conversationId,
+    source_message_id: messageId,
+    creation_type: "document",
+    status: "completed",
+    title,
+    prompt: null,
+    output_json: { kind: "markdown", markdown: analysis, title, suggested_filename: "analisis-del-documento" },
+    storage_path: null,
+    mime_type: "text/markdown",
+    byte_size: null,
+    metadata: { temporary_preview: true, task_id: taskId },
+    created_at: now,
+    updated_at: now,
+    completed_at: now,
+  };
 }
 
 function noticeIsError(message: string) {
@@ -76,6 +144,7 @@ function toAssistantMessage(message: ConversationMessage): AssistantMessage {
     role: isUserMessage ? "user" : "assistant",
     content: getMessageText(message),
     createdAt: new Date(message.created_at).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }),
+    createdAtIso: message.created_at,
     requestId: message.request_id,
     form: getAssistantForm(message),
     forms: getAssistantForms(message),
@@ -95,13 +164,14 @@ export default function AssistantPage() {
   const routeConversationId = pathname.match(/^\/assistant\/([^/]+)$/)?.[1] || null;
   const [messages, setMessages] = useState<AssistantMessage[]>(welcomeMessages);
   const [creations, setCreations] = useState<CreationRecord[]>([]);
+  const [analysisPreview, setAnalysisPreview] = useState<CreationRecord | null>(null);
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<File[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [recentConversations, setRecentConversations] = useState<ConversationSummary[]>([]);
   const [sending, setSending] = useState(false);
   const [progress, setProgress] = useState<ProgressState>(null);
-  const [plan, setPlan] = useState<PlanState>(null);
+  const [plans, setPlans] = useState<PlanState[]>([]);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [submittedForms, setSubmittedForms] = useState<Set<string>>(() => new Set());
   const [conversationUpdating, setConversationUpdating] = useState<"resume" | "close" | null>(null);
@@ -144,28 +214,41 @@ export default function AssistantPage() {
     textarea.style.height = "auto";
     textarea.style.height = `${Math.min(textarea.scrollHeight, 112)}px`;
   }, [input]);
-  const refreshMessages = useCallback(async () => {
-    if (!conversationId) return;
+  const refreshMessages = useCallback(async (targetConversationId = conversationId) => {
+    if (!targetConversationId) return null;
+    let refreshedPlanStatus: string | null = null;
     try {
-      const cached = await loadCachedConversationMessages(conversationId);
+      const cached = await loadCachedConversationMessages(targetConversationId);
       if (cached?.length) setMessages(cached);
-      const [stored, storedCreations] = await Promise.all([loadConversationMessages(conversationId), loadConversationCreations(conversationId)]);
+      const [stored, storedCreations] = await Promise.all([loadConversationMessages(targetConversationId), loadConversationCreations(targetConversationId)]);
       setCreations(storedCreations);
-      const { data: conversation } = await (createClient() as any).from("conversations").select("status").eq("id", conversationId).maybeSingle();
-      const { data: latestProgress } = await (createClient() as any).from("assistant_request_progress").select("request_id,status,label").eq("conversation_id", conversationId).order("updated_at", { ascending: false }).limit(1).maybeSingle();
+      const { data: conversation } = await (createClient() as any).from("conversations").select("status").eq("id", targetConversationId).maybeSingle();
+      const { data: latestProgress } = await (createClient() as any).from("assistant_request_progress").select("request_id,status,label").eq("conversation_id", targetConversationId).order("updated_at", { ascending: false }).limit(1).maybeSingle();
       if (latestProgress) setProgress({ status: latestProgress.status, label: latestProgress.label });
-      const { data: latestRequest } = await (createClient() as any).from("assistant_requests").select("request_id").eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(1).maybeSingle();
-      const { data: latestPlan } = latestRequest?.request_id
-        ? await (createClient() as any).from("assistant_orchestration_plans").select("status,intent_kind,current_step,plan_json,updated_at").eq("conversation_id", conversationId).eq("request_id", latestRequest.request_id).maybeSingle()
-        : { data: null };
-      if (latestPlan) {
-        const tasks = latestPlan.plan_json && typeof latestPlan.plan_json === "object" && Array.isArray(latestPlan.plan_json.tasks) ? latestPlan.plan_json.tasks : [];
-        const { data: taskRows } = await (createClient() as any).from("assistant_orchestration_tasks").select("task_id,workflow_code,status").eq("conversation_id", conversationId).eq("plan_id", latestPlan.plan_json?.plan_id || "");
-        const taskStatusById = new Map((taskRows || []).map((task: { task_id: string; status: string }) => [task.task_id, task.status]));
-        setPlan({ status: latestPlan.status, intent_kind: latestPlan.intent_kind, current_step: latestPlan.current_step, tasks: tasks.filter((task: unknown): task is { task_id: string; workflow_code: string; action_type?: string; status: string } => Boolean(task && typeof task === "object" && typeof (task as { task_id?: unknown }).task_id === "string" && typeof (task as { workflow_code?: unknown }).workflow_code === "string")).map((task: { task_id: string; workflow_code: string; action_type?: string; status: string }) => ({ task_id: task.task_id, workflow_code: task.workflow_code, action_type: task.action_type, status: taskStatusById.get(task.task_id) || task.status || "planned" })) });
-      } else {
-        setPlan(null);
-      }
+      const { data: planRows } = await (createClient() as any).from("assistant_orchestration_plans").select("id,created_at,status,intent_kind,current_step,plan_json").eq("conversation_id", targetConversationId).order("created_at", { ascending: true });
+      const planIds = (planRows || []).map((plan: { id: string }) => plan.id);
+      const { data: taskRows } = planIds.length
+        ? await (createClient() as any).from("assistant_orchestration_tasks").select("plan_record_id,task_id,workflow_code,action_type,status,created_at").eq("conversation_id", targetConversationId).in("plan_record_id", planIds).order("created_at", { ascending: true })
+        : { data: [] };
+      const loadedPlans: PlanState[] = (planRows || []).map((plan: { id: string; created_at: string; status: string; intent_kind: string; current_step: string | null; plan_json: { tasks?: unknown } | null }) => {
+        const persistedTasks = (taskRows || []).filter((task: { plan_record_id: string }) => task.plan_record_id === plan.id);
+        const tasks = persistedTasks.length ? persistedTasks : plan.plan_json && Array.isArray(plan.plan_json.tasks) ? plan.plan_json.tasks : [];
+        return {
+          id: plan.id,
+          created_at: plan.created_at,
+          status: plan.status,
+          intent_kind: plan.intent_kind,
+          current_step: plan.current_step,
+          tasks: tasks.filter((task: unknown): task is { task_id: string; workflow_code: string; action_type?: string; status: string } => Boolean(task && typeof task === "object" && typeof (task as { task_id?: unknown }).task_id === "string" && typeof (task as { workflow_code?: unknown }).workflow_code === "string")).map((task: { task_id: string; workflow_code: string; action_type?: string; status: string }) => ({
+            task_id: task.task_id,
+            workflow_code: task.workflow_code,
+            action_type: task.action_type,
+            status: task.status || "planned",
+          })),
+        };
+      });
+      setPlans(loadedPlans);
+      refreshedPlanStatus = loadedPlans.at(-1)?.status || null;
       if (conversation?.status === "active" ||
         conversation?.status === "paused" ||
         conversation?.status === "closed") setConversationStatus(conversation.status);
@@ -176,14 +259,21 @@ export default function AssistantPage() {
       });
       const nextMessages = [...storedMessages, ...pendingMessagesRef.current.values()];
       setMessages(nextMessages);
-      await saveCachedConversationMessages(conversationId, nextMessages);
-    } catch { setNotice("No se pudo actualizar la conversación."); }
+      await saveCachedConversationMessages(targetConversationId, nextMessages);
+      return refreshedPlanStatus;
+    } catch {
+      setNotice("No se pudo actualizar la conversación.");
+      return null;
+    }
   }, [conversationId]);
-  useRealtimeTable("messages", refreshMessages, conversationId ? { column: "conversation_id", value: conversationId } : undefined);
-  useRealtimeTable("assistant_request_progress", refreshMessages, conversationId ? { column: "conversation_id", value: conversationId } : undefined);
-  useRealtimeTable("creations", refreshMessages, conversationId ? { column: "conversation_id", value: conversationId } : undefined);
-  useRealtimeTable("assistant_orchestration_plans", refreshMessages, conversationId ? { column: "conversation_id", value: conversationId } : undefined);
-  useRealtimeTable("assistant_orchestration_tasks", refreshMessages, conversationId ? { column: "conversation_id", value: conversationId } : undefined);
+  useRealtimeTable("messages", () => { void refreshMessages(); }, conversationId ? { column: "conversation_id", value: conversationId } : undefined);
+  useRealtimeTable("assistant_request_progress", () => { void refreshMessages(); }, conversationId ? { column: "conversation_id", value: conversationId } : undefined);
+  useRealtimeTable("creations", () => { void refreshMessages(); }, conversationId ? { column: "conversation_id", value: conversationId } : undefined);
+  useRealtimeTable("assistant_orchestration_plans", () => { void refreshMessages(); }, conversationId ? { column: "conversation_id", value: conversationId } : undefined);
+  useRealtimeTable("assistant_orchestration_tasks", () => { void refreshMessages(); }, conversationId ? { column: "conversation_id", value: conversationId } : undefined);
+  useEffect(() => {
+    if (conversationId) void refreshMessages(conversationId);
+  }, [conversationId, refreshMessages]);
   const loadConversation = useCallback(async (id: string) => {
     const cached = await loadCachedConversationMessages(id);
     if (cached?.length) setMessages(cached);
@@ -218,7 +308,7 @@ export default function AssistantPage() {
         setMessages(welcomeMessages);
         setCreations([]);
         setProgress(null);
-        setPlan(null);
+        setPlans([]);
         setConversationStatus("active");
       } catch { setNotice("No se pudieron cargar tus conversaciones."); }
     })();
@@ -310,9 +400,14 @@ export default function AssistantPage() {
       action: form.action.type,
       input_data: { ...(form.action.input_data || {}), ...values },
       selected_labels: selectedLabels,
+      decision: form.decision || (form.action.requires_confirmation ? "confirm" : "select"),
+      confirmed: (form.decision || (form.action.requires_confirmation ? "confirm" : "select")) === "confirm",
+      rejected: form.decision === "reject",
+      validated: form.decision === "validate",
+      consult: form.decision === "consult",
+      explicit_order: false,
       parent_request_id: typeof form.action.input_data?.request_id === "string" ? form.action.input_data.request_id : undefined,
       parent_plan_id: typeof form.action.input_data?.plan_id === "string" ? form.action.input_data.plan_id : undefined,
-      confirmed: Boolean(form.action.requires_confirmation),
     });
     await sendAssistantContent(content);
     setSubmittedForms((current) => new Set(current).add(formId));
@@ -321,7 +416,7 @@ export default function AssistantPage() {
   async function sendAssistantContent(content: string) {
     if (!content.trim()) return;
     setNotice(null);
-    const optimisticMessage = { id: crypto.randomUUID(), role: "user" as const, content, createdAt: "ahora" };
+    const optimisticMessage = { id: crypto.randomUUID(), role: "user" as const, content, createdAt: "ahora", createdAtIso: new Date().toISOString() };
     pendingMessagesRef.current.set(optimisticMessage.id, optimisticMessage);
     setMessages((current) => [...current, optimisticMessage]);
     beginAssistantRequest();
@@ -335,7 +430,14 @@ export default function AssistantPage() {
       }
       if (data?.conversation_id && data?.status === "queued") {
         const received = await waitForAssistantResponse(data.conversation_id, data.request_id);
-        if (!received) setNotice("La solicitud fue aceptada, pero la respuesta está tardando más de lo esperado.");
+        const planStatus = await refreshMessages(data.conversation_id);
+        if (!received) setNotice(planStatus === "partial"
+          ? "El plan terminó parcialmente; revisa la tarea marcada como fallida."
+          : planStatus === "failed"
+            ? "El plan falló; revisa las tareas para ver el error."
+            : planStatus === "completed"
+              ? "El plan terminó, pero no se recibió la respuesta final."
+              : "La solicitud sigue en curso. El plan y sus tareas se actualizarán aquí.");
       }
     } catch (error) {
       pendingMessagesRef.current.delete(optimisticMessage.id);
@@ -356,6 +458,7 @@ export default function AssistantPage() {
       content: `${content || "Analiza estos archivos"}${filesToUpload.length ? "" : ""}`,
       // content: `${content || "Analiza estos archivos"}${filesToUpload.length ? `\n\nArchivos: ${filesToUpload.map((file) => file.name).join(", ")}` : ""}`,
       createdAt: "ahora",
+      createdAtIso: new Date().toISOString(),
       attachments: filesToUpload.map((file, index) => ({ id: `pending-${index}`, name: file.name, size: file.size, mimeType: file.type }))
     };
     pendingMessagesRef.current.set(optimisticMessage.id, optimisticMessage);
@@ -376,7 +479,14 @@ export default function AssistantPage() {
       }
       if (data?.conversation_id && data?.status === "queued") {
         const received = await waitForAssistantResponse(data.conversation_id, data.request_id);
-        if (!received) setNotice("La solicitud fue aceptada, pero la respuesta está tardando más de lo esperado.");
+        const planStatus = await refreshMessages(data.conversation_id);
+        if (!received) setNotice(planStatus === "partial"
+          ? "El plan terminó parcialmente; revisa la tarea marcada como fallida."
+          : planStatus === "failed"
+            ? "El plan falló; revisa las tareas para ver el error."
+            : planStatus === "completed"
+              ? "El plan terminó, pero no se recibió la respuesta final."
+              : "La solicitud sigue en curso. El plan y sus tareas se actualizarán aquí.");
       }
       const proposedAction = data?.message?.action || data?.decision?.action ? {
         intent: data.message?.action?.intent || data.decision.action,
@@ -389,6 +499,7 @@ export default function AssistantPage() {
         role: "assistant",
         content: data.message?.content || data.decision?.reason || "La solicitud requiere una decisión adicional.",
         createdAt: "ahora",
+        createdAtIso: new Date().toISOString(),
         action: proposedAction,
       }]);
     } catch {
@@ -397,7 +508,8 @@ export default function AssistantPage() {
         id: crypto.randomUUID(),
         role: "assistant",
         content: "Error en el flujo o la solicitud. No pude conectar con el Command Center. Inténtalo de nuevo en unos segundos.",
-        createdAt: "ahora"
+        createdAt: "ahora",
+        createdAtIso: new Date().toISOString()
       }]);
     } finally {
       endAssistantRequest();
@@ -422,7 +534,7 @@ export default function AssistantPage() {
       };
       await createAction((actionTypeMap[message.action.intent] || message.action.intent) as any,
         { case_id: message.action.caseId, conversation_id: conversationId, input_data: { source: "assistant_confirmation" } });
-      setNotice("Acción creada y enviada a n8n para su procesamiento.");
+      setNotice("Confirmación registrada. La acción quedó enviada al flujo de aprobación.");
     } catch {
       setNotice("No se pudo crear la acción. No se realizó ningún cambio.");
     } finally {
@@ -458,6 +570,7 @@ export default function AssistantPage() {
       router.push("/assistant");
       pendingMessagesRef.current.clear();
       setConversationId(null);
+      setPlans([]);
       setMessages(welcomeMessages);
       setConversationStatus("active");
     }
@@ -476,6 +589,13 @@ export default function AssistantPage() {
     } catch { setNotice("No se pudo cancelar la solicitud."); }
   }
 
+  const timelineItems: ChatTimelineItem[] = [
+    ...messages.map((message): ChatTimelineItem => ({ type: "message", timestamp: Date.parse(message.createdAtIso || "") || 0, message })),
+    ...plans.filter((plan) => plan.tasks.length > 0).map((plan): ChatTimelineItem => ({ type: "plan", timestamp: Date.parse(plan.created_at) || 0, plan })),
+  ].sort((left, right) => left.timestamp - right.timestamp
+    || (left.type === "message" && left.message.role === "user" ? -1 : left.type === "plan" ? 0 : 1)
+      - (right.type === "message" && right.message.role === "user" ? -1 : right.type === "plan" ? 0 : 1));
+
   return (
   <div className="h-[calc(100vh-9.5rem)] min-h-155 flex flex-col">
     <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between mb-6">
@@ -490,7 +610,7 @@ export default function AssistantPage() {
           Tu contexto operativo, disponible para conversar y actuar.
         </p>
       </div>
-      <Button variant="outline" onClick={() => { router.push("/assistant"); pendingMessagesRef.current.clear(); setMessages(welcomeMessages); setConversationId(null); setConversationStatus("active"); setNotice(null); setConversationsOpen(false); }}>
+      <Button variant="outline" onClick={() => { router.push("/assistant"); pendingMessagesRef.current.clear(); setMessages(welcomeMessages); setConversationId(null); setPlans([]); setConversationStatus("active"); setNotice(null); setConversationsOpen(false); }}>
         <Plus />Nueva conversación
       </Button>
     </div>
@@ -520,8 +640,10 @@ export default function AssistantPage() {
             {chatExpanded ? <Minimize2 /> : <Expand />}
           </Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-6 scrollbar-thin">{messages.map((message) =>
-          <div key={message.id} className={`flex gap-3 ${message.role === "user" ? "justify-end" : ""}`}>{message.role === "assistant" &&
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-6 scrollbar-thin">{timelineItems.map((item) => {
+          if (item.type === "plan") return <ExecutionPlanCard key={item.plan.id} plan={item.plan} />;
+          const message = item.message;
+          return <div key={message.id} className={`flex gap-3 ${message.role === "user" ? "justify-end" : ""}`}>{message.role === "assistant" &&
             <div className="h-8 w-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shrink-0">
               <Bot className="h-4 w-4" />
             </div>}
@@ -534,6 +656,21 @@ export default function AssistantPage() {
                   {message.taskResults.map((task) => <div key={task.taskId} className="rounded-lg border bg-background/50 px-3 py-2 text-xs">
                     <div className="flex items-center justify-between gap-2"><span className="font-medium">{task.label || task.taskId}</span><span className="text-[10px] uppercase text-muted-foreground">{task.status}</span></div>
                     {task.summary ? <p className="mt-1 text-muted-foreground">{task.summary}</p> : null}
+                    {task.analysis ? <details open className="mt-2 rounded-md border bg-muted/20 p-2">
+                      <summary className="cursor-pointer font-medium text-primary">
+                        Análisis completo
+                      </summary>
+                      <div className="mt-2 flex justify-end">
+                        <Button type="button" size="sm" variant="outline" onClick={() => setAnalysisPreview(analysisPreviewRecord(message.id, task.taskId, conversationId, task.analysis!))}>
+                          <FileText />
+                          Abrir
+                        </Button>
+                      </div>
+                      <div className="mt-2 max-h-[60vh] overflow-auto">
+                        <MarkdownMessage content={task.analysis} />
+                      </div>
+                    </details> : null}
+                    {analysisPreview?.source_message_id === message.id && analysisPreview.metadata.task_id === task.taskId ? <CreationCard key={analysisPreview.id} creation={analysisPreview} openOnMount /> : null}
                     {task.error ? <p className="mt-1 text-destructive">{task.error}</p> : null}
                   </div>)}
                 </div> : null}
@@ -594,52 +731,8 @@ export default function AssistantPage() {
               ? <img src={currentUser.avatarUrl} alt={currentUser.fullName} className="h-full w-full object-cover" />
               : <UserRound className="h-4 w-4" />}
           </div>}
-        </div>
-      )}
-      {plan && plan.tasks.some((task) => task.workflow_code === "COMMAND01") && (() => {
-        const planMeta = planStatusMeta(plan.status);
-        const completedTasks = plan.tasks.filter((task) => ["completed", "success"].includes(task.status)).length;
-        const PlanIcon = planMeta.Icon;
-        return <div className="mx-auto mb-4 w-full max-w-[650px] overflow-hidden rounded-2xl border border-border/80 bg-card shadow-sm" aria-label="Plan de ejecución">
-          <div className="border-b border-border/70 bg-muted/20 px-4 py-3 sm:px-5">
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary"><Command className="h-3.5 w-3.5" /></span>
-                  <div>
-                    <p className="text-sm font-semibold tracking-[-.01em]">Plan de ejecución</p>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">{completedTasks} de {plan.tasks.length} pasos completados</p>
-                  </div>
-                </div>
-              </div>
-              <div className={`flex shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-background px-2.5 py-1 text-[11px] font-medium ${planMeta.tone}`}>
-                <PlanIcon className={`h-3.5 w-3.5 ${plan.status === "running" ? "animate-spin" : ""}`} />
-                {planMeta.label}
-              </div>
-            </div>
-            <div className="mt-3 h-1 overflow-hidden rounded-full bg-border/60"><div className={`h-full rounded-full transition-[width] duration-300 ${plan.status === "failed" ? "bg-red-500" : plan.status === "completed" ? "bg-emerald-500" : "bg-primary"}`} style={{ width: `${Math.round((completedTasks / plan.tasks.length) * 100)}%` }} /></div>
-          </div>
-          <div className="divide-y divide-border/60 px-4 sm:px-5">
-            {plan.tasks.map((task, index) => {
-              const taskMeta = taskStatusMeta(task.status);
-              const TaskIcon = taskMeta.Icon;
-              return <div key={task.task_id} className="flex items-center gap-3 py-3">
-                <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted/20 ${taskMeta.tone}`}><TaskIcon className={`h-3.5 w-3.5 ${task.status === "running" ? "animate-spin" : ""}`} /></div>
-                <div className="min-w-0 flex-1"><div className="flex items-center gap-2">
-                <span className="truncate text-xs font-medium text-foreground">
-                  {taskLabel({ task_id: task.action_type || task.task_id, workflow_code: task.workflow_code })}
-                </span>
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[9px] font-medium tracking-wide text-muted-foreground">
-                  {task.workflow_code}
-                </span>
-                </div>
-                <p className={`mt-0.5 text-[11px] ${taskMeta.tone}`}>{taskMeta.label}</p></div>
-                <span className="hidden text-[10px] tabular-nums text-muted-foreground sm:block">Paso {index + 1}</span>
-              </div>;
-            })}
-          </div>
         </div>;
-      })()}
+        })}
       {notice && <div role="status" className={`mx-auto mb-3 flex w-full max-w-[650px] items-center gap-2 rounded-lg border px-3 py-2 text-xs ${noticeIsError(notice) ? "border-destructive/30 bg-destructive/10 text-destructive" : "border-success/30 bg-success/10 text-success"}`}>
         {noticeIsError(notice) ? <CircleAlert className="h-3.5 w-3.5 shrink-0" /> : <Check className="h-3.5 w-3.5 shrink-0" />}
         <span>

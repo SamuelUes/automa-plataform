@@ -9,11 +9,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 export type AssistantFormOption = { value: string; label: string; description?: string };
 export type AssistantFormField = { id: string; label: string; type?: "select"; required?: boolean; options: AssistantFormOption[] };
+export type AssistantFormDecision = "consult" | "confirm" | "reject" | "validate" | "select";
 export type AssistantSelectionForm = {
   type: "selection_form";
   title: string;
   description?: string;
   submit_label?: string;
+  decision?: AssistantFormDecision;
   fields: AssistantFormField[];
   action: { type: string; requires_confirmation?: boolean; input_data?: Record<string, unknown> };
 };

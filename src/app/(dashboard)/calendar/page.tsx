@@ -10,7 +10,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { CalendarView, type CalendarViewMode } from "@/components/dashboard/calendar-view";
 import { CalendarEventDialog, CalendarApprovalDialog, type CalendarApprovalRequest, type CalendarEventFormValues } from "@/components/dashboard/calendar-event-dialog";
 import { useRealtimeTable } from "@/lib/supabase/realtime";
-import { monthRange, type CalendarConnection, type CalendarEvent } from "@/lib/calendar";
+import { monthRange, type Calendar, type CalendarConnection, type CalendarEvent } from "@/lib/calendar";
 import { CalendarDays, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
@@ -18,8 +18,13 @@ type LinkableCase = { id: string; case_number: number; title: string };
 
 export default function CalendarPage() {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [calendars, setCalendars] = useState<Calendar[]>([]);
   const [connections, setConnections] = useState<CalendarConnection[]>([]);
   const [cases, setCases] = useState<LinkableCase[]>([]);
+  const [calendarScope, setCalendarScope] = useState<"mine" | "department" | "all">("mine");
+  const [myUserId, setMyUserId] = useState("");
+  const [myDepartmentId, setMyDepartmentId] = useState<string | null>(null);
+  const [role, setRole] = useState("viewer");
   const [cursor, setCursor] = useState(() => new Date());
   const [view, setView] = useState<CalendarViewMode>("month");
   const [loading, setLoading] = useState(true);
@@ -34,22 +39,32 @@ export default function CalendarPage() {
   const loadData = useCallback(async () => {
     const client = createClient() as any;
     const range = monthRange(cursor);
-    const [{ data: eventRows, error: eventsError }, { data: connectionRows, error: connectionsError }] = await Promise.all([
+    const { data: { user } } = await client.auth.getUser();
+    if (!user) throw new Error("No autenticado");
+    const [{ data: profile, error: profileError }, { data: eventRows, error: eventsError }, { data: calendarRows, error: calendarsError }, { data: connectionRows, error: connectionsError }] = await Promise.all([
+      client.from("users").select("role,department_id").eq("id", user.id).maybeSingle(),
       client
         .from("calendar_events")
-        .select("id,connection_id,external_event_id,external_calendar_id,title,description,location,start_at,end_at,all_day,time_zone,status,organizer,attendees,meeting_url,recurrence,case_id,created_by_action_id")
+        .select("id,calendar_id,event_type,connection_id,external_event_id,external_calendar_id,title,description,location,start_at,end_at,all_day,time_zone,status,organizer,attendees,meeting_url,recurrence,case_id,follow_up_id,created_by_action_id")
         .gte("start_at", range.from)
         .lte("start_at", range.to)
         .order("start_at", { ascending: true })
         .limit(500),
+      client.from("calendars").select("id,organization_id,name,calendar_type,user_id,department_id,is_active").eq("is_active", true).order("name"),
       client
         .from("calendar_connections")
-        .select("id,user_id,provider,provider_account_email,calendars,status,last_synced_at,last_error,created_at")
+        .select("id,owner_type,user_id,department_id,provider,provider_account_email,calendars,status,last_synced_at,last_error,created_at")
         .order("created_at", { ascending: true }),
     ]);
+    if (profileError) throw profileError;
     if (eventsError) throw eventsError;
+    if (calendarsError) throw calendarsError;
     if (connectionsError) throw connectionsError;
+    setMyUserId(user.id);
+    setMyDepartmentId(profile?.department_id || null);
+    setRole(String(profile?.role || "viewer"));
     setEvents(eventRows || []);
+    setCalendars(calendarRows || []);
     setConnections(connectionRows || []);
     setError(null);
     setLoading(false);
@@ -80,8 +95,12 @@ export default function CalendarPage() {
     if (refreshing) return;
     setRefreshing(true);
     try {
+      await createAction("sync_calendar", {
+        input_data: { scope: "active" },
+        idempotency_key: `sync-calendar:${crypto.randomUUID()}`,
+      });
       await loadData();
-      toast.success("Vista actualizada.");
+      toast.success("Sincronización iniciada. La vista se actualizará al recibir los eventos.");
     } catch (err) {
       toast.error(getOperationError(err));
     } finally {
@@ -221,6 +240,13 @@ export default function CalendarPage() {
     }
   }
 
+  const canSeeAll = role === "owner" || role === "admin";
+  const visibleCalendarIds = new Set(calendars.filter((calendar) => {
+    if (calendarScope === "all") return canSeeAll;
+    if (calendarScope === "department") return calendar.calendar_type === "department" && calendar.department_id === myDepartmentId;
+    return calendar.calendar_type === "personal" && calendar.user_id === myUserId;
+  }).map((calendar) => calendar.id));
+  const visibleEvents = events.filter((event) => visibleCalendarIds.has(event.calendar_id));
   const hasConnections = connections.length > 0;
   const hasActive = connections.some((connection) => connection.status === "active");
 
@@ -248,6 +274,18 @@ export default function CalendarPage() {
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-1 rounded-md border p-1 w-fit">
+        {([
+          ["mine", "Mi calendario"],
+          ["department", "Mi departamento"],
+          ...(canSeeAll ? [["all", "Toda la organización"]] : []),
+        ] as Array<["mine" | "department" | "all", string]>).map(([value, label]) => (
+          <button key={value} type="button" onClick={() => setCalendarScope(value)} className={`rounded px-3 py-1.5 text-xs ${calendarScope === value ? "bg-muted font-medium" : "text-muted-foreground hover:text-foreground"}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
       {loading && <Card><LoadingState label="Cargando calendario…" /></Card>}
       {error && !loading && <Card><ErrorState message={error} onRetry={() => void loadData()} /></Card>}
 
@@ -270,7 +308,7 @@ export default function CalendarPage() {
 
       {!loading && !error && hasConnections && (
         <CalendarView
-          events={events}
+          events={visibleEvents}
           connections={connections}
           cursor={cursor}
           view={view}

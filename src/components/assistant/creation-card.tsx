@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, FileSpreadsheet, FileText, Loader2, RefreshCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -14,6 +14,9 @@ type CreationCardProps = {
   creation: CreationRecord;
   onRetry?: (creation: CreationRecord) => void;
   onCancel?: (creation: CreationRecord) => void;
+  openOnMount?: boolean;
+  modalOnly?: boolean;
+  onClose?: () => void;
 };
 
 function statusLabel(status: string) {
@@ -24,8 +27,12 @@ function statusLabel(status: string) {
   return "En cola";
 }
 
-export function CreationCard({ creation, onRetry, onCancel }: CreationCardProps) {
-  const [open, setOpen] = useState(false);
+export function CreationCard({ creation, onRetry, onCancel, openOnMount = false, modalOnly = false, onClose }: CreationCardProps) {
+  const [open, setOpen] = useState(openOnMount);
+  const closePreview = useCallback(() => {
+    setOpen(false);
+    onClose?.();
+  }, [onClose]);
   const [busy, setBusy] = useState<"docx" | "pdf" | "xlsx" | null>(null);
   const output = creation.output_json || {};
   const markdown = typeof output.markdown === "string" ? output.markdown : "";
@@ -35,12 +42,12 @@ export function CreationCard({ creation, onRetry, onCancel }: CreationCardProps)
 
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") closePreview(); };
     document.addEventListener("keydown", onKeyDown);
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => { document.removeEventListener("keydown", onKeyDown); document.body.style.overflow = previousOverflow; };
-  }, [open]);
+  }, [closePreview, open]);
 
   const title = creation.title || (creation.creation_type === "spreadsheet" ? "Hoja de cálculo" : "Documento");
   const isDocument = creation.creation_type === "document";
@@ -58,7 +65,7 @@ export function CreationCard({ creation, onRetry, onCancel }: CreationCardProps)
   }
 
   return <>
-    <Card className="mt-3 overflow-hidden border-primary/15 bg-background/70 shadow-none">
+    {!modalOnly && <Card className="mt-3 overflow-hidden border-primary/15 bg-background/70 shadow-none">
       <div className="flex items-start gap-3 p-3">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
           {isSpreadsheet ? <FileSpreadsheet className="h-4 w-4" /> : <FileText className="h-4 w-4" />}
@@ -84,12 +91,12 @@ export function CreationCard({ creation, onRetry, onCancel }: CreationCardProps)
         {onRetry && <Button type="button" size="sm" onClick={() => onRetry(creation)}><RefreshCw />Reintentar</Button>}
         {onCancel && <Button type="button" size="sm" variant="ghost" onClick={() => onCancel(creation)}><X />Cancelar solicitud</Button>}
       </div>}
-    </Card>
-    {open && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-foreground/30 p-4 backdrop-blur-sm" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
+    </Card>}
+    {open && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-foreground/30 p-4 backdrop-blur-sm" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closePreview(); }}>
       <section role="dialog" aria-modal="true" aria-label={title} className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border bg-background shadow-2xl">
         <header className="flex items-center gap-3 border-b px-4 py-3">
           <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{title}</p><p className="text-[11px] text-muted-foreground">{isSpreadsheet ? "Vista previa de Excel" : "Vista previa del documento"}</p></div>
-          <Button type="button" variant="ghost" size="icon" aria-label="Cerrar visor" onClick={() => setOpen(false)}><X /></Button>
+          <Button type="button" variant="ghost" size="icon" aria-label="Cerrar visor" onClick={closePreview}><X /></Button>
         </header>
         <div className="min-h-0 flex-1 overflow-auto p-5">
           {isSpreadsheet ? <>

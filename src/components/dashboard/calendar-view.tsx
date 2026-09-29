@@ -88,7 +88,7 @@ export function CalendarView({
     onCursorChange(next);
   }
 
-  const providerOf = (event: CalendarEvent) => providerByConnection.get(event.connection_id);
+  const providerOf = (event: CalendarEvent) => event.connection_id ? providerByConnection.get(event.connection_id) : undefined;
 
   return (
     <div className="space-y-4">

@@ -1,7 +1,7 @@
 declare const Deno: { serve(handler: (request: Request) => Response | Promise<Response>): void };
 
 import { cors } from "../_shared/cors.ts";
-import { getAuthedClient } from "../_shared/auth.ts";
+import { getActingClient } from "../_shared/auth.ts";
 import { adminClient, createCommand, createExecution, isUuid } from "../_shared/integration.ts";
 import { triggerWorkflow } from "../_shared/n8n/client.ts";
 import { actionInputSchema } from "../_shared/validation.ts";
@@ -13,45 +13,25 @@ import {
   signMailState,
 } from "../_shared/emailOAuth.ts";
 import { decryptSecret } from "../_shared/calendarCrypto.ts";
+import { actionRequiresConfirmation, actionWorkflowByType } from "../_shared/capabilities.ts";
 
 const targetWorkflowByAction: Record<string, string> = {
-  create_case: "COMMAND01",
-  link_emails_to_case: "COMMAND01",
-  approve_email: "PE07",
-  reject_approval: "PE07",
-  delegate_case: "PE04",
-  send_email: "PE07",
-  create_email_draft: "PE03",
-  create_artifact: "CREATOR01",
-  schedule_follow_up: "PE06",
-  resolve_case: "PE12",
-  verify_case: "PE12",
-  close_case: "PE12",
-  analyze_case: "PE02",
-  schedule_meeting: "CAL01",
-  update_meeting: "CAL01",
-  cancel_meeting: "CAL01",
+  ...actionWorkflowByType,
+  connect_calendar: "CAL01",
+  disconnect_calendar: "CAL01",
+  connect_mailbox: "PE14",
+  disconnect_mailbox: "PE14",
 };
 
 const privilegedActions = new Set(["close_case", "resolve_case", "verify_case"]);
-const sensitiveActions = new Set([
-  "approve_email",
-  "reject_approval",
-  "delegate_case",
-  "resolve_case",
-  "verify_case",
-  "close_case",
-  "schedule_meeting",
-  "update_meeting",
-  "cancel_meeting",
-]);
 
 function evaluateAuthority(actionType: string, 
   targetWorkflowCode: string, 
   payload: Record<string, unknown>, 
-  approvalGranted = false) {
+  approvalGranted = false,
+  extraEvidence: Record<string, unknown>[] = []) {
   
-    const requiresApproval = !approvalGranted && sensitiveActions.has(actionType);
+    const requiresApproval = !approvalGranted && actionRequiresConfirmation(actionType);
   return {
     decision: requiresApproval ? "REQUIRES_APPROVAL" : "AUTHORIZED",
     action_type: actionType,
@@ -64,17 +44,52 @@ function evaluateAuthority(actionType: string,
     rule: requiresApproval ? "sensitive_action_policy" : "non_sensitive_action_policy",
     rule_version: "1",
     playbook_version: "1",
-    evidence: [{ source: "supabase.functions.actions", action_type: actionType, target_workflow_code: targetWorkflowCode }],
+    evidence: [{ 
+      source: "supabase.functions.actions", 
+      action_type: actionType, 
+      target_workflow_code: targetWorkflowCode 
+    }, ...extraEvidence],
     payload,
   };
+}
+
+async function ensureCalendar(
+  admin: ReturnType<typeof adminClient>,
+  params: { organizationId: string; calendarType: "personal" | "department"; userId?: string | null; departmentId?: string | null },
+) {
+  let query = admin.from("calendars")
+    .select("id")
+    .eq("organization_id", params.organizationId)
+    .eq("calendar_type", params.calendarType);
+  query = params.calendarType === "personal"
+    ? query.eq("user_id", params.userId)
+    : query.eq("department_id", params.departmentId);
+  const { data: existing, error: readError } = await query.maybeSingle();
+  if (readError) throw readError;
+  if (existing?.id) return existing.id as string;
+  const { data: created, error: createError } = await admin.from("calendars").insert({
+    organization_id: params.organizationId,
+    name: params.calendarType === "personal" ? "Calendario personal" : "Calendario departamental",
+    calendar_type: params.calendarType,
+    user_id: params.calendarType === "personal" ? params.userId || null : null,
+    department_id: params.calendarType === "department" ? params.departmentId || null : null,
+  }).select("id").single();
+  if (createError) {
+    const { data: retried } = await query.maybeSingle();
+    if (retried?.id) return retried.id as string;
+    throw createError;
+  }
+  return created.id as string;
 }
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
 
   try {
-    const { client, user } = await getAuthedClient(req);
+    const { client, user, internal } = await getActingClient(req);
     const body = await req.json();
+    // A chat confirmation consumed by workflow-bridge counts as the user's approval for this single action.
+    const assistantConfirmed = internal && body.assistant_confirmation?.consumed === true;
     let allowed: boolean | null = null;
     try {
       const rateLimit = await client.rpc("check_rate_limit", {
@@ -130,9 +145,20 @@ Deno.serve(async (req: Request) => {
       return Response.json({ error: "event_id es obligatorio para actualizar o cancelar una reunión." },
         { status: 422, headers: cors(req) });
     }
-    if (actionType === "connect_calendar" && !isCalendarProvider(body.input_data?.provider)) {
-      return Response.json({ error: "provider (google|microsoft) es obligatorio para conectar un calendario." },
-        { status: 422, headers: cors(req) });
+    if (actionType === "connect_calendar") {
+      if (!isCalendarProvider(body.input_data?.provider)) {
+        return Response.json({ error: "provider (google|microsoft) es obligatorio para conectar un calendario." },
+          { status: 422, headers: cors(req) });
+      }
+      const ownerType = body.input_data?.owner_type || "personal";
+      if (ownerType !== "personal" && ownerType !== "department") {
+        return Response.json({ error: "owner_type (personal|department) no es válido." },
+          { status: 422, headers: cors(req) });
+      }
+      if (ownerType === "department" && typeof body.input_data?.department_id !== "string") {
+        return Response.json({ error: "department_id es obligatorio para conectar un calendario departamental." },
+          { status: 422, headers: cors(req) });
+      }
     }
     if (actionType === "disconnect_calendar" && typeof body.input_data?.connection_id !== "string") {
       return Response.json({ error: "connection_id es obligatorio para desconectar un calendario." },
@@ -165,11 +191,23 @@ Deno.serve(async (req: Request) => {
         { status: 403, headers: cors(req) });
     }
 
-    const { data: profile } = await client.from("users").select("organization_id,role").eq("id", user.id).single();
+    const { data: profile } = await client.from("users").select("organization_id,role,department_id").eq("id", user.id).single();
     if (!profile) return Response.json(
       { error: "Usuario sin organización" },
       { status: 403, headers: cors(req) },
     );
+
+    if (actionType === "connect_calendar" && body.input_data?.owner_type === "department") {
+      if (!['owner', 'admin'].includes(String(profile.role))) {
+        return Response.json({ error: "Solo owner o admin pueden conectar el calendario de un departamento." }, { status: 403, headers: cors(req) });
+      }
+      const { data: department } = await client.from("departments")
+        .select("id")
+        .eq("id", body.input_data.department_id)
+        .eq("organization_id", profile.organization_id)
+        .maybeSingle();
+      if (!department) return Response.json({ error: "El departamento no existe o no pertenece a tu organización." }, { status: 404, headers: cors(req) });
+    }
 
     if (body.case_id) {
       const { data: caseRecord } = await client.from("cases").select("id,organization_id").eq("id", body.case_id).maybeSingle();
@@ -177,6 +215,34 @@ Deno.serve(async (req: Request) => {
         { error: "El caso no existe o no pertenece a tu organización." },
         { status: 404, headers: cors(req) },
       );
+    }
+
+    if (actionType === "analyze_documents" && body.case_id) {
+      const analysisIds = body.input_data?.analysis_ids;
+      if (!Array.isArray(analysisIds) || !analysisIds.length || analysisIds.length > 10
+        || !analysisIds.every((analysisId: unknown) => isUuid(analysisId))
+        || new Set(analysisIds).size !== analysisIds.length) {
+        return Response.json({ error: "analysis_ids debe contener entre 1 y 10 identificadores únicos." }, { status: 422, headers: cors(req) });
+      }
+      const { data: analyses, error: analysesError } = await client.from("document_analyses")
+        .select("id,document_id")
+        .eq("organization_id", profile.organization_id)
+        .in("id", analysisIds);
+      if (analysesError) throw analysesError;
+      const analysisRows = (analyses ?? []) as Array<{ id: string; document_id: string | null }>;
+      if (analysisRows.length !== analysisIds.length || analysisRows.some((analysis) => !analysis.document_id)) {
+        return Response.json({ error: "Uno o más análisis no están vinculados a un documento del caso." }, { status: 403, headers: cors(req) });
+      }
+      const documentIds = [...new Set(analysisRows.map((analysis) => analysis.document_id as string))];
+      const { data: documents, error: documentsError } = await client.from("documents")
+        .select("id")
+        .eq("organization_id", profile.organization_id)
+        .eq("case_id", body.case_id)
+        .in("id", documentIds);
+      if (documentsError) throw documentsError;
+      if (!documents || documents.length !== documentIds.length) {
+        return Response.json({ error: "Solo se pueden analizar documentos vinculados explícitamente a este caso." }, { status: 403, headers: cors(req) });
+      }
     }
 
     const admin = adminClient();
@@ -291,7 +357,7 @@ Deno.serve(async (req: Request) => {
     if (["update_meeting", "cancel_meeting"].includes(actionType)) {
       const eventId = String(body.input_data.event_id);
       const { data: event, error: eventError } = await admin.from("calendar_events")
-        .select("id,connection_id,external_event_id,status")
+        .select("id,connection_id,external_event_id,external_calendar_id,follow_up_id,status,title,description,location,start_at,end_at,all_day,time_zone,case_id")
         .eq("id", eventId)
         .eq("organization_id", profile.organization_id)
         .maybeSingle();
@@ -303,7 +369,16 @@ Deno.serve(async (req: Request) => {
       if (event.status === "cancelled") {
         return Response.json({ error: "El evento ya está cancelado." }, { status: 409, headers: cors(req) });
       }
-      body.input_data = { ...body.input_data, connection_id: event.connection_id, external_event_id: event.external_event_id };
+      const { data: eventProjections } = await admin.from("calendar_event_projections")
+        .select("id,connection_id,external_event_id,external_calendar_id")
+        .eq("calendar_event_id", event.id)
+        .eq("status", "active");
+      const projectionTargets = (eventProjections || []).length
+        ? eventProjections
+        : event.connection_id && event.external_event_id
+          ? [{ id: null, connection_id: event.connection_id, external_event_id: event.external_event_id, external_calendar_id: event.external_calendar_id }]
+          : [];
+      body.input_data = { ...body.input_data, connection_id: event.connection_id, external_event_id: event.external_event_id, projection_targets: projectionTargets, event_snapshot: event };
     }
 
     let creationId: string | null = null;
@@ -606,7 +681,8 @@ Deno.serve(async (req: Request) => {
       started_at: startedAt,
     }).select("id,status,action_type,workflow_id,workflow_name,input_data,created_at,started_at").single();
     if (actionError) throw actionError;
-    const authority = evaluateAuthority(actionType, targetWorkflowCode, body.input_data || {}, approvalGranted);
+    const authority = evaluateAuthority(actionType, targetWorkflowCode, body.input_data || {}, approvalGranted || assistantConfirmed,
+      assistantConfirmed ? [{ source: "assistant_confirmation", plan_id: body.assistant_confirmation?.plan_id || null, task_id: body.assistant_confirmation?.task_id || null }] : []);
     const { data: decision, error: decisionError } = await admin.from("authority_decisions").insert({
       organization_id: profile.organization_id,
       action_id: action.id,
@@ -712,35 +788,245 @@ Deno.serve(async (req: Request) => {
     }
 
     let domainOutput: Record<string, unknown> | null = null;
-    if (actionType === "schedule_follow_up") {
+    if (actionType === "sync_calendar") {
+      const syncResult = await triggerWorkflow({
+        action_id: action.id,
+        requested_by: user.id,
+        user_id: user.id,
+        organization_id: profile.organization_id,
+        action_type: "sync_calendar",
+        decision_id: decision.id,
+        workflow_code: "CAL01",
+        workflow_execution_id: executionId,
+        idempotency_key: idempotencyKey,
+        input_data: body.input_data || {},
+      });
+      domainOutput = { ...authority, state: "sync_started", n8n: syncResult };
+    } else if (actionType === "schedule_follow_up") {
       const followUpId = typeof body.input_data?.follow_up_id === "string" ? body.input_data.follow_up_id : null;
       const scheduledFor = typeof body.input_data?.scheduled_for === "string" ? body.input_data.scheduled_for : null;
       const reason = typeof body.input_data?.reason === "string" ? body.input_data.reason : null;
       const executeNow = body.input_data?.execute_now === true;
+      if (!scheduledFor || Number.isNaN(Date.parse(scheduledFor))) throw new Error("FOLLOW_UP_DATA_INCOMPLETE");
+
+      let followUp: { id: string; case_id: string; scheduled_for: string; status: string } | null = null;
       if (followUpId) {
         const update = {
-          ...(scheduledFor ? { scheduled_for: scheduledFor, status: "pending" } : {}),
+          scheduled_for: scheduledFor,
+          status: "pending",
           ...(reason ? { reason } : {}),
           ...(executeNow ? { last_attempt_at: new Date().toISOString() } : {}),
           metadata: { workflow_execution_id: executionId, decision: authority },
         };
-        const { error } = await admin.from("follow_ups").update(update)
-          .eq("id", followUpId).eq("organization_id", profile.organization_id);
+        const { data, error } = await admin.from("follow_ups").update(update)
+          .eq("id", followUpId).eq("organization_id", profile.organization_id)
+          .select("id,case_id,scheduled_for,status").single();
         if (error) throw error;
-        domainOutput = { ...authority, state: executeNow ? "follow_up_executed" : "follow_up_rescheduled" };
+        followUp = data;
       } else {
-        if (!body.case_id || !scheduledFor) throw new Error("FOLLOW_UP_DATA_INCOMPLETE");
-        const { data: followUp, error } = await admin.from("follow_ups").insert({
+        if (!body.case_id) throw new Error("FOLLOW_UP_DATA_INCOMPLETE");
+        const { data, error } = await admin.from("follow_ups").insert({
           organization_id: profile.organization_id,
           case_id: body.case_id,
           scheduled_for: scheduledFor,
           reason,
           status: "pending",
           metadata: { workflow_execution_id: executionId, decision: authority },
-        }).select("id,scheduled_for,status").single();
+        }).select("id,case_id,scheduled_for,status").single();
         if (error) throw error;
-        domainOutput = { ...authority, state: "follow_up_scheduled", follow_up: followUp };
+        followUp = data;
       }
+      if (!followUp) throw new Error("FOLLOW_UP_NOT_FOUND");
+
+      const { data: caseRecord, error: caseError } = await admin.from("cases")
+        .select("id,title,department_id,assigned_to")
+        .eq("id", followUp.case_id)
+        .eq("organization_id", profile.organization_id)
+        .single();
+      if (caseError) throw caseError;
+
+      const personalUserId = caseRecord.assigned_to || user.id;
+      const calendarId = caseRecord.department_id
+        ? await ensureCalendar(admin, { organizationId: profile.organization_id, calendarType: "department", departmentId: caseRecord.department_id })
+        : await ensureCalendar(admin, { organizationId: profile.organization_id, calendarType: "personal", userId: personalUserId });
+      const eventKey = `follow-up:${followUp.id}`;
+      const { data: calendarEvent, error: eventError } = await admin.from("calendar_events").upsert({
+        organization_id: profile.organization_id,
+        calendar_id: calendarId,
+        event_type: "case_follow_up",
+        title: caseRecord.title || "Seguimiento de caso",
+        description: reason,
+        start_at: scheduledFor,
+        end_at: new Date(Date.parse(scheduledFor) + 30 * 60_000).toISOString(),
+        all_day: false,
+        time_zone: "UTC",
+        status: "confirmed",
+        case_id: followUp.case_id,
+        follow_up_id: followUp.id,
+        created_by_action_id: action.id,
+        raw: { source: "schedule_follow_up", workflow_execution_id: executionId },
+        idempotency_key: eventKey,
+      }, { onConflict: "organization_id,idempotency_key" }).select("id,calendar_id,start_at,end_at,status").single();
+      if (eventError) throw eventError;
+
+      const targetConnectionIds = new Set<string>();
+      const { data: departmentConnection } = caseRecord.department_id
+        ? await admin.from("calendar_connections").select("id").eq("organization_id", profile.organization_id).eq("owner_type", "department").eq("department_id", caseRecord.department_id).eq("status", "active").maybeSingle()
+        : { data: null };
+      const { data: personalConnection } = await admin.from("calendar_connections").select("id").eq("organization_id", profile.organization_id).eq("owner_type", "personal").eq("user_id", personalUserId).eq("status", "active").maybeSingle();
+      if (departmentConnection?.id) targetConnectionIds.add(departmentConnection.id);
+      if (personalConnection?.id) targetConnectionIds.add(personalConnection.id);
+      const projectionRows = [...targetConnectionIds].map((connectionId) => ({
+        organization_id: profile.organization_id,
+        calendar_event_id: calendarEvent.id,
+        connection_id: connectionId,
+        status: "pending",
+        created_by_action_id: action.id,
+      }));
+      if (projectionRows.length) {
+        const { error: projectionError } = await admin.from("calendar_event_projections").upsert(projectionRows, { onConflict: "calendar_event_id,connection_id" });
+        if (projectionError) throw projectionError;
+        const { data: projections, error: projectionReadError } = await admin.from("calendar_event_projections")
+          .select("id,connection_id")
+          .eq("calendar_event_id", calendarEvent.id)
+          .in("connection_id", [...targetConnectionIds]);
+        if (projectionReadError) throw projectionReadError;
+        const projectionResults: Array<{ ok: boolean }> = await Promise.all((projections || []).map(async (projection: { id: string; connection_id: string }): Promise<{ ok: boolean }> => {
+          try {
+            const projectionInput = {
+              connection_id: projection.connection_id,
+              calendar_event_id: calendarEvent.id,
+              projection_id: projection.id,
+              title: caseRecord.title || "Seguimiento de caso",
+              description: reason,
+              start_at: scheduledFor,
+              end_at: new Date(Date.parse(scheduledFor) + 30 * 60_000).toISOString(),
+              all_day: false,
+              attendees: [],
+              case_id: followUp.case_id,
+              follow_up_id: followUp.id,
+            };
+            const childPayload = {
+              event_type: "calendar_projection",
+              workflow_code: "CAL01",
+              request_id: `${idempotencyKey}:projection:${projection.id}`,
+              correlation_id: executionId,
+              idempotency_key: `${idempotencyKey}:projection:${projection.id}`,
+              organization_id: profile.organization_id,
+              user_id: user.id,
+              case_id: followUp.case_id,
+              action_type: "schedule_meeting",
+              workflow_execution_id: null,
+              input_data: projectionInput,
+            };
+            const childExecutionId = await createExecution(admin, childPayload);
+            await triggerWorkflow({
+              action_id: undefined,
+              requested_by: user.id,
+              user_id: user.id,
+              organization_id: profile.organization_id,
+              case_id: followUp.case_id,
+              action_type: "schedule_meeting",
+              decision_id: decision.id,
+              workflow_code: "CAL01",
+              workflow_execution_id: childExecutionId,
+              idempotency_key: childPayload.idempotency_key,
+              input_data: projectionInput,
+            });
+            return { ok: true };
+          } catch (projectionError) {
+            await admin.from("calendar_event_projections").update({
+              status: "failed",
+              last_error: { message: projectionError instanceof Error ? projectionError.message : "CAL01 dispatch failed" },
+            }).eq("id", projection.id);
+            return { ok: false };
+          }
+        }));
+        const failedProjectionCount = projectionResults.filter((result) => !result.ok).length;
+        domainOutput = {
+          ...authority,
+          state: executeNow ? "follow_up_executed" : "follow_up_scheduled",
+          follow_up: followUp,
+          calendar_event: calendarEvent,
+          projection_connection_ids: [...targetConnectionIds],
+          external_sync: failedProjectionCount === projectionResults.length ? "failed" : failedProjectionCount ? "partial" : "pending",
+        };
+      } else {
+        domainOutput = {
+          ...authority,
+          state: executeNow ? "follow_up_executed" : "follow_up_scheduled",
+          follow_up: followUp,
+          calendar_event: calendarEvent,
+          projection_connection_ids: [...targetConnectionIds],
+          external_sync: "no_connection",
+        };
+      }
+    } else if (["update_meeting", "cancel_meeting"].includes(actionType)
+      && Array.isArray(body.input_data?.projection_targets)
+      && body.input_data.projection_targets.length > 1) {
+      const snapshot = body.input_data.event_snapshot || {};
+      const projectionTargets = body.input_data.projection_targets as Array<{ id: string; connection_id: string; external_event_id: string | null; external_calendar_id: string | null }>;
+      const isCancel = actionType === "cancel_meeting";
+      const eventId = String(body.input_data.event_id);
+      const eventUpdate = isCancel
+        ? { status: "cancelled" }
+        : {
+            ...(typeof body.input_data.title === "string" ? { title: body.input_data.title } : {}),
+            ...(typeof body.input_data.description === "string" ? { description: body.input_data.description } : {}),
+            ...(typeof body.input_data.location === "string" ? { location: body.input_data.location } : {}),
+            ...(typeof body.input_data.start_at === "string" ? { start_at: body.input_data.start_at } : {}),
+            ...(typeof body.input_data.end_at === "string" ? { end_at: body.input_data.end_at } : {}),
+            ...(typeof body.input_data.all_day === "boolean" ? { all_day: body.input_data.all_day } : {}),
+            ...(typeof body.input_data.time_zone === "string" ? { time_zone: body.input_data.time_zone } : {}),
+          };
+      const { error: eventUpdateError } = await admin.from("calendar_events").update(eventUpdate)
+        .eq("id", eventId).eq("organization_id", profile.organization_id);
+      if (eventUpdateError) throw eventUpdateError;
+      if (snapshot.follow_up_id && !isCancel && typeof body.input_data.start_at === "string") {
+        await admin.from("follow_ups").update({ scheduled_for: body.input_data.start_at }).eq("id", snapshot.follow_up_id).eq("organization_id", profile.organization_id);
+      }
+      await Promise.all(projectionTargets.map(async (projection) => {
+        try {
+          const projectionInput = {
+            ...body.input_data,
+            connection_id: projection.connection_id,
+            external_event_id: projection.external_event_id,
+            external_calendar_id: projection.external_calendar_id,
+            projection_id: projection.id,
+            calendar_event_id: eventId,
+          };
+          const childPayload = {
+            event_type: "calendar_projection",
+            workflow_code: "CAL01",
+            request_id: `${idempotencyKey}:projection:${projection.id}`,
+            correlation_id: executionId,
+            idempotency_key: `${idempotencyKey}:projection:${projection.id}`,
+            organization_id: profile.organization_id,
+            user_id: user.id,
+            case_id: body.case_id || snapshot.case_id || null,
+            action_type: actionType,
+            workflow_execution_id: null,
+            input_data: projectionInput,
+          };
+          const childExecutionId = await createExecution(admin, childPayload);
+          await triggerWorkflow({
+            action_id: undefined,
+            requested_by: user.id,
+            user_id: user.id,
+            organization_id: profile.organization_id,
+            case_id: childPayload.case_id,
+            action_type: actionType,
+            decision_id: decision.id,
+            workflow_code: "CAL01",
+            workflow_execution_id: childExecutionId,
+            idempotency_key: childPayload.idempotency_key,
+            input_data: projectionInput,
+          });
+        } catch (projectionError) {
+          if (projection.id) await admin.from("calendar_event_projections").update({ status: "failed", last_error: { message: projectionError instanceof Error ? projectionError.message : "CAL01 dispatch failed" } }).eq("id", projection.id);
+        }
+      }));
+      domainOutput = { ...authority, state: isCancel ? "meeting_cancelled" : "meeting_updated", calendar_event_id: eventId, projections: projectionTargets.length };
     } else if (actionType === "delegate_case" && body.case_id) {
       const { error } = await admin.from("cases").update({
         assigned_to: body.input_data?.assigned_to || null,
@@ -750,10 +1036,13 @@ Deno.serve(async (req: Request) => {
       if (error) throw error;
       domainOutput = { ...authority, state: "delegated", assigned_to: body.input_data?.assigned_to || null };
     } else if (actionType === "connect_calendar" && isCalendarProvider(body.input_data?.provider)) {
+      const ownerType = body.input_data.owner_type === "department" ? "department" : "personal";
       const state = await signState({
         user_id: user.id,
         org_id: profile.organization_id,
         provider: body.input_data.provider,
+        owner_type: ownerType,
+        department_id: ownerType === "department" ? String(body.input_data.department_id) : null,
       });
       const authorizeUrl = await buildAuthorizeUrl(body.input_data.provider, state);
       domainOutput = { ...authority, state: "oauth_redirect", provider: body.input_data.provider, authorize_url: authorizeUrl };

@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/types/database";
 import { canAccessPath } from "@/lib/permissions";
 
-const PUBLIC_PATHS = ["/login", "/forgot-password", "/accept-invite", "/auth/callback"];
+const PUBLIC_PATHS = ["/login", "/forgot-password", "/accept-invite", "/auth/callback", "/privacy", "/terms"];
 
 function isPublicPath(pathname: string) {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/"));
@@ -48,7 +48,8 @@ export async function updateSession(request: NextRequest) {
   }
 
   // Redirect to dashboard if authenticated and on login page
-  if (user && isPublicPath(pathname) && pathname !== "/auth/callback" && pathname !== "/accept-invite") {
+  const isLegalPath = pathname === "/privacy" || pathname === "/terms";
+  if (user && isPublicPath(pathname) && !isLegalPath && pathname !== "/auth/callback" && pathname !== "/accept-invite") {
     const url = request.nextUrl.clone();
     url.pathname = "/dashboard";
     url.searchParams.delete("redirect");

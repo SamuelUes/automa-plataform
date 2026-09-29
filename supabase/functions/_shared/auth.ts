@@ -24,3 +24,21 @@ export async function getAuthedClient(req: Request) {
 
   throw new Error("AUTH_SERVICE_UNAVAILABLE");
 }
+
+/**
+ * Internal service-to-service calls (workflow-bridge executing a chat-confirmed assistant task) authenticate
+ * with the ingress secret and act on behalf of an existing, active user. Everything else requires a user JWT.
+ */
+export async function getActingClient(req: Request) {
+  const secret = Deno.env.get("N8N_INGRESS_SECRET");
+  const actingUserId = req.headers.get("x-acting-user-id");
+  if (secret && actingUserId && req.headers.get("x-prologistica-secret") === secret) {
+    if (!/^[0-9a-f-]{36}$/i.test(actingUserId)) throw new Error("UNAUTHORIZED");
+    const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const { data } = await admin.from("users").select("id,is_active").eq("id", actingUserId).maybeSingle();
+    if (!data || data.is_active === false) throw new Error("UNAUTHORIZED");
+    return { client: admin, user: { id: actingUserId as string }, internal: true };
+  }
+  const { client, user } = await getAuthedClient(req);
+  return { client, user, internal: false };
+}

@@ -36,19 +36,31 @@ export async function triggerOrchestrator(payload: N8nWorkflowPayload): Promise<
   return triggerWorkflow({ ...payload, workflow_code: "ORQ01" });
 }
 
-export async function triggerWorkflow(payload: N8nWorkflowPayload): Promise<N8nResponse> {
+/**
+ * Dashboard assistant traffic can be cut over to the PE08 v5 workflow by defining
+ * N8N_ASSISTANT_WEBHOOK_PATH (rollback: unset it). WhatsApp keeps the legacy prologistica-pe08 path.
+ */
+export function assistantWebhookPath(sourceChannel?: string | null) {
+  if (sourceChannel && sourceChannel !== "dashboard") return undefined;
+  const path = Deno.env.get("N8N_ASSISTANT_WEBHOOK_PATH");
+  return path ? path.replace(/^\/+|\/+$/g, "") : undefined;
+}
+
+export async function triggerWorkflow(payload: N8nWorkflowPayload, options: { path?: string } = {}): Promise<N8nResponse> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const apiKey = Deno.env.get("N8N_API_KEY");
   const ingressSecret = Deno.env.get("N8N_INGRESS_SECRET");
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   if (ingressSecret) headers["x-prologistica-secret"] = ingressSecret;
-  const workflowPath = payload.workflow_code
-    ? `/webhook/prologistica-${payload.workflow_code.toLowerCase().replaceAll("_", "-")}`
-    : "/webhook/prologistica";
-  const response = await fetch(`${getN8nUrl()}${workflowPath}`, { 
-    method: "POST", 
-    headers, 
-    body: JSON.stringify(payload) 
+  const workflowPath = options.path
+    ? `/webhook/${options.path}`
+    : payload.workflow_code
+      ? `/webhook/prologistica-${payload.workflow_code.toLowerCase().replaceAll("_", "-")}`
+      : "/webhook/prologistica";
+  const response = await fetch(`${getN8nUrl()}${workflowPath}`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload)
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(`N8N_HTTP_${response.status}`);

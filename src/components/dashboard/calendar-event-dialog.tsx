@@ -14,7 +14,7 @@ import { ExternalLink, MapPin, Users, Video } from "lucide-react";
 export type CalendarApprovalRequest = {
   actionId: string;
   approvalId: string;
-  actionType: "schedule_meeting" | "update_meeting" | "cancel_meeting";
+  actionType: "schedule_meeting" | "update_meeting" | "cancel_meeting" | "schedule_follow_up";
   caseId: string | null;
   input: Record<string, unknown>;
   title: string;
@@ -26,6 +26,7 @@ const approvalActionLabels: Record<CalendarApprovalRequest["actionType"], string
   schedule_meeting: "Agendar evento",
   update_meeting: "Actualizar evento",
   cancel_meeting: "Cancelar evento",
+  schedule_follow_up: "Programar seguimiento",
 };
 
 export type CalendarEventFormValues = {

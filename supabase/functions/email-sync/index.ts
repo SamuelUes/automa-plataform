@@ -95,7 +95,7 @@ async function providerPost(url: string, accessToken: string, payload: Record<st
 }
 
 async function resolveAccessToken(admin: ReturnType<typeof createClient>, connection: Record<string, unknown>): Promise<string> {
-  let accessToken = await decryptSecret(connection.access_token_encrypted as string | null);
+  const accessToken = await decryptSecret(connection.access_token_encrypted as string | null);
   const expiresAt = connection.token_expires_at as string | null;
   const needsRefresh = !accessToken || !expiresAt || Date.parse(expiresAt) < Date.now() + 60_000;
   if (!needsRefresh) return accessToken;

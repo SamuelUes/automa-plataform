@@ -11,6 +11,8 @@ incremental n8n → Supabase, y capabilities de asistente.
 **Stack:** Next.js 16 (App Router, client pages + supabase-js), Supabase Edge
 Functions (Deno), Postgres/RLS, n8n (sam-n8n-mcp).
 
+**Extensión multiámbito:** `calendar_connections` distingue conexiones personales y una única conexión departamental; `calendars` representa calendarios lógicos internos y `calendar_event_projections` enlaza un evento canónico con sus cuentas externas. Los pospuestos de casos se reflejan internamente y se proyectan vía CAL01 al departamento y al usuario asignado, con aprobación inline también en la página del caso.
+
 ---
 
 ## Task 1 — Migración `calendar_integrations`

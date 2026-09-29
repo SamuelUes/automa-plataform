@@ -18,8 +18,15 @@ Decisiones tomadas con el usuario:
   Functions. Motivo: cada usuario enlaza su propio calendario con OAuth
   self-service, y n8n **no puede seleccionar credenciales nativas
   dinámicamente por ejecución** (limitación confirmada de la plataforma).
-- Conexiones: **por usuario** (cada usuario conecta sus propias cuentas con
-  el flujo de consentimiento OAuth del provider, iniciado desde `/settings`).
+- Conexiones: cuentas **personales por usuario** y una única cuenta
+  **departamental por departamento**. Owner/admin conectan la cuenta
+  departamental desde `/settings`; los usuarios conectan sus cuentas personales.
+- Calendario de negocio: existe un calendario lógico interno independiente de OAuth.
+  Un evento canónico puede proyectarse a la cuenta del departamento y a la cuenta
+  personal del usuario asignado.
+- Seguimientos: al posponer un caso se persiste `follow_ups` + evento interno y
+  se proyecta mediante CAL01 a la cuenta departamental y a `assigned_to` (fallback:
+  ejecutor). La aprobación permanece inline en la página que inició la acción.
 - n8n nunca ve `refresh_token` ni los secretos de cliente OAuth: pide un
   `access_token` de corta duración a `calendar-sync` (que descifra y refresca
   si hace falta) y llama a las APIs de Google/Microsoft con

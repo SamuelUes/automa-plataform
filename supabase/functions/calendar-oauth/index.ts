@@ -64,15 +64,31 @@ Deno.serve(async (req: Request) => {
     if (!serviceKey || !supabaseUrl) throw new Error("SUPABASE_ADMIN_NOT_CONFIGURED");
     const admin = createClient(supabaseUrl, serviceKey);
 
-    const { data: conflict } = await admin.from("calendar_connections")
-      .select("id,user_id")
+    const ownerType = state.owner_type === "department" ? "department" : "personal";
+    const departmentId = ownerType === "department" ? state.department_id : null;
+    if (ownerType === "department" && !departmentId) return errorRedirect("invalid_state");
+
+    const { data: conflicts } = await admin.from("calendar_connections")
+      .select("id,owner_type,user_id,department_id")
       .eq("organization_id", state.org_id)
       .eq("provider", state.provider)
       .eq("provider_account_email", identity.email)
-      .eq("status", "active")
-      .neq("user_id", state.user_id)
-      .maybeSingle();
+      .eq("status", "active");
+    const conflict = (conflicts || []).find((connection: { owner_type: string; user_id: string | null; department_id: string | null }) =>
+      !(ownerType === "department" && connection.owner_type === "department" && connection.department_id === departmentId)
+      && !(ownerType === "personal" && connection.owner_type === "personal" && connection.user_id === state.user_id),
+    );
     if (conflict) return errorRedirect("account_in_use");
+
+    let existingQuery = admin.from("calendar_connections")
+      .select("id")
+      .eq("organization_id", state.org_id)
+      .eq("provider", state.provider)
+      .eq("owner_type", ownerType);
+    existingQuery = ownerType === "department"
+      ? existingQuery.eq("department_id", departmentId)
+      : existingQuery.eq("user_id", state.user_id);
+    const { data: existing } = await existingQuery.maybeSingle();
 
     const expiresAt = new Date(Date.now() + tokens.expires_in * 1000).toISOString();
     const [accessEncrypted, refreshEncrypted] = await Promise.all([
@@ -80,9 +96,11 @@ Deno.serve(async (req: Request) => {
       encryptSecret(tokens.refresh_token),
     ]);
 
-    const { error } = await admin.from("calendar_connections").upsert({
+    const connectionPayload = {
       organization_id: state.org_id,
-      user_id: state.user_id,
+      owner_type: ownerType,
+      user_id: ownerType === "personal" ? state.user_id : null,
+      department_id: departmentId,
       provider: state.provider,
       provider_account_email: identity.email,
       provider_account_id: identity.id,
@@ -94,9 +112,12 @@ Deno.serve(async (req: Request) => {
       status: "active",
       last_error: null,
       sync_cursor: null,
-      idempotency_key: `oauth:${state.org_id}:${state.user_id}:${state.provider}:${identity.email}`,
-    }, { onConflict: "organization_id,user_id,provider,provider_account_email" });
-    if (error) throw error;
+      idempotency_key: `oauth:${state.org_id}:${ownerType}:${departmentId || state.user_id}:${state.provider}:${identity.email}`,
+    };
+    const write = existing?.id
+      ? await admin.from("calendar_connections").update(connectionPayload).eq("id", existing.id)
+      : await admin.from("calendar_connections").insert(connectionPayload);
+    if (write.error) throw write.error;
 
     return frontendRedirect({ calendar: "connected", provider: state.provider });
   } catch (error) {

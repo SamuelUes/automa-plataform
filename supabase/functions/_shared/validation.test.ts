@@ -101,3 +101,13 @@ Deno.test("actionInputSchema accepts calendar action types", () => {
     if (!parsed.success) throw new Error(`action_type ${actionType} was rejected`);
   }
 });
+
+Deno.test("actionInputSchema accepts document analysis dispatches", () => {
+  const parsed = actionInputSchema.safeParse({
+    action_type: "analyze_documents",
+    case_id: "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+    input_data: { analysis_ids: ["f47ac10b-58cc-4372-a567-0e02b2c3d479"] },
+    idempotency_key: "documents:case:test",
+  });
+  if (!parsed.success) throw new Error("analyze_documents action was rejected");
+});

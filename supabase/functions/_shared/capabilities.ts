@@ -156,25 +156,69 @@ export const capabilityRegistry: Record<string, CapabilityDefinition> = {
 };
 
 export const registeredWorkflowCodes = new Set([
-  "PE01", 
+  "PE01",
   "PE02",
-  "PE03", 
-  "PE04", 
-  "PE05", 
-  "PE06", 
-  "PE07", 
-  "PE09", 
-  "PE10", 
-  "PE11", 
-  "PE12", 
+  "PE03",
+  "PE04",
+  "PE05",
+  "PE06",
+  "PE07",
+  "PE09",
+  "PE10",
+  "PE11",
+  "PE12",
   "COMMAND01",
   "CREATOR01",
   "DOC_ANALYSIS01",
   "CAL01",
 ]);
 
+/** Workflows approved for runtime dispatch by ORQ01. PE08/PE13 are intentionally absent. */
+export const operationalWorkflowCodes = new Set([
+  ...registeredWorkflowCodes,
+]);
+
+/** Canonical action-to-workflow routing used by PE08 and the Edge Functions. */
+export const actionWorkflowByType: Record<string, string> = {
+  create_case: "COMMAND01",
+  search_emails: "COMMAND01",
+  link_emails_to_case: "COMMAND01",
+  create_email_draft: "PE03",
+  approve_email: "PE07",
+  reject_approval: "PE07",
+  send_email: "PE07",
+  delegate_case: "PE04",
+  schedule_follow_up: "PE06",
+  verify_case: "PE12",
+  resolve_case: "PE12",
+  close_case: "PE12",
+  analyze_documents: "DOC_ANALYSIS01",
+  analyze_files: "DOC_ANALYSIS01",
+  analyze_case: "PE02",
+  create_artifact: "CREATOR01",
+  schedule_meeting: "CAL01",
+  update_meeting: "CAL01",
+  cancel_meeting: "CAL01",
+  sync_calendar: "CAL01",
+};
+
+const readOnlyActionTypes = new Set([
+  "search_emails",
+  "analyze_case",
+  "analyze_documents",
+  "analyze_files",
+]);
+
+export function actionRequiresConfirmation(actionType: unknown) {
+  return typeof actionType === "string" && !readOnlyActionTypes.has(actionType);
+}
+
 export function isRegisteredWorkflowCode(value: unknown) {
   return typeof value === "string" && registeredWorkflowCodes.has(value);
+}
+
+export function isOperationalWorkflowCode(value: unknown) {
+  return typeof value === "string" && operationalWorkflowCodes.has(value);
 }
 
 export function getCapability(capability: unknown) {

@@ -1,0 +1,102 @@
+{
+  "id": "y86pUlidQXgtISns",
+  "name": "ORQ02 · Assistant Plan Dispatcher · Supabase",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "prologistica-orq02",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "f4e18493-6d06-4bdf-a0e9-03e28e8ccd58",
+      "name": "ORQ02 Dispatcher Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [0, 0],
+      "webhookId": "4ec50d01-c81f-40a4-b803-18048ff3e269",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Pc04UURgPB7W4Fuf",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const body = $input.first().json.body || {};\nif (body.parent_workflow_code !== 'PE08') throw new Error('ORQ02_PARENT_MUST_BE_PE08');\nif (body.source_channel && body.source_channel !== 'dashboard') throw new Error('ORQ02_DASHBOARD_ONLY');\nif (!body.organization_id || !body.conversation_id || !body.parent_workflow_execution_id || !body.request_id || !body.user_id) throw new Error('ORQ02_INVALID_ENVELOPE');\nconst plan = body.plan && typeof body.plan === 'object' ? body.plan : {};\nconst tasks = Array.isArray(plan.tasks) ? plan.tasks : [];\nif (!tasks.length || tasks.length > 10) throw new Error('ORQ02_PLAN_TASK_LIMIT');\nfor (let index = 0; index < tasks.length; index += 1) {\n  const task = tasks[index];\n  if (!task || typeof task !== 'object' || typeof task.action_type !== 'string') throw new Error('ORQ02_INVALID_TASK_' + (index + 1));\n  if ('workflow_code' in task) throw new Error('ORQ02_WORKFLOW_CODE_NOT_ALLOWED_' + (index + 1));\n  if ('confirmed' in task || 'explicit_order' in task || 'confirmation_challenge' in task) throw new Error('ORQ02_AUTHORITY_FLAGS_NOT_ALLOWED_' + (index + 1));\n  const inputData = task.input_data && typeof task.input_data === 'object' ? task.input_data : {};\n  if ('workflow_code' in inputData) throw new Error('ORQ02_WORKFLOW_CODE_NOT_ALLOWED_' + (index + 1));\n  if ('confirmed' in inputData || 'explicit_order' in inputData || 'confirmation_challenge' in inputData) throw new Error('ORQ02_AUTHORITY_FLAGS_NOT_ALLOWED_' + (index + 1));\n}\nconst normalizedTasks = tasks.map((task, index) => ({\n  task_id: typeof task.task_id === 'string' && task.task_id ? task.task_id : 't' + (index + 1),\n  action_type: task.action_type,\n  input_data: task.input_data && typeof task.input_data === 'object' ? task.input_data : {},\n  depends_on: Array.isArray(task.depends_on) ? task.depends_on.filter((d) => typeof d === 'string') : []\n}));\nreturn [{ json: {\n  organization_id: body.organization_id,\n  user_id: body.user_id,\n  conversation_id: body.conversation_id,\n  case_id: body.case_id || null,\n  request_id: body.request_id,\n  parent_workflow_execution_id: body.parent_workflow_execution_id,\n  source_channel: 'dashboard',\n  content: typeof body.content === 'string' ? body.content : '',\n  plan: { intent_kind: typeof plan.intent_kind === 'string' && plan.intent_kind ? plan.intent_kind : 'assistant_actions', tasks: normalizedTasks }\n} }];"
+      },
+      "id": "1c0e7757-217c-490a-8ff8-8543696f04c4",
+      "name": "ORQ02 Validate Plan Shape",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [224, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://aqackcsunogyyyhclixh.supabase.co/functions/v1/workflow-bridge",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ operation: 'submit_assistant_plan', organization_id: $json.organization_id, user_id: $json.user_id, conversation_id: $json.conversation_id, case_id: $json.case_id, request_id: $json.request_id, parent_workflow_execution_id: $json.parent_workflow_execution_id, source_channel: $json.source_channel, content: $json.content, plan: $json.plan }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "550f0120-295d-448c-afd4-816c3d371fc8",
+      "name": "Dispatch to workflow-bridge",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [448, 0],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Pc04UURgPB7W4Fuf",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ accepted: $json.statusCode < 400, workflow_code: 'ORQ02', status_code: $json.statusCode, result: $json.body || null }) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 200 }}"
+        }
+      },
+      "id": "23837179-2335-4346-92ee-7af674512980",
+      "name": "Respond ORQ02",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [672, 0]
+    }
+  ],
+  "connections": {
+    "ORQ02 Dispatcher Webhook": {
+      "main": [[{"node": "ORQ02 Validate Plan Shape", "type": "main", "index": 0}]]
+    },
+    "ORQ02 Validate Plan Shape": {
+      "main": [[{"node": "Dispatch to workflow-bridge", "type": "main", "index": 0}]]
+    },
+    "Dispatch to workflow-bridge": {
+      "main": [[{"node": "Respond ORQ02", "type": "main", "index": 0}]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lrb5WaELPE9dmkqR"
+  },
+  "staticData": null,
+  "pinData": {},
+  "versionId": "92c531f6-204b-480c-be35-c86c9e008d56",
+  "tags": []
+}

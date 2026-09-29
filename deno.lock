@@ -28,6 +28,7 @@
   "workspace": {
     "packageJson": {
       "dependencies": [
+        "npm:@n8n/workflow-sdk@~0.33.1",
         "npm:@radix-ui/react-avatar@^1.1.10",
         "npm:@radix-ui/react-dialog@^1.1.15",
         "npm:@radix-ui/react-dropdown-menu@^2.1.16",

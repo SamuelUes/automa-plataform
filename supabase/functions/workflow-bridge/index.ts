@@ -6,12 +6,9 @@ import { triggerWorkflow } from "../_shared/n8n/client.ts";
 import { validateOrchestrationPlan } from "../_shared/validation.ts";
 import { buildWorkflowTaskContract } from "../_shared/workflow-contracts.ts";
 import { assertPlanTransition, type PlanStatus } from "../_shared/runtime-state.ts";
-import { getCapabilityByWorkflow, isRegisteredWorkflowCode } from "../_shared/capabilities.ts";
+import { actionRequiresConfirmation, actionWorkflowByType, getCapabilityByWorkflow, isOperationalWorkflowCode, isRegisteredWorkflowCode } from "../_shared/capabilities.ts";
+import { AssistantPlanHttpError, confirmAssistantTask, rejectAssistantTask, submitAssistantPlan } from "./assistant-plans.ts";
 
-const orchestrationWorkflowCodes = new Set([
-  "PE01", "PE02", "PE03", "PE04", "PE05", "PE06", "PE07",
-  "PE09", "PE10", "PE11", "PE12", "COMMAND01", "CREATOR01", "DOC_ANALYSIS01",
-]);
 
 export type OrchestrationCall = {
   workflow_code: string;
@@ -33,6 +30,11 @@ export type OrchestrationTask = OrchestrationCall & {
 };
 
 const maxPlanTasks = 20;
+
+export function taskRequiresApproval(task: Pick<OrchestrationTask, "action_type" | "requires_approval" | "input_data">) {
+  return task.requires_approval === true
+    || (actionRequiresConfirmation(task.action_type) && task.input_data.confirmed !== true && task.input_data.explicit_order !== true);
+}
 
 export function taskIdempotencyKey(parentExecutionId: string, task: Pick<OrchestrationTask, "plan_id" | "task_id" | "workflow_code">) {
   return `orchestration:${parentExecutionId}:${task.plan_id}:${task.task_id}:${task.workflow_code}`;
@@ -101,7 +103,7 @@ export function normalizeOrchestrationCalls(value: unknown): OrchestrationCall[]
     }
 
     const candidate = call as Record<string, unknown>;
-    if (typeof candidate.workflow_code !== "string" || !orchestrationWorkflowCodes.has(candidate.workflow_code) || !isRegisteredWorkflowCode(candidate.workflow_code)) {
+    if (typeof candidate.workflow_code !== "string" || !isOperationalWorkflowCode(candidate.workflow_code) || !isRegisteredWorkflowCode(candidate.workflow_code)) {
       throw new Error(`UNAUTHORIZED_WORKFLOW_CALL_${index + 1}`);
     }
 
@@ -128,30 +130,12 @@ export function normalizeOrchestrationCalls(value: unknown): OrchestrationCall[]
   });
 }
 
-const pe08WorkflowByAction: Record<string, string> = {
-  create_case: "COMMAND01",
-  search_emails: "COMMAND01",
-  link_emails_to_case: "COMMAND01",
-  create_email_draft: "PE03",
-  approve_email: "PE07",
-  reject_approval: "PE07",
-  send_email: "PE07",
-  delegate_case: "PE04",
-  schedule_follow_up: "PE06",
-  verify_case: "PE12",
-  resolve_case: "PE12",
-  close_case: "PE12",
-  analyze_documents: "DOC_ANALYSIS01",
-  analyze_files: "DOC_ANALYSIS01",
-  analyze_case: "PE02",
-};
-
 export function normalizePe08ActionRequest(value: unknown): OrchestrationCall {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("MALFORMED_ACTION_REQUEST");
   }
   const action = value as Record<string, unknown>;
-  const workflowCode = typeof action.action_type === "string" ? pe08WorkflowByAction[action.action_type] : undefined;
+  const workflowCode = typeof action.action_type === "string" ? actionWorkflowByType[action.action_type] : undefined;
   if (!workflowCode || !action.input_data || typeof action.input_data !== "object" || Array.isArray(action.input_data) || Object.keys(action.input_data).length === 0) {
     throw new Error("ACTION_NOT_ALLOWED");
   }
@@ -174,6 +158,20 @@ Deno.serve(async (req: Request) => {
       { status: 405, headers: cors(req) });
   try {
     const body = await req.json();
+    const assistantHandlers: Record<string, (admin: ReturnType<typeof adminClient>, body: Record<string, unknown>) => Promise<Record<string, unknown>>> = {
+      submit_assistant_plan: submitAssistantPlan,
+      confirm_orchestration_task: confirmAssistantTask,
+      reject_orchestration_task: rejectAssistantTask,
+    };
+    const assistantHandler = typeof body.operation === "string" ? assistantHandlers[body.operation] : undefined;
+    if (assistantHandler) {
+      try {
+        return Response.json({ success: true, ...(await assistantHandler(adminClient(), body)) }, { headers: cors(req) });
+      } catch (error) {
+        if (error instanceof AssistantPlanHttpError) return Response.json({ success: false, error: error.code, ...error.details }, { status: error.status, headers: cors(req) });
+        throw error;
+      }
+    }
     if (body.plan && !body.orchestration_plan) body.orchestration_plan = body.plan;
     if (body.operation === "dispatch_orchestration") {
       const calls = Array.isArray(body.workflow_calls) ? body.workflow_calls : [];
@@ -204,8 +202,10 @@ Deno.serve(async (req: Request) => {
         const planKey = body.idempotency_key || `plan:${parentRequestId}`;
         const { data: existingPlan, error: existingPlanError } = await admin.from("assistant_orchestration_plans").select("id,status").eq("organization_id", body.organization_id).eq("idempotency_key", planKey).maybeSingle();
         if (existingPlanError) throw existingPlanError;
+        const planRequiresApproval = normalizedCalls.some((call) => taskRequiresApproval(call as OrchestrationTask));
+        const targetPlanStatus: PlanStatus = planRequiresApproval ? "awaiting_confirmation" : "running";
         const planClosed = existingPlan?.status === "completed" || existingPlan?.status === "cancelled";
-        if (existingPlan?.status && !planClosed) assertPlanTransition(existingPlan.status as PlanStatus, "running");
+        if (existingPlan?.status && !planClosed) assertPlanTransition(existingPlan.status as PlanStatus, targetPlanStatus);
         planRecordId = existingPlan?.id || null;
         if (!planClosed) {
           const { data: planRecord, error: planError } = await admin.from("assistant_orchestration_plans").upsert({
@@ -217,14 +217,14 @@ Deno.serve(async (req: Request) => {
           intent_kind: plan.intent_kind,
           capability: typeof body.input_data?.target_capability === "string" ? body.input_data.target_capability : plan.intent_kind,
           runtime_version: typeof body.input_data?.runtime_version === "string" ? body.input_data.runtime_version : "2.0",
-          status: "running",
+          status: targetPlanStatus,
           normalized_request: body.input_data || {},
           plan_json: plan,
           policy_snapshot: { source: "workflow-bridge", version: 1 },
           max_steps: plan.limits.max_total_steps,
           max_retries: plan.limits.max_retries,
-          requires_confirmation: normalizedCalls.some((call) => (call as OrchestrationTask).requires_approval === true),
-          confirmation_status: "not_required",
+          requires_confirmation: planRequiresApproval,
+          confirmation_status: planRequiresApproval ? "pending" : "not_required",
           idempotency_key: planKey,
           started_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
@@ -283,13 +283,14 @@ Deno.serve(async (req: Request) => {
         progress_order: 30,
       });
       const planId = typeof body.orchestration_plan?.plan_id === "string" ? body.orchestration_plan.plan_id : null;
+      const confirmationChallengeByTaskId = new Map<string, string>();
       if (planId) {
         const { data: existingTasks, error: existingTasksError } = await admin.from("assistant_orchestration_tasks")
-          .select("task_id,status,input_data,result_data,error_data,started_at,completed_at,attempt_count")
+          .select("task_id,status,input_data,result_data,error_data,started_at,completed_at,attempt_count,confirmation_challenge,confirmation_expires_at,confirmation_status")
           .eq("organization_id", body.organization_id)
           .eq("plan_id", planId);
         if (existingTasksError) throw existingTasksError;
-        type ExistingTask = { task_id: string; status: string; input_data?: Record<string, unknown> | null; result_data?: unknown; error_data?: unknown; started_at?: string | null; completed_at?: string | null; attempt_count?: number };
+        type ExistingTask = { task_id: string; status: string; input_data?: Record<string, unknown> | null; result_data?: unknown; error_data?: unknown; started_at?: string | null; completed_at?: string | null; attempt_count?: number; confirmation_challenge?: string | null; confirmation_expires_at?: string | null; confirmation_status?: string | null };
         const existingTaskById = new Map<string, ExistingTask>();
         for (const rawTask of existingTasks || []) {
           const existingTask = rawTask as ExistingTask;
@@ -299,6 +300,12 @@ Deno.serve(async (req: Request) => {
           const task = call as OrchestrationTask;
           const existingTask = existingTaskById.get(task.task_id);
           const terminal = existingTask && ["completed", "failed", "cancelled", "blocked"].includes(existingTask.status);
+          const requiresApproval = taskRequiresApproval(task);
+          const confirmationPending = requiresApproval || task.input_data.confirmed === true;
+          const confirmationChallenge = confirmationPending
+            ? existingTask?.confirmation_challenge || crypto.randomUUID()
+            : existingTask?.confirmation_challenge || null;
+          if (confirmationChallenge && task.task_id) confirmationChallengeByTaskId.set(task.task_id, confirmationChallenge);
           return {
             organization_id: body.organization_id,
             conversation_id: body.conversation_id,
@@ -312,7 +319,7 @@ Deno.serve(async (req: Request) => {
             tool_call_id: task.tool_call_id || null,
             capability_version: task.capability_version || "legacy",
             depends_on: task.depends_on || [],
-            status: terminal ? existingTask.status : task.depends_on?.length ? "planned" : "ready",
+            status: terminal ? existingTask.status : requiresApproval ? "waiting_approval" : task.depends_on?.length ? "planned" : "ready",
             input_data: terminal ? existingTask.input_data || {} : task.input_data,
             result_data: terminal ? existingTask.result_data || {} : {},
             error_data: terminal ? existingTask.error_data || {} : {},
@@ -320,7 +327,12 @@ Deno.serve(async (req: Request) => {
             completed_at: terminal ? existingTask.completed_at || null : null,
             attempt_count: terminal ? existingTask.attempt_count || 0 : 0,
             max_attempts: 2,
-            requires_approval: task.requires_approval === true,
+            requires_approval: requiresApproval,
+            confirmation_challenge: confirmationChallenge,
+            confirmation_expires_at: confirmationPending
+              ? existingTask?.confirmation_expires_at || new Date(Date.now() + 15 * 60_000).toISOString()
+              : null,
+            confirmation_status: confirmationPending ? "pending" : "not_required",
             idempotency_key: task.idempotency_key,
             updated_at: new Date().toISOString(),
           };
@@ -328,9 +340,10 @@ Deno.serve(async (req: Request) => {
         const { error: taskError } = await admin.from("assistant_orchestration_tasks").upsert(taskRows, { onConflict: "organization_id,plan_id,task_id" });
         if (taskError) throw taskError;
       }
-      const dispatchableCalls = normalizedCalls.filter((call) => !Array.isArray((call as OrchestrationTask).depends_on) || (call as OrchestrationTask).depends_on?.length === 0);
+      const requiresApproval = (call: OrchestrationCall) => taskRequiresApproval(call as OrchestrationTask);
+      const dispatchableCalls = normalizedCalls.filter((call) => !requiresApproval(call) && (!Array.isArray((call as OrchestrationTask).depends_on) || (call as OrchestrationTask).depends_on?.length === 0));
       const dispatched = [];
-      const blocked = normalizedCalls.filter((call) => Array.isArray((call as OrchestrationTask).depends_on) && (call as OrchestrationTask).depends_on?.length).map((call) => ({ workflow_code: call.workflow_code, task_id: (call as OrchestrationTask).task_id, status: "waiting_dependencies" }));
+      const blocked = normalizedCalls.filter((call) => requiresApproval(call) || (Array.isArray((call as OrchestrationTask).depends_on) && (call as OrchestrationTask).depends_on?.length)).map((call) => ({ workflow_code: call.workflow_code, task_id: (call as OrchestrationTask).task_id, confirmation_challenge: requiresApproval(call) ? confirmationChallengeByTaskId.get((call as OrchestrationTask).task_id) || null : null, status: requiresApproval(call) ? "waiting_approval" : "waiting_dependencies" }));
       const errors = [];
       for (const call of dispatchableCalls) {
         await recordAssistantProgress(admin, {
@@ -345,6 +358,22 @@ Deno.serve(async (req: Request) => {
         });
         const requestId = crypto.randomUUID();
         const task = call as OrchestrationTask;
+        if (task.input_data.confirmed === true) {
+          const challenge = typeof task.input_data.confirmation_challenge === "string" ? task.input_data.confirmation_challenge : null;
+          let challengeQuery = admin.from("assistant_orchestration_tasks")
+            .update({ confirmation_status: "consumed", confirmed_at: new Date().toISOString(), confirmed_by: body.user_id || null, updated_at: new Date().toISOString() })
+            .eq("organization_id", body.organization_id)
+            .eq("plan_id", task.plan_id)
+            .eq("task_id", task.task_id)
+            .eq("confirmation_status", "pending")
+            .gt("confirmation_expires_at", new Date().toISOString());
+          if (challenge) challengeQuery = challengeQuery.eq("confirmation_challenge", challenge);
+          const { data: consumedTask, error: challengeError } = await challengeQuery.select("id").maybeSingle();
+          if (challengeError || !consumedTask) {
+            errors.push({ workflow_code: call.workflow_code, task_id: task.task_id || null, error: "CONFIRMATION_CHALLENGE_INVALID" });
+            continue;
+          }
+        }
         const idempotencyKey = typeof task.task_id === "string" && typeof task.plan_id === "string"
           ? taskIdempotencyKey(body.parent_workflow_execution_id, task)
           : `orchestration:${body.parent_workflow_execution_id}:${call.workflow_code}`;
@@ -378,7 +407,7 @@ Deno.serve(async (req: Request) => {
           depends_on: task.depends_on || [],
           tool_call_id: call.tool_call_id || null,
           source_channel: body.source_channel || "dashboard",
-          input_data: { ...(body.input_data || {}), ...(call.input_data || {}), orchestration: { parent_workflow_execution_id: body.parent_workflow_execution_id, plan_id: task.plan_id || body.orchestration_plan?.plan_id || null, task_id: task.task_id || null, depends_on: task.depends_on || [] } },
+          input_data: { ...(body.input_data || {}), ...(call.input_data || {}), explicit_order: task.input_data.explicit_order === true, confirmed: task.input_data.confirmed === true, orchestration: { parent_workflow_execution_id: body.parent_workflow_execution_id, plan_id: task.plan_id || body.orchestration_plan?.plan_id || null, task_id: task.task_id || null, depends_on: task.depends_on || [] } },
         };
         try {
           const executionId = await createExecution(admin, childPayload);
@@ -417,7 +446,8 @@ Deno.serve(async (req: Request) => {
       if (!dispatched.length && !blocked.length)
         return Response.json({ error: "No hay destinos operacionales autorizados" },
       { status: 422, headers: cors(req) });
-      return Response.json({ success: errors.length === 0, status: errors.length ? "partial" : blocked.length ? "waiting_dependencies" : "dispatched", plan_id: planId, dispatched, blocked, errors },
+      const waitingForApproval = blocked.some((item) => item.status === "waiting_approval");
+      return Response.json({ success: errors.length === 0, status: errors.length ? "partial" : waitingForApproval ? "waiting_approval" : blocked.length ? "waiting_dependencies" : "dispatched", plan_id: planId, dispatched, blocked, errors },
       { headers: cors(req) });
     }
     if (!body.workflow_code || !body.workflow_execution_id || !body.organization_id) 

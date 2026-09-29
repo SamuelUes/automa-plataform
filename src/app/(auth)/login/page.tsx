@@ -101,6 +101,11 @@ export default function LoginPage() {
             Acepta tu invitación
           </Link>
         </p>
+        <p className="flex justify-center gap-3 text-[11px] text-muted-foreground/80">
+          <Link href="/privacy" className="hover:text-foreground hover:underline">Privacidad</Link>
+          <span aria-hidden="true">·</span>
+          <Link href="/terms" className="hover:text-foreground hover:underline">Condiciones de servicio</Link>
+        </p>
       </div>
       </div>
     </section>

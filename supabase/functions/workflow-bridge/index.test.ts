@@ -1,6 +1,6 @@
 declare const Deno: { test(name: string, fn: () => void | Promise<void>): void };
 
-import { normalizeOrchestrationCalls, normalizeOrchestrationPlan, normalizePe08ActionRequest } from "./index.ts";
+import { normalizeOrchestrationCalls, normalizeOrchestrationPlan, normalizePe08ActionRequest, taskRequiresApproval } from "./index.ts";
 
 function assertThrows(action: () => unknown, message: string) {
   try {
@@ -82,6 +82,35 @@ Deno.test("normalizeOrchestrationPlan rejects unknown dependencies and cycles", 
       { task_id: "b", workflow_code: "PE09", input_data: { query: "b" }, depends_on: ["a"] },
     ],
   }, "parent-1"), "ORCHESTRATION_DEPENDENCY_CYCLE");
+});
+
+Deno.test("PE08 action routing uses the shared capability catalog", () => {
+  const cases: Record<string, string> = {
+    create_case: "COMMAND01",
+    create_email_draft: "PE03",
+    send_email: "PE07",
+    analyze_documents: "DOC_ANALYSIS01",
+  };
+
+  for (const [action_type, workflow_code] of Object.entries(cases)) {
+    const call = normalizePe08ActionRequest({ action_type, input_data: { reference: "value" } });
+    if (call.workflow_code !== workflow_code) throw new Error(`${action_type} routing diverged from the shared catalog`);
+  }
+});
+
+Deno.test("task approval gate distinguishes explicit, confirmed, and ambiguous actions", () => {
+  if (!taskRequiresApproval({ action_type: "create_case", input_data: {} })) {
+    throw new Error("mutating task without confirmation must remain blocked");
+  }
+  if (taskRequiresApproval({ action_type: "create_case", input_data: { confirmed: true } })) {
+    throw new Error("confirmed task must be dispatchable");
+  }
+  if (taskRequiresApproval({ action_type: "create_case", input_data: { explicit_order: true, confirmed: true } })) {
+    throw new Error("explicit task must be dispatchable");
+  }
+  if (taskRequiresApproval({ action_type: "search_emails", input_data: {} })) {
+    throw new Error("read-only task must not require approval");
+  }
 });
 
 Deno.test("PE08 sensitive action mapping does not authorize the action", () => {

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { setEmailCaseLinks } from "@/lib/email-case-links";
 import { demoCases, type DemoCase } from "@/lib/demo-data";
 import { formatRelativeTime } from "@/lib/utils";
 import { isDemoId } from "@/components/dashboard/action-feedback";
@@ -14,9 +15,11 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { ErrorState, LoadingState } from "@/components/ui/states";
 import { CaseStatusBadge, PriorityBadge, statusLabels, priorityLabels } from "@/components/cases/status-badge";
+import type { CaseStatus, PriorityLevel } from "@/types/database";
 import { ArrowUpRight, LayoutGrid, List, Plus, Search, SlidersHorizontal } from "lucide-react";
 
-const kanbanColumns = ["new", "evaluating", "waiting_approval", "in_progress", "delegated", "waiting_customer", "follow_up", "resolved"] as const;
+const kanbanColumns = Object.keys(statusLabels) as CaseStatus[];
+const priorityOrder: Record<PriorityLevel, number> = { critical: 5, urgent: 4, high: 3, normal: 2, low: 1 };
 type CaseRow = DemoCase & {
   contacts?: { name: string | null; company: string | null } | Array<{ name: string | null; company: string | null }> | null;
   departments?: { name: string | null } | Array<{ name: string | null }> | null;
@@ -53,7 +56,7 @@ export default function CasesPage() {
   
   useEffect(() => { 
     (async () => { 
-      const { data, error } = await createClient().from("cases").select("id,case_number,title,description,status,priority,updated_at,created_at,requires_approval,requires_human,contacts(name,company),departments(name)").order("updated_at", { ascending: false }).limit(100);
+      const { data, error } = await createClient().from("cases").select("id,case_number,title,description,status,priority,updated_at,created_at,requires_approval,requires_human,contacts(name,company),departments(name)").order("updated_at", { ascending: false });
       setLoadError(Boolean(error));
       if (data) setCases((data as unknown as CaseRow[]).map((item) => {
         const contact = Array.isArray(item.contacts) ? item.contacts[0] : item.contacts;
@@ -91,7 +94,29 @@ export default function CasesPage() {
     })();
   }, [caseDialogOpen]);
   
-  const filtered = useMemo(() => cases.filter((item) => (!search || `${item.title} ${item.case_number} ${item.client} ${item.company}`.toLowerCase().includes(search.toLowerCase())) && (priority === "all" || item.priority === priority) && (status === "all" || item.status === status) && (requiresApproval === "all" || String(item.requires_approval) === requiresApproval) && (requiresHuman === "all" || String(item.requires_human) === requiresHuman)), [cases, search, priority, status, requiresApproval, requiresHuman]);
+  const filtered = useMemo(() => [...cases]
+    .filter((item) => (!search || `${item.title} ${item.case_number} ${item.client} ${item.company}`.toLowerCase().includes(search.toLowerCase())) && (priority === "all" || item.priority === priority) && (status === "all" || item.status === status) && (requiresApproval === "all" || String(item.requires_approval) === requiresApproval) && (requiresHuman === "all" || String(item.requires_human) === requiresHuman))
+    .sort((a, b) => priorityOrder[b.priority] - priorityOrder[a.priority] || new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()), [cases, search, priority, status, requiresApproval, requiresHuman]);
+
+  const [movingCaseId, setMovingCaseId] = useState<string | null>(null);
+
+  async function moveCase(caseId: string, nextStatus: CaseStatus) {
+    const currentCase = cases.find((item) => item.id === caseId);
+    if (!currentCase || currentCase.status === nextStatus) return;
+    setMovingCaseId(caseId);
+    setCases((current) => current.map((item) => item.id === caseId ? { ...item, status: nextStatus, updated_at: new Date().toISOString() } : item));
+    if (!isDemoId(caseId)) {
+      const { error } = await (createClient() as any).from("cases").update({ status: nextStatus }).eq("id", caseId);
+      if (error) {
+        setCases((current) => current.map((item) => item.id === caseId ? currentCase : item));
+        toast.error("No se pudo actualizar el estado del caso.");
+        setMovingCaseId(null);
+        return;
+      }
+    }
+    toast.success(`Caso movido a ${statusLabels[nextStatus]}.`);
+    setMovingCaseId(null);
+  }
   async function createCase(values: CaseFormValues) {
     setSaving(true);
     try {
@@ -126,8 +151,8 @@ export default function CasesPage() {
       }).select("id").single();
       if (error) throw error;
       if (createdCase?.id && values.emailIds.length > 0) {
-        const { error: linkError } = await (client as any).from("emails").update({ case_id: createdCase.id }).in("id", values.emailIds);
-        if (linkError) throw linkError;
+        const emailIds = [...new Set(values.emailIds)];
+        await setEmailCaseLinks(emailIds, createdCase.id);
       }
       setCaseDialogOpen(false); toast.success(values.emailIds.length > 0 ? "Caso creado y correos enlazados." : "Caso creado.");
       const { data } = await createClient().from("cases").select("id,case_number,title,description,status,priority,updated_at,created_at,requires_approval,requires_human").order("updated_at", { ascending: false }).limit(100);
@@ -264,29 +289,28 @@ export default function CasesPage() {
       {filtered.length === 0 && <div className="py-16 text-center text-sm text-muted-foreground">No encontramos casos con esos filtros.</div>}
      
      </Card> : <div className="w-full min-w-0 overflow-x-auto pb-4">
-      <div className="grid min-w-max gap-4 lg:min-w-0 lg:grid-cols-4 xl:grid-cols-8">
-      {kanbanColumns.map((column) => <div key={column} className="min-w-55">
-        <div className="flex items-center justify-between mb-3 px-1">
-          <div className="flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-muted-foreground/40" />
-            <h3 className="text-xs font-semibold">{statusLabels[column]}</h3>
+      <div className="flex min-w-max items-start gap-4">
+      {kanbanColumns.map((column) => {
+        const columnCases = filtered.filter((item) => item.status === column);
+        return <section key={column} className="w-64 shrink-0" onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }} onDrop={(event) => { event.preventDefault(); const caseId = event.dataTransfer.getData("text/plain") || movingCaseId; if (caseId) void moveCase(caseId, column); }}>
+          <div className="mb-3 flex items-center justify-between border-b border-border/70 px-1 pb-2">
+            <div className="flex min-w-0 items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-full bg-foreground/50" /><h3 className="truncate text-xs font-semibold">{statusLabels[column]}</h3></div>
+            <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[10px] font-mono text-muted-foreground">{columnCases.length}</span>
           </div>
-          <span className="text-[10px] font-mono text-muted-foreground">{filtered.filter((item) => item.status === column).length}</span>
-        </div>
-        
-        <div className="space-y-2">
-          {filtered.filter((item) => item.status === column).map((item) => <Link key={item.id} href={`/cases/${item.id}`}>
-            <Card className="hover:border-foreground/30 transition-colors">
-              <CardContent className="p-3">
-                <PriorityBadge priority={item.priority} />
-                <p className="text-xs font-medium mt-3 leading-snug">{item.title}</p>
-                <p className="text-[11px] text-muted-foreground mt-2">#{item.case_number} · {item.company}</p>
-                <div className="mt-3 pt-2 border-t text-[10px] text-muted-foreground">{formatRelativeTime(item.updated_at)}</div>
-              </CardContent>
-            </Card>
-          </Link>)}
-        </div>
-      </div>)}
+          <div className="min-h-32 space-y-2 rounded-lg bg-muted/15 p-2 transition-colors empty:bg-muted/25">
+            {columnCases.map((item) => <div key={item.id} draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", item.id); setMovingCaseId(item.id); }} onDragEnd={() => setMovingCaseId(null)} className={`cursor-grab active:cursor-grabbing ${movingCaseId === item.id ? "opacity-50" : ""}`}>
+              <Card className="group transition-colors hover:border-foreground/30">
+                <CardContent className="p-3">
+                  <div className="flex items-center justify-between gap-2"><PriorityBadge priority={item.priority} /><span className="text-[10px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">Mover</span></div>
+                  <Link href={`/cases/${item.id}`} className="block"><p className="mt-3 text-xs font-medium leading-snug hover:underline">{item.title}</p><p className="mt-2 truncate text-[11px] text-muted-foreground">#{item.case_number} · {item.company}</p></Link>
+                  <div className="mt-3 border-t pt-2 text-[10px] text-muted-foreground">{formatRelativeTime(item.updated_at)}</div>
+                </CardContent>
+              </Card>
+            </div>)}
+            {columnCases.length === 0 && <p className="py-8 text-center text-[11px] text-muted-foreground">Suelta un caso aquí</p>}
+          </div>
+        </section>;
+      })}
       </div>
     </div>}
     </div>

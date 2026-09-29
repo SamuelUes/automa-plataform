@@ -32,14 +32,33 @@ Deno.test("context broker exposes exactly the approved operations", () => {
     "search_messages",
     "list_email_drafts",
     "get_case_context",
+    "search_cases",
     "list_case_delegations",
     "list_case_followups",
     "get_related_activity",
+    "get_user_profile",
+    "get_department_overview",
+    "get_briefing",
+    "get_case_bundle",
+    "search_contacts",
+    "list_calendar_events",
+    "list_pending_work",
+    "list_documents",
+    "get_document",
+    "get_orchestration_status",
   ];
 
   if (JSON.stringify(contextBrokerOperations) !== JSON.stringify(expected)) {
     throw new Error("context broker operation catalog changed");
   }
+});
+
+Deno.test("scoped v3 operations require user_id while legacy operations keep it optional", () => {
+  const base = { organization_id: organizationId, conversation_id: conversationId, request_id: requestId };
+  if (parseContextBrokerRequest({ ...base, operation: "get_briefing", parameters: {} }).success) throw new Error("get_briefing without user_id must fail");
+  if (!parseContextBrokerRequest({ ...base, user_id: requestId, operation: "get_briefing", parameters: { scope: "me" } }).success) throw new Error("get_briefing with user_id must pass");
+  if (!parseContextBrokerRequest({ ...base, operation: "search_messages", parameters: {} }).success) throw new Error("legacy operation must not require user_id");
+  if (parseContextBrokerRequest({ ...base, user_id: requestId, operation: "get_case_bundle", parameters: {} }).success) throw new Error("get_case_bundle requires case_id");
 });
 
 Deno.test("parseContextBrokerRequest rejects arbitrary SQL, columns, and unknown operations", () => {
@@ -98,6 +117,7 @@ Deno.test("contextBrokerRequestSchema rejects unknown top-level keys", () => {
 });
 
 Deno.test("normalizeLimit clamps requested limits to the broker maximum", () => {
-  if (normalizeLimit(0, 40) !== 1) throw new Error("minimum limit failed");
+  if (normalizeLimit(-5, 40) !== 1) throw new Error("minimum limit failed");
+  if (normalizeLimit(0, 40) !== 20) throw new Error("zero limit must fall back to the default");
   if (normalizeLimit(1000, 40) !== 40) throw new Error("maximum limit failed");
 });

@@ -13,12 +13,13 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { CurrentUserProvider } from "@/components/providers/current-user-context";
 import { Logo } from "@/components/brand/logo";
 import { canAccessPath } from "@/lib/permissions";
-import { Bot, BriefcaseBusiness, CalendarDays, ChevronRight, CircleHelp, Inbox, Layers, LayoutDashboard, LogOut, Menu, Moon, PanelLeft, Settings, Sun, Workflow } from "lucide-react";
+import { Bot, BriefcaseBusiness, CalendarDays, ChevronRight, CircleHelp, Inbox, Layers, LayoutDashboard, LogOut, Menu, Moon, PanelLeft, Settings, Sun, UserRound, Workflow } from "lucide-react";
 import { useTheme } from "next-themes";
 
 const mainNav = [
   { href: "/dashboard", label: "Inicio", icon: LayoutDashboard },
   { href: "/cases", label: "Casos", icon: BriefcaseBusiness },
+  { href: "/contacts", label: "Clientes", icon: UserRound },
   { href: "/emails", label: "Correos", icon: Inbox },
   { href: "/calendar", label: "Calendario", icon: CalendarDays },
 ];
@@ -184,7 +185,23 @@ export function AppShell({
           </header>
 
           <main className="min-w-0 flex-1 overflow-auto">
-            <div className="mx-auto max-w-360 px-3 py-5 sm:px-7 sm:py-7 lg:px-10">{children}</div>
+            <div className="mx-auto flex min-h-full max-w-360 flex-col px-3 py-5 sm:px-7 sm:py-7 lg:px-10">
+              <div className="min-w-0 flex-1">{children}</div>
+              <footer className="mt-12 border-t border-border/70 pt-5 pb-1">
+                <div className="flex flex-col gap-3 text-[11px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-foreground/75">Prologistica AI</span>
+                    <span aria-hidden="true" className="text-border">·</span>
+                    <span>Operado por ImpulsaTEC</span>
+                    <span className="hidden font-mono text-[10px] text-muted-foreground/65 sm:inline">v0.1</span>
+                  </div>
+                  <nav aria-label="Enlaces legales" className="flex items-center gap-4">
+                    <Link href="/privacy" className="transition-colors hover:text-foreground">Privacidad</Link>
+                    <Link href="/terms" className="transition-colors hover:text-foreground">Condiciones de servicio</Link>
+                  </nav>
+                </div>
+              </footer>
+            </div>
           </main>
         </div>
         <SheetContent side="left" className="w-[min(17rem,calc(100vw-1rem))] bg-sidebar p-3">

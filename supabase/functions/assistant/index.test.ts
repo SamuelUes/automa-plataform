@@ -1,5 +1,7 @@
 import { buildAssistantEnvelope } from "./index.ts";
 
+declare const Deno: { test(name: string, fn: () => void | Promise<void>): void };
+
 const organizationId = "00000000-0000-4000-8000-000000000001";
 const conversationId = "00000000-0000-4000-8000-000000000002";
 const caseId = "00000000-0000-4000-8000-000000000003";
@@ -9,7 +11,9 @@ const timerId = "00000000-0000-4000-8000-000000000006";
 const deadline = "2026-09-15T12:02:00.000Z";
 const lastActivityAt = "2026-09-15T12:00:00.000Z";
 
-Deno.test("buildAssistantEnvelope includes the PE08 context request and activity timer", () => {
+const activity = { timer_id: timerId, generation: 3, deadline, last_activity_at: lastActivityAt };
+
+Deno.test("buildAssistantEnvelope includes the v3 context request and activity timer", () => {
   const envelope = buildAssistantEnvelope({
     content: "Busca el último correo del caso",
     organizationId,
@@ -17,12 +21,7 @@ Deno.test("buildAssistantEnvelope includes the PE08 context request and activity
     conversationId,
     caseId,
     requestId,
-    activity: {
-      timer_id: timerId,
-      generation: 3,
-      deadline,
-      last_activity_at: lastActivityAt,
-    },
+    activity,
   });
 
   if (envelope.workflow_code !== "PE08") throw new Error("wrong workflow");
@@ -32,26 +31,57 @@ Deno.test("buildAssistantEnvelope includes the PE08 context request and activity
   if (envelope.conversation_id !== conversationId) throw new Error("conversation was not propagated");
   if (envelope.case_id !== caseId) throw new Error("case was not propagated");
 
-  const contextRequest = envelope.input_data.context_request;
-  if (envelope.input_data.context_contract_version !== "conversation-context.v2") {
+  if (envelope.input_data.context_contract_version !== "conversation-context.v3") {
     throw new Error("wrong context contract version");
   }
-  if (contextRequest.operation !== "get_context_snapshot") {
-    throw new Error("wrong context operation");
-  }
-  if (contextRequest.organization_id !== organizationId) {
-    throw new Error("context organization was not propagated");
-  }
-  if (contextRequest.conversation_id !== conversationId) {
-    throw new Error("context conversation was not propagated");
-  }
+  if (envelope.input_data.turn_kind !== "user_message") throw new Error("wrong turn kind");
+  if (envelope.input_data.form_submission !== null) throw new Error("prose must not parse as a form");
+
+  const contextRequest = envelope.input_data.context_request;
+  if (contextRequest.operation !== "get_context_snapshot") throw new Error("wrong context operation");
+  if (contextRequest.organization_id !== organizationId) throw new Error("context organization was not propagated");
+  if (contextRequest.conversation_id !== conversationId) throw new Error("context conversation was not propagated");
   if (contextRequest.case_id !== caseId) throw new Error("context case was not propagated");
   if (contextRequest.request_id !== requestId) throw new Error("context request was not propagated");
+  if (contextRequest.user_id !== userId) throw new Error("context user was not propagated");
+  if (contextRequest.parameters.query_text !== "Busca el último correo del caso") throw new Error("query text missing");
 
   if (envelope.input_data.inactivity_timer_id !== timerId) throw new Error("timer was not preserved");
   if (envelope.input_data.inactivity_generation !== 3) throw new Error("generation was not preserved");
   if (envelope.input_data.inactivity_deadline_at !== deadline) throw new Error("deadline was not preserved");
-  if (envelope.input_data.last_activity_at !== lastActivityAt) {
-    throw new Error("last activity timestamp was not preserved");
-  }
+  if (envelope.input_data.last_activity_at !== lastActivityAt) throw new Error("last activity timestamp was not preserved");
+});
+
+Deno.test("form submissions are detected deterministically", () => {
+  const content = JSON.stringify({ type: "assistant_form_submission", decision: "confirm", action: "send_email", input_data: { plan_id: "assistant:r", task_id: "t", confirmation_challenge: "c" } });
+  const envelope = buildAssistantEnvelope({ content, organizationId, userId, conversationId, requestId, activity });
+  if (envelope.input_data.turn_kind !== "form_submission") throw new Error("form submission not detected");
+  if (envelope.input_data.form_submission.decision !== "confirm") throw new Error("form payload lost");
+});
+
+Deno.test("attached document analysis plus new document intent is marked as compound", () => {
+  const envelope = buildAssistantEnvelope({
+    content: "Ahora analizame este documento y dame el analisis y en un documento nuevo",
+    organizationId,
+    userId,
+    conversationId,
+    requestId,
+    activity,
+    analysisIds: ["00000000-0000-4000-8000-000000000007"],
+    analysisFiles: [{ id: "00000000-0000-4000-8000-000000000007", name: "brief.pdf" }],
+  });
+  if (envelope.input_data.intent_hint?.create_document_after_analysis !== true) throw new Error("compound document intent was not detected");
+});
+
+Deno.test("document analysis without a new-document request is not marked as compound", () => {
+  const envelope = buildAssistantEnvelope({
+    content: "Analiza este documento y resume sus puntos principales",
+    organizationId,
+    userId,
+    conversationId,
+    requestId,
+    activity,
+    analysisIds: ["00000000-0000-4000-8000-000000000007"],
+  });
+  if (envelope.input_data.intent_hint?.create_document_after_analysis !== false) throw new Error("analysis-only intent should remain analysis-only");
 });

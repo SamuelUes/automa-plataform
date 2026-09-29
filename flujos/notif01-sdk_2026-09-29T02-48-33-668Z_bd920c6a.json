@@ -1,0 +1,665 @@
+{
+  "id": "kc4kHlRilihSItXG",
+  "name": "NOTIF01 · Avisos automáticos determinísticos",
+  "active": false,
+  "nodes": [
+    {
+      "id": "731bc973-4975-4278-a14a-2ca88198e1e4",
+      "name": "NOTIF01 · Cada 45 minutos",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 45
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "17b32353-c073-4af8-91d1-ac2c191a7a08",
+      "name": "Supabase · Organizaciones activas",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "organizations",
+        "returnAll": true,
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "is_active",
+              "condition": "eq",
+              "keyValue": "true"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "yeaLzMdZMmoTErwP",
+          "name": "Supabase account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "d9af6ce6-4e96-46a4-bab1-71b72535aeb5",
+      "name": "Supabase · Usuarios activos",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "users",
+        "returnAll": true,
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "is_active",
+              "condition": "eq",
+              "keyValue": "true"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "yeaLzMdZMmoTErwP",
+          "name": "Supabase account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "029bf39c-7e01-40b8-bcfc-4fd149c32299",
+      "name": "Supabase · Clientes",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "contacts",
+        "returnAll": true,
+        "filterType": "none"
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "yeaLzMdZMmoTErwP",
+          "name": "Supabase account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "7836dcaf-5c80-4501-b4f6-2f724825f7ce",
+      "name": "Supabase · Casos",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "cases",
+        "returnAll": true,
+        "filterType": "none"
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "yeaLzMdZMmoTErwP",
+          "name": "Supabase account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "1e8eb613-d577-44e0-8569-659d6e3b0dce",
+      "name": "Supabase · Análisis de casos",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "evaluations",
+        "returnAll": true,
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "evaluation_type",
+              "condition": "eq",
+              "keyValue": "case_analysis"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "yeaLzMdZMmoTErwP",
+          "name": "Supabase account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "ea5c43ab-410e-4ab1-af7a-f1ab8a92dcb7",
+      "name": "Supabase · Correos urgentes",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "emails",
+        "returnAll": true,
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "direction",
+              "condition": "eq",
+              "keyValue": "inbound"
+            },
+            {
+              "keyName": "evaluation",
+              "condition": "eq",
+              "keyValue": "urgent"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "yeaLzMdZMmoTErwP",
+          "name": "Supabase account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "61866494-a0a9-4eeb-b8f1-cb8225264aeb",
+      "name": "Supabase · Correos críticos",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1680,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "emails",
+        "returnAll": true,
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "direction",
+              "condition": "eq",
+              "keyValue": "inbound"
+            },
+            {
+              "keyName": "evaluation",
+              "condition": "eq",
+              "keyValue": "critical"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "yeaLzMdZMmoTErwP",
+          "name": "Supabase account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "42a35797-8c34-49ba-8197-609736713ae1",
+      "name": "Lógica · Determinar fecha mínima de respuesta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const urgent = [...$items('Supabase · Correos urgentes'), ...$items('Supabase · Correos críticos')].map((item) => item.json);\nconst dates = urgent.map((email) => Date.parse(email.received_at || email.created_at)).filter((value) => Number.isFinite(value));\nreturn [{ json: { since: dates.length ? new Date(Math.min(...dates)).toISOString() : new Date().toISOString() } }];"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "38e2d90b-cf8c-4f95-8dca-a8c0f2e4b988",
+      "name": "Supabase · Respuestas enviadas",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2160,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "emails",
+        "returnAll": true,
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "direction",
+              "condition": "eq",
+              "keyValue": "outbound"
+            },
+            {
+              "keyName": "sent_at",
+              "condition": "gte",
+              "keyValue": "={{ $('Lógica · Determinar fecha mínima de respuesta').first().json.since }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "yeaLzMdZMmoTErwP",
+          "name": "Supabase account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "9accf7ae-b6f4-4160-bcf6-62b7e3352652",
+      "name": "Supabase · Propiedad de buzones",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2400,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "email_connections",
+        "returnAll": true,
+        "filterType": "none"
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "yeaLzMdZMmoTErwP",
+          "name": "Supabase account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "9cb2fdca-f30c-4d3f-a406-fcf75b20e1dc",
+      "name": "Supabase · Calendarios",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2640,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "calendars",
+        "returnAll": true,
+        "filterType": "none"
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "yeaLzMdZMmoTErwP",
+          "name": "Supabase account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "01652048-1c61-42a4-a81c-565fa5bd829c",
+      "name": "Supabase · Eventos próximos",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2880,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "calendar_events",
+        "returnAll": true,
+        "filterType": "manual",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "confirmed"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "yeaLzMdZMmoTErwP",
+          "name": "Supabase account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "54f7cbac-2f53-468b-b54a-b38e2f385f8c",
+      "name": "Supabase · Avisos ya enviados",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        3120,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "getAll",
+        "tableId": "notifications",
+        "returnAll": true,
+        "filterType": "string",
+        "filterString": "notification_type=in.(missing_client_data,missing_case_data,upcoming_calendar_event,urgent_email_unanswered)"
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "yeaLzMdZMmoTErwP",
+          "name": "Supabase account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "a7a95aba-3617-4a70-a222-b1be7d318a64",
+      "name": "Lógica · Evaluar reglas y deduplicar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3360,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const rows = (name) => $items(name).map((item) => item.json);\nconst organizations = rows('Supabase · Organizaciones activas');\nconst users = rows('Supabase · Usuarios activos');\nconst contacts = rows('Supabase · Clientes');\nconst cases = rows('Supabase · Casos');\nconst evaluations = rows('Supabase · Análisis de casos');\nconst urgentEmails = [...rows('Supabase · Correos urgentes'), ...rows('Supabase · Correos críticos')];\nconst outboundEmails = rows('Supabase · Respuestas enviadas');\nconst emailConnections = rows('Supabase · Propiedad de buzones');\nconst calendars = rows('Supabase · Calendarios');\nconst events = rows('Supabase · Eventos próximos');\nconst existingNotifications = rows('Supabase · Avisos ya enviados');\nconst activeOrganizations = new Set(organizations.filter((org) => org.is_active).map((org) => org.id));\nconst activeUsers = users.filter((user) => user.is_active && activeOrganizations.has(user.organization_id));\nconst userById = new Map(activeUsers.map((user) => [user.id, user]));\nconst caseById = new Map(cases.map((record) => [record.id, record]));\nconst connectionById = new Map(emailConnections.map((connection) => [connection.id, connection]));\nconst calendarById = new Map(calendars.map((calendar) => [calendar.id, calendar]));\nconst analyzedCases = new Set(evaluations.filter((evaluation) => evaluation.evaluation_type === 'case_analysis').map((evaluation) => evaluation.case_id));\nconst previousKeys = new Set(existingNotifications.map((notification) => notification.dedupe_key).filter(Boolean));\nconst latestReplyByThread = new Map();\nfor (const email of outboundEmails) {\n  if (!email.thread_id) continue;\n  const sentAt = Date.parse(email.sent_at || email.created_at);\n  if (!Number.isFinite(sentAt)) continue;\n  latestReplyByThread.set(email.thread_id, Math.max(latestReplyByThread.get(email.thread_id) || 0, sentAt));\n}\nconst activeCases = cases.filter((record) => activeOrganizations.has(record.organization_id) && !['resolved', 'closed', 'cancelled'].includes(record.status));\nconst candidates = new Map();\nfunction departmentRecipients(organizationId, departmentId) {\n  return departmentId ? activeUsers.filter((user) => user.organization_id === organizationId && user.department_id === departmentId) : [];\n}\nfunction caseRecipients(record) {\n  const recipients = new Map();\n  if (record.assigned_to) {\n    const assigned = userById.get(record.assigned_to);\n    if (assigned && assigned.organization_id === record.organization_id) recipients.set(assigned.id, record.department_id || assigned.department_id || null);\n  }\n  for (const user of departmentRecipients(record.organization_id, record.department_id)) recipients.set(user.id, record.department_id);\n  return recipients;\n}\nfunction put(record, recipient, type, rule, title, body, entityType, entityId, departmentId, href) {\n  const dedupeKey = rule + ':' + entityId + ':' + recipient.id;\n  if (previousKeys.has(dedupeKey) || candidates.has(dedupeKey)) return;\n  candidates.set(dedupeKey, {\n    organization_id: record.organization_id,\n    user_id: recipient.id,\n    department_id: departmentId || recipient.department_id || null,\n    notification_type: type,\n    title,\n    body,\n    entity_type: entityType,\n    entity_id: entityId,\n    metadata: { rule, href },\n    dedupe_key: dedupeKey,\n  });\n}\nfor (const contact of contacts) {\n  if (!activeOrganizations.has(contact.organization_id)) continue;\n  const linkedCases = activeCases.filter((record) => record.organization_id === contact.organization_id && record.contact_id === contact.id);\n  const recipients = new Map();\n  for (const record of linkedCases) for (const [userId, departmentId] of caseRecipients(record)) recipients.set(userId, { id: userId, department_id: departmentId });\n  if (!recipients.size) continue;\n  const label = contact.name || contact.email || contact.company || 'Cliente';\n  const missing = [];\n  if (!String(contact.physical_address || '').trim()) missing.push(['physical_address', 'dirección física']);\n  if (!String(contact.name || '').trim()) missing.push(['name', 'nombre']);\n  if (!String(contact.email || '').trim() && !String(contact.phone || '').trim()) missing.push(['contact_method', 'correo o teléfono']);\n  for (const [field, fieldLabel] of missing) {\n    for (const recipient of recipients.values()) put(contact, recipient, 'missing_client_data', 'client_missing_' + field, 'Información pendiente del cliente', label + ': falta ' + fieldLabel + '.', 'contact', contact.id, recipient.department_id, '/contacts');\n  }\n}\nfor (const record of activeCases) {\n  const recipients = caseRecipients(record);\n  if (!recipients.size) continue;\n  const metadata = record.metadata && typeof record.metadata === 'object' ? record.metadata : {};\n  const amount = ['amount', 'monto', 'deal_amount', 'total', 'value'].map((key) => metadata[key]).find((value) => value !== null && value !== undefined && String(value).trim() !== '');\n  if (metadata.requires_amount === true && amount === undefined) {\n    for (const [userId, departmentId] of recipients) put(record, { id: userId }, 'missing_case_data', 'case_missing_amount', 'Falta un monto requerido', 'Caso #' + record.case_number + ': registra el monto requerido.', 'case', record.id, departmentId, '/cases/' + record.id);\n  }\n  if (!analyzedCases.has(record.id)) {\n    for (const [userId, departmentId] of recipients) put(record, { id: userId }, 'missing_case_data', 'case_missing_analysis', 'Caso sin análisis', 'Caso #' + record.case_number + ': aún no tiene análisis registrado.', 'case', record.id, departmentId, '/cases/' + record.id);\n  }\n}\nfor (const email of urgentEmails) {\n  if (!activeOrganizations.has(email.organization_id) || email.direction !== 'inbound') continue;\n  const receivedAt = Date.parse(email.received_at || email.created_at);\n  if (!Number.isFinite(receivedAt)) continue;\n  const latestReply = email.thread_id ? latestReplyByThread.get(email.thread_id) || 0 : 0;\n  if (latestReply > receivedAt) continue;\n  const recipients = new Map();\n  const linkedCase = email.case_id ? caseById.get(email.case_id) : null;\n  if (linkedCase && linkedCase.organization_id === email.organization_id) {\n    for (const [userId, departmentId] of caseRecipients(linkedCase)) recipients.set(userId, departmentId);\n  }\n  if (email.department_id) for (const user of departmentRecipients(email.organization_id, email.department_id)) recipients.set(user.id, email.department_id);\n  const connection = email.email_connection_id ? connectionById.get(email.email_connection_id) : null;\n  if (connection?.owner_type === 'personal' && connection.user_id) {\n    const owner = userById.get(connection.user_id);\n    if (owner && owner.organization_id === email.organization_id) recipients.set(owner.id, owner.department_id || null);\n  }\n  if (connection?.owner_type === 'department' && connection.department_id) {\n    for (const user of departmentRecipients(email.organization_id, connection.department_id)) recipients.set(user.id, connection.department_id);\n  }\n  const subject = String(email.subject || '').trim() || 'Correo urgente';\n  for (const [userId, departmentId] of recipients) put(email, { id: userId }, 'urgent_email_unanswered', 'urgent_email_unanswered', 'Correo urgente sin respuesta', subject, 'email', email.id, departmentId, '/emails');\n}\nconst now = Date.now();\nconst horizon = now + 24 * 60 * 60 * 1000;\nfor (const event of events) {\n  if (!activeOrganizations.has(event.organization_id) || event.status !== 'confirmed') continue;\n  const startsAt = Date.parse(event.start_at);\n  if (!Number.isFinite(startsAt) || startsAt < now || startsAt > horizon) continue;\n  const recipients = new Map();\n  const calendar = calendarById.get(event.calendar_id);\n  if (calendar?.calendar_type === 'personal' && calendar.user_id) {\n    const owner = userById.get(calendar.user_id);\n    if (owner && owner.organization_id === event.organization_id) recipients.set(owner.id, owner.department_id || null);\n  } else if (calendar?.calendar_type === 'department' && calendar.department_id) {\n    for (const user of departmentRecipients(event.organization_id, calendar.department_id)) recipients.set(user.id, calendar.department_id);\n  } else {\n    for (const user of activeUsers.filter((candidate) => candidate.organization_id === event.organization_id)) recipients.set(user.id, user.department_id || null);\n  }\n  const linkedCase = event.case_id ? caseById.get(event.case_id) : null;\n  if (linkedCase && linkedCase.organization_id === event.organization_id) {\n    for (const [userId, departmentId] of caseRecipients(linkedCase)) recipients.set(userId, departmentId);\n  }\n  const title = String(event.title || '').trim() || 'Evento próximo';\n  const body = title + ' · ' + new Date(startsAt).toISOString();\n  for (const [userId, departmentId] of recipients) put(event, { id: userId }, 'upcoming_calendar_event', 'upcoming_calendar_event', 'Evento próximo', body, 'calendar_event', event.id, departmentId, '/calendar');\n}\nreturn [...candidates.values()].map((notification) => ({ json: notification }));"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "7a1289db-81e7-46ba-9a02-44d1667e5a36",
+      "name": "Supabase · Crear avisos individuales",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        3600,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "create",
+        "tableId": "notifications",
+        "dataToSend": "autoMapInputData",
+        "inputsToIgnore": ""
+      },
+      "credentials": {
+        "supabaseApi": {
+          "id": "yeaLzMdZMmoTErwP",
+          "name": "Supabase account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "NOTIF01 · Cada 45 minutos": {
+      "main": [
+        [
+          {
+            "node": "Supabase · Organizaciones activas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase · Organizaciones activas": {
+      "main": [
+        [
+          {
+            "node": "Supabase · Usuarios activos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase · Usuarios activos": {
+      "main": [
+        [
+          {
+            "node": "Supabase · Clientes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase · Clientes": {
+      "main": [
+        [
+          {
+            "node": "Supabase · Casos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase · Casos": {
+      "main": [
+        [
+          {
+            "node": "Supabase · Análisis de casos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase · Análisis de casos": {
+      "main": [
+        [
+          {
+            "node": "Supabase · Correos urgentes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase · Correos urgentes": {
+      "main": [
+        [
+          {
+            "node": "Supabase · Correos críticos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase · Correos críticos": {
+      "main": [
+        [
+          {
+            "node": "Lógica · Determinar fecha mínima de respuesta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lógica · Determinar fecha mínima de respuesta": {
+      "main": [
+        [
+          {
+            "node": "Supabase · Respuestas enviadas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase · Respuestas enviadas": {
+      "main": [
+        [
+          {
+            "node": "Supabase · Propiedad de buzones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase · Propiedad de buzones": {
+      "main": [
+        [
+          {
+            "node": "Supabase · Calendarios",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase · Calendarios": {
+      "main": [
+        [
+          {
+            "node": "Supabase · Eventos próximos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase · Eventos próximos": {
+      "main": [
+        [
+          {
+            "node": "Supabase · Avisos ya enviados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase · Avisos ya enviados": {
+      "main": [
+        [
+          {
+            "node": "Lógica · Evaluar reglas y deduplicar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lógica · Evaluar reglas y deduplicar": {
+      "main": [
+        [
+          {
+            "node": "Supabase · Crear avisos individuales",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {},
+  "nodeGroups": [
+    {
+      "id": "488828d6-3b7b-475a-b4a1-71b166753a66",
+      "name": "Leer datos operativos",
+      "nodeIds": [
+        "17b32353-c073-4af8-91d1-ac2c191a7a08",
+        "d9af6ce6-4e96-46a4-bab1-71b72535aeb5",
+        "029bf39c-7e01-40b8-bcfc-4fd149c32299",
+        "7836dcaf-5c80-4501-b4f6-2f724825f7ce",
+        "1e8eb613-d577-44e0-8569-659d6e3b0dce",
+        "ea5c43ab-410e-4ab1-af7a-f1ab8a92dcb7",
+        "61866494-a0a9-4eeb-b8f1-cb8225264aeb",
+        "42a35797-8c34-49ba-8197-609736713ae1",
+        "38e2d90b-cf8c-4f95-8dca-a8c0f2e4b988",
+        "9accf7ae-b6f4-4160-bcf6-62b7e3352652",
+        "9cb2fdca-f30c-4d3f-a406-fcf75b20e1dc",
+        "01652048-1c61-42a4-a81c-565fa5bd829c",
+        "54f7cbac-2f53-468b-b54a-b38e2f385f8c"
+      ],
+      "description": "Consulta registros por organización para calcular avisos sin modelos de lenguaje."
+    },
+    {
+      "id": "926d2bcf-58af-4261-93ef-9688039aa69f",
+      "name": "Aplicar reglas e insertar avisos",
+      "nodeIds": [
+        "a7a95aba-3617-4a70-a222-b1be7d318a64",
+        "7a1289db-81e7-46ba-9a02-44d1667e5a36"
+      ],
+      "description": "Evalúa faltantes, agenda y correo; inserta un aviso deduplicado por destinatario."
+    }
+  ]
+}

@@ -17,13 +17,23 @@ import {
   recordAssistantProgress,
   persistPendingIntent,
 } from "../_shared/integration.ts";
-import { triggerWorkflow } from "../_shared/n8n/client.ts";
+import { assistantWebhookPath, triggerWorkflow } from "../_shared/n8n/client.ts";
 import { assertPlanTransition, assertRequestTransition, assertTaskTransition, type PlanStatus, type RequestStatus, type TaskStatus } from "../_shared/runtime-state.ts";
 import {
   mergeContextSnapshot,
   normalizeContextRefs,
   summarizeCallbackOutput,
 } from "../_shared/context-snapshot.ts";
+import { hasCompleteDocumentAnalysis, isAssistantPlanId } from "../_shared/assistant-plan.ts";
+import { assistantRequestIdForDocumentAnalysis } from "../_shared/document-analysis-request.ts";
+import { advancePlan, publicTaskView, type PlanContext } from "../_shared/assistant-orchestration.ts";
+import {
+  acknowledgementToReplace,
+  buildAssistantContentJson,
+  resolveAssistantRequestStatus,
+  shouldInsertAiMessage,
+  turnPhaseOf,
+} from "../_shared/assistant-messages.ts";
 
 const terminalStatuses = ["success", "failed", "cancelled"];
 
@@ -40,7 +50,7 @@ Deno.serve(async (req: Request) => {
 
   try {
     const body = await req.json();
-    const status = ["running", "success", "failed", "cancelled", "waiting"].includes(body.status)
+    let status = ["running", "success", "failed", "cancelled", "waiting"].includes(body.status)
       ? body.status
       : "failed";
 
@@ -114,18 +124,71 @@ Deno.serve(async (req: Request) => {
     }
 
     const outputData = body.output_data && typeof body.output_data === "object" ? body.output_data : {};
-    const errorData = body.error_data && typeof body.error_data === "object" ? body.error_data : {};
+    let errorData = body.error_data && typeof body.error_data === "object" ? body.error_data : {};
     const executionInput = execution.input_data?.input_data && typeof execution.input_data.input_data === "object"
       ? execution.input_data.input_data as Record<string, unknown>
       : {};
     const nestedPayload = executionInput.payload && typeof executionInput.payload === "object"
       ? executionInput.payload as Record<string, unknown>
       : {};
+    const taskContract = executionInput.task_contract && typeof executionInput.task_contract === "object"
+      ? executionInput.task_contract as Record<string, unknown>
+      : {};
     const creationId = typeof executionInput.creation_id === "string"
       ? executionInput.creation_id
       : typeof nestedPayload.creation_id === "string"
         ? nestedPayload.creation_id
         : null;
+    if (body.workflow_code === "DOC_ANALYSIS01") {
+      const rawIds = Array.isArray(outputData.analysis_ids) ? outputData.analysis_ids : executionInput.analysis_ids;
+      const analysisIds = Array.isArray(rawIds) ? [...new Set(rawIds.filter((id: unknown): id is string => typeof id === "string"))] : [];
+      const analysis = outputData.analysis && typeof outputData.analysis === "object" && !Array.isArray(outputData.analysis) ? outputData.analysis as Record<string, unknown> : {};
+      const result = outputData.result && typeof outputData.result === "object" && !Array.isArray(outputData.result) ? outputData.result as Record<string, unknown> : {};
+      const rawFiles = [outputData.source_analyses, outputData.analyses, analysis.analyses, result.analyses].find(Array.isArray);
+      const files = Array.isArray(rawFiles) ? rawFiles.filter((file: unknown): file is Record<string, unknown> => Boolean(file && typeof file === "object" && !Array.isArray(file))) : [];
+      const fileForId = (id: string) => files.find((file) => file.id === id) || (analysisIds.length === 1 ? files[0] : undefined);
+      const hasAllAnalyses = hasCompleteDocumentAnalysis(analysisIds, files);
+      if (status === "success" && !hasAllAnalyses) {
+        status = "failed";
+        errorData = { code: "DOCUMENT_ANALYSIS_INCOMPLETE", message: "No se extrajo un análisis completo del archivo." };
+        outputData.response = "No se pudo analizar el archivo con fiabilidad; no se creó un documento.";
+        outputData.progress_status = "failed";
+        outputData.progress_label = "No se pudo completar el análisis del documento.";
+      }
+      const requestIdCandidate = typeof taskContract.request_id === "string"
+        ? taskContract.request_id
+        : typeof execution.input_data?.request_id === "string"
+          ? execution.input_data.request_id
+          : typeof body.request_id === "string" ? body.request_id : null;
+      let assistantRequestId: string | null = null;
+      if (isUuid(requestIdCandidate)) {
+        const { data: assistantRequest, error: assistantRequestError } = await admin.from("assistant_requests")
+          .select("request_id")
+          .eq("organization_id", body.organization_id)
+          .eq("request_id", requestIdCandidate)
+          .maybeSingle();
+        if (assistantRequestError) throw assistantRequestError;
+        assistantRequestId = assistantRequestIdForDocumentAnalysis(requestIdCandidate, assistantRequest);
+      }
+      const now = new Date().toISOString();
+      for (const analysisId of analysisIds) {
+        const file = fileForId(analysisId);
+        const completed = status === "success" && hasCompleteDocumentAnalysis([analysisId], file ? [file] : []);
+        const { error: analysisUpdateError } = await admin.from("document_analyses").update({
+          processing_status: completed ? "completed" : "failed",
+          analysis_result: completed ? { name: file?.name || null, mime_type: file?.mime_type || null, analysis: file?.analysis } : {},
+          error_data: completed ? {} : errorData,
+          analysis_request: typeof executionInput.question === "string" ? executionInput.question : null,
+          conversation_id: execution.input_data?.conversation_id || execution.input_data?.input_data?.conversation_id || null,
+          workflow_execution_id: execution.id,
+          parent_workflow_execution_id: execution.parent_workflow_execution_id || null,
+          request_id: assistantRequestId,
+          completed_at: now,
+          updated_at: now,
+        }).eq("organization_id", body.organization_id).eq("id", analysisId);
+        if (analysisUpdateError) throw analysisUpdateError;
+      }
+    }
     if (creationId && ["PE03", "CREATOR01"].includes(body.workflow_code)) {
       const { error: creationError } = await admin.from("creations").update({
         status: status === "success" ? "completed" : status === "failed" ? "failed" : "running",
@@ -205,12 +268,35 @@ Deno.serve(async (req: Request) => {
           : typeof p.connection_id === "string" ? p.connection_id : null;
         const externalId = typeof outputData.external_event_id === "string" ? outputData.external_event_id
           : typeof p.external_event_id === "string" ? p.external_event_id : null;
+        let logicalCalendarId: string | null = null;
+        if (connectionId) {
+          const { data: connection } = await admin.from("calendar_connections")
+            .select("owner_type,user_id,department_id")
+            .eq("id", connectionId).eq("organization_id", body.organization_id).maybeSingle();
+          if (connection) {
+            let calendarQuery = admin.from("calendars").select("id")
+              .eq("organization_id", body.organization_id)
+              .eq("calendar_type", connection.owner_type === "department" ? "department" : "personal");
+            calendarQuery = connection.owner_type === "department"
+              ? calendarQuery.eq("department_id", connection.department_id)
+              : calendarQuery.eq("user_id", connection.user_id);
+            const { data: calendar } = await calendarQuery.maybeSingle();
+            logicalCalendarId = calendar?.id || null;
+          }
+        }
         if (connectionId && externalId && calAction?.action_type === "cancel_meeting") {
-          await admin.from("calendar_events").update({ status: "cancelled" })
-            .eq("connection_id", connectionId).eq("external_event_id", externalId);
+          const { data: cancelledEvent } = await admin.from("calendar_events").update({ status: "cancelled" })
+            .eq("connection_id", connectionId).eq("external_event_id", externalId)
+            .select("id").maybeSingle();
+          if (cancelledEvent?.id) {
+            await admin.from("calendar_event_projections").update({ status: "cancelled", last_synced_at: new Date().toISOString() })
+              .eq("calendar_event_id", cancelledEvent.id).eq("connection_id", connectionId);
+          }
         } else if (connectionId && externalId && typeof p.start_at === "string" && typeof p.end_at === "string") {
           await admin.from("calendar_events").upsert({
             organization_id: body.organization_id,
+            calendar_id: logicalCalendarId,
+            event_type: "manual",
             connection_id: connectionId,
             external_event_id: externalId,
             external_calendar_id: typeof p.external_calendar_id === "string" ? p.external_calendar_id : null,
@@ -235,6 +321,32 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    if (body.workflow_code === "CAL01" && typeof body.projection_id === "string") {
+      const projectionStatus = status === "success" ? "active" : status === "cancelled" ? "cancelled" : "failed";
+      const projectionUpdate = {
+        status: projectionStatus,
+        ...(typeof outputData.external_event_id === "string" ? { external_event_id: outputData.external_event_id } : {}),
+        ...(typeof outputData.external_calendar_id === "string" ? { external_calendar_id: outputData.external_calendar_id } : {}),
+        last_synced_at: new Date().toISOString(),
+        last_error: status === "success" ? null : errorData,
+      };
+      const { data: projection, error: projectionError } = await admin.from("calendar_event_projections")
+        .update(projectionUpdate)
+        .eq("id", body.projection_id)
+        .eq("organization_id", body.organization_id)
+        .select("calendar_event_id,connection_id,external_event_id,external_calendar_id")
+        .maybeSingle();
+      if (projectionError) throw projectionError;
+      if (projection && status === "success" && projection.external_event_id) {
+        await admin.from("calendar_events").update({
+          connection_id: projection.connection_id,
+          external_event_id: projection.external_event_id,
+          external_calendar_id: projection.external_calendar_id,
+          meeting_url: typeof outputData.meeting_url === "string" ? outputData.meeting_url : null,
+        }).eq("id", projection.calendar_event_id).eq("organization_id", body.organization_id);
+      }
+    }
+
     let responseContent = typeof outputData.response === "string" ? outputData.response : null;
     const conversationId = execution.input_data?.conversation_id || execution.input_data?.input_data?.conversation_id || body.conversation_id || null;
     const requestId = execution.input_data?.request_id || execution.input_data?.input_data?.request_id || body.request_id || null;
@@ -245,14 +357,14 @@ Deno.serve(async (req: Request) => {
     const inputContent = typeof (inputData.content || inputPayload.content) === "string" ? String(inputData.content || inputPayload.content) : null;
     const requestDecision = outputData.decision && typeof outputData.decision === "object" ? outputData.decision as Record<string, unknown> : null;
     if (requestId && body.workflow_code === "PE08") {
-      const requestStatus: RequestStatus = status === "success" ? "completed" : status === "cancelled" ? "cancelled" : status === "failed" ? "failed" : "executing";
+      const requestStatus = resolveAssistantRequestStatus(status, outputData);
       const { data: currentRequest, error: currentRequestError } = await admin.from("assistant_requests").select("status").eq("request_id", requestId).eq("organization_id", body.organization_id).maybeSingle();
       if (currentRequestError) throw currentRequestError;
       if (currentRequest?.status) assertRequestTransition(currentRequest.status as RequestStatus, requestStatus);
       await admin.from("assistant_requests").update({
         status: requestStatus,
         intent_kind: typeof outputData.intent_kind === "string" ? outputData.intent_kind : null,
-        route: typeof requestDecision?.route === "string" ? requestDecision.route : null,
+        route: typeof outputData.route === "string" ? outputData.route : typeof requestDecision?.route === "string" ? requestDecision.route : null,
         plan_id: typeof outputData.plan_id === "string" ? outputData.plan_id : typeof outputData.orchestration_plan?.plan_id === "string" ? outputData.orchestration_plan.plan_id : null,
         error_data: errorData,
         completed_at: ["completed", "failed", "cancelled"].includes(requestStatus) ? new Date().toISOString() : null,
@@ -288,13 +400,19 @@ Deno.serve(async (req: Request) => {
       });
     }
     if (conversationId && requestId) {
+      const planAcknowledgement = outputData.turn_phase === "ack" || outputData.request_status === "executing";
+      const planTaskExecution = isAssistantPlanId(execution.input_data?.plan_id)
+        && typeof execution.input_data?.task_id === "string";
+      const stillRunningPlan = planAcknowledgement || (planTaskExecution && status === "success");
       const progressStatus = typeof outputData.progress_status === "string"
         ? outputData.progress_status
         : status === "failed"
           ? "failed"
-          : status === "success"
-            ? "completed"
-            : "workflow_running";
+          : stillRunningPlan
+            ? "workflow_running"
+            : status === "success"
+              ? "completed"
+              : "workflow_running";
       await recordAssistantProgress(admin, {
         organization_id: body.organization_id,
         conversation_id: conversationId,
@@ -302,13 +420,16 @@ Deno.serve(async (req: Request) => {
         workflow_execution_id: execution.id,
         source_channel: sourceChannel,
         status: progressStatus,
-        label: typeof outputData.progress_label === "string" ? outputData.progress_label : undefined,
-        progress_order: typeof outputData.progress_order === "number" ? outputData.progress_order : 50,
+        label: typeof outputData.progress_label === "string"
+          ? outputData.progress_label
+          : stillRunningPlan ? "Ejecutando las tareas del plan..." : undefined,
+        progress_order: typeof outputData.progress_order === "number" ? outputData.progress_order : stillRunningPlan ? 40 : 50,
         metadata: { workflow_code: body.workflow_code, output_data: outputData },
       });
     }
     const orchestrationTaskId = typeof execution.input_data?.task_id === "string" ? execution.input_data.task_id : null;
     const orchestrationPlanId = typeof execution.input_data?.plan_id === "string" ? execution.input_data.plan_id : null;
+    const isAssistantPlan = isAssistantPlanId(orchestrationPlanId);
     if (orchestrationTaskId && orchestrationPlanId && execution.parent_workflow_execution_id) {
       const taskStatus: TaskStatus = status === "success" ? "completed" : status === "cancelled" ? "cancelled" : "failed";
       const { data: currentTask, error: currentTaskError } = await admin.from("assistant_orchestration_tasks").select("status").eq("organization_id", body.organization_id).eq("plan_id", orchestrationPlanId).eq("task_id", orchestrationTaskId).maybeSingle();
@@ -322,7 +443,36 @@ Deno.serve(async (req: Request) => {
         .select("id,depends_on,conversation_id,parent_workflow_execution_id,plan_record_id")
         .maybeSingle();
       if (taskError) throw taskError;
-      if (task && taskStatus === "completed") {
+      if (task && isAssistantPlan) {
+        // Assistant v5 plans advance through the shared dispatcher (domain tasks, confirmations, blocking).
+        const { data: planRecord } = await admin.from("assistant_orchestration_plans").select("id,request_id,created_by,conversation_id,parent_workflow_execution_id,plan_json").eq("id", task.plan_record_id || "").eq("organization_id", body.organization_id).maybeSingle();
+        if (planRecord) {
+          const ctx: PlanContext = {
+            organization_id: body.organization_id,
+            user_id: execution.input_data?.user_id || planRecord.created_by || "",
+            conversation_id: planRecord.conversation_id,
+            case_id: execution.case_id,
+            parent_workflow_execution_id: planRecord.parent_workflow_execution_id || execution.parent_workflow_execution_id,
+            request_id: planRecord.request_id,
+            source_channel: sourceChannel,
+          };
+          const advanced = await advancePlan(admin, ctx, orchestrationPlanId);
+          const planTerminal = ["completed", "partial", "failed", "cancelled"].includes(advanced.outcome);
+          if (planTerminal) {
+            const aggregateKey = `orchestration-plan-complete:${execution.parent_workflow_execution_id}:${orchestrationPlanId}`;
+            const { data: aggregateEvent } = await admin.from("workflow_events").select("id").eq("organization_id", body.organization_id).eq("idempotency_key", aggregateKey).maybeSingle();
+            if (!aggregateEvent) {
+              const { data: parent } = await admin.from("workflow_executions").select("id,workflow_code,input_data").eq("id", execution.parent_workflow_execution_id).maybeSingle();
+              if (parent?.workflow_code === "PE08") {
+                const parentInput = parent.input_data?.input_data && typeof parent.input_data.input_data === "object" ? parent.input_data.input_data as Record<string, unknown> : {};
+                const taskResults = advanced.tasks.map((row) => publicTaskView(row));
+                await admin.from("workflow_events").insert({ organization_id: body.organization_id, workflow_execution_id: execution.parent_workflow_execution_id, event_type: "orchestration.plan_completed", event_data: { plan_id: orchestrationPlanId }, idempotency_key: aggregateKey });
+                await triggerWorkflow({ organization_id: body.organization_id, user_id: parent.input_data?.user_id || null, case_id: execution.case_id, conversation_id: parent.input_data?.conversation_id || null, workflow_code: "PE08", request_id: parent.input_data?.request_id || crypto.randomUUID(), correlation_id: parent.input_data?.correlation_id || parent.input_data?.conversation_id || parent.id, idempotency_key: `${aggregateKey}:pe08`, workflow_execution_id: parent.id, action_type: "orchestration_result", input_data: { ...parentInput, source_channel: sourceChannel, turn_kind: "orchestration_result", content: typeof parentInput.content === "string" ? parentInput.content : "", orchestration_result: { plan_id: orchestrationPlanId, status: advanced.outcome, task_results: taskResults }, analysis_ids: [], analysis_files: [] } }, { path: assistantWebhookPath(sourceChannel) });
+              }
+            }
+          }
+        }
+      } else if (task && taskStatus === "completed") {
         const { data: waitingTasks, error: waitingError } = await admin.from("assistant_orchestration_tasks")
           .select("id,task_id,plan_id,workflow_code,action_type,input_data,depends_on,status,tool_call_id")
           .eq("organization_id", body.organization_id)
@@ -399,7 +549,7 @@ Deno.serve(async (req: Request) => {
             if (parent?.workflow_code === "PE08") {
               const parentInput = parent.input_data?.input_data && typeof parent.input_data.input_data === "object" ? parent.input_data.input_data as Record<string, unknown> : {};
               await admin.from("workflow_events").insert({ organization_id: body.organization_id, workflow_execution_id: execution.parent_workflow_execution_id, event_type: "orchestration.plan_completed", event_data: { plan_id: orchestrationPlanId }, idempotency_key: aggregateKey });
-              await triggerWorkflow({ organization_id: body.organization_id, user_id: parent.input_data?.user_id || null, case_id: execution.case_id, conversation_id: parent.input_data?.conversation_id || null, workflow_code: "PE08", request_id: parent.input_data?.request_id || crypto.randomUUID(), correlation_id: parent.input_data?.correlation_id || parent.input_data?.conversation_id || parent.id, idempotency_key: `${aggregateKey}:pe08`, workflow_execution_id: parent.id, action_type: "orchestration_result", input_data: { ...parentInput, source_channel: sourceChannel, content: typeof parentInput.content === "string" ? parentInput.content : "", orchestration_result: { plan_id: orchestrationPlanId, status: planTasks?.some((planTask: { status: string }) => planTask.status !== "completed") ? "partial" : "completed", task_results: planTasks }, analysis_ids: [], analysis_files: [] } });
+              await triggerWorkflow({ organization_id: body.organization_id, user_id: parent.input_data?.user_id || null, case_id: execution.case_id, conversation_id: parent.input_data?.conversation_id || null, workflow_code: "PE08", request_id: parent.input_data?.request_id || crypto.randomUUID(), correlation_id: parent.input_data?.correlation_id || parent.input_data?.conversation_id || parent.id, idempotency_key: `${aggregateKey}:pe08`, workflow_execution_id: parent.id, action_type: "orchestration_result", input_data: { ...parentInput, source_channel: sourceChannel, turn_kind: "orchestration_result", content: typeof parentInput.content === "string" ? parentInput.content : "", orchestration_result: { plan_id: orchestrationPlanId, status: planTasks?.some((planTask: { status: string }) => planTask.status !== "completed") ? "partial" : "completed", task_results: planTasks }, analysis_ids: [], analysis_files: [] } }, { path: assistantWebhookPath(sourceChannel) });
             }
           }
         }
@@ -436,13 +586,14 @@ Deno.serve(async (req: Request) => {
             input_data: {
               ...parentInput,
               source_channel: sourceChannel,
+              turn_kind: "orchestration_result",
               content: originalContent,
               orchestration_result: { success: status === "success", status, ...outputData, error_data: errorData },
               orchestration_workflow_code: body.workflow_code,
               analysis_ids: [],
               analysis_files: [],
             },
-          });
+          }, { path: assistantWebhookPath(sourceChannel) });
           await admin.from("workflow_events").insert({
             organization_id: body.organization_id,
             workflow_execution_id: execution.id,
@@ -454,7 +605,9 @@ Deno.serve(async (req: Request) => {
         }
       }
     }
-    const isConversationResponse = ["PE08", "PE13", "CREATOR01"].includes(body.workflow_code) || outputData.final_for_conversation === true;
+    // Orchestrated children of an assistant plan never post to the conversation: PE08 narrates once at plan completion.
+    const isConversationResponse = (["PE08", "PE13", "CREATOR01"].includes(body.workflow_code) || outputData.final_for_conversation === true)
+      && !(orchestrationTaskId && isAssistantPlan);
     if (status === "failed" && isConversationResponse && conversationId && inputContent && requestId) {
       const failureCode = typeof errorData.code === "string" ? errorData.code : "WORKFLOW_FAILED";
       const failureMessage = typeof errorData.message === "string" ? errorData.message : "El flujo no pudo completar la solicitud.";
@@ -504,14 +657,16 @@ Deno.serve(async (req: Request) => {
       };
       const { data: existingMessages, error: existingMessagesError } = await admin
         .from("messages")
-        .select("id,sender_type,context_id")
+        .select("id,sender_type,context_id,metadata,content_json")
         .eq("conversation_id", conversationId)
         .contains("metadata", { request_id: requestId })
         .limit(10);
       if (existingMessagesError) throw existingMessagesError;
       const existingHumanMessage = existingMessages?.find((message: { sender_type?: string }) => message.sender_type === "human");
-      const hasAiMessage = existingMessages?.some((message: { sender_type?: string }) => message.sender_type === "ai");
-      if (!hasAiMessage) {
+      const turnPhase = turnPhaseOf(outputData);
+      const acknowledgement = acknowledgementToReplace(existingMessages || [], turnPhase);
+      const canInsertAiMessage = shouldInsertAiMessage(existingMessages || [], turnPhase);
+      if (canInsertAiMessage || Boolean(acknowledgement)) {
         const { data: currentContext, error: currentContextError } = await admin
           .from("context")
           .select("id,version,content_json")
@@ -584,23 +739,37 @@ Deno.serve(async (req: Request) => {
           channel: sourceChannel,
           content: responseContent,
           content_json: {
-            version: 1,
+            ...buildAssistantContentJson(outputData, {
+              contextId: savedContext.id,
+              contextVersion: savedContext.version,
+              creationRefs,
+              requestId,
+              response: responseContent,
+            }),
             status: "completed",
-            request_id: requestId,
-            response: responseContent,
-            context_id: savedContext.id,
-            context_version: savedContext.version,
-            context_refs: contextRefs,
-            creation_refs: creationRefs,
-            draft: outputData.draft || outputData.email_draft || null,
-            coverage,
           },
-          metadata: { source: "n8n", context_id: savedContext.id, context_version: savedContext.version, creation_refs: creationRefs, ...messageMetadata },
+          metadata: { source: "n8n", context_id: savedContext.id, context_version: savedContext.version, creation_refs: creationRefs, turn_phase: turnPhase, ...messageMetadata },
         });
-        const { data: insertedMessages, error: messageError } = await admin.from("messages").insert(messageRows).select("id,sender_type");
-        if (messageError) throw messageError;
-        const responseMessageId = insertedMessages?.find((message: { sender_type?: string }) => message.sender_type === "ai")?.id;
-        const sourceMessageId = insertedMessages?.find((message: { sender_type?: string }) => message.sender_type === "human")?.id || existingHumanMessage?.id || null;
+        const aiMessage = messageRows.find((message) => message.sender_type === "ai");
+        let persistedMessages: Array<{ id: string; sender_type: string }> = [];
+        if (acknowledgement?.id && aiMessage) {
+          const humanRows = messageRows.filter((message) => message.sender_type === "human");
+          if (humanRows.length) {
+            const { data: insertedHumanMessages, error: humanMessageError } = await admin.from("messages").insert(humanRows).select("id,sender_type");
+            if (humanMessageError) throw humanMessageError;
+            persistedMessages.push(...(insertedHumanMessages || []));
+          }
+          const { data: updatedAiMessage, error: updateAckError } = await admin.from("messages").update(aiMessage)
+            .eq("id", acknowledgement.id).eq("conversation_id", conversationId).select("id,sender_type").maybeSingle();
+          if (updateAckError) throw updateAckError;
+          if (updatedAiMessage) persistedMessages.push(updatedAiMessage);
+        } else {
+          const { data: insertedMessages, error: messageError } = await admin.from("messages").insert(messageRows).select("id,sender_type");
+          if (messageError) throw messageError;
+          persistedMessages = insertedMessages || [];
+        }
+        const responseMessageId = persistedMessages.find((message) => message.sender_type === "ai")?.id;
+        const sourceMessageId = persistedMessages.find((message) => message.sender_type === "human")?.id || existingHumanMessage?.id || null;
         if (requestId) {
           await admin.from("assistant_requests").update({ source_message_id: sourceMessageId, response_message_id: responseMessageId || null, completed_at: responseMessageId ? new Date().toISOString() : null, updated_at: new Date().toISOString() }).eq("request_id", requestId).eq("organization_id", body.organization_id);
         }

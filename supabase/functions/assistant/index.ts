@@ -3,8 +3,9 @@ declare const Deno: { serve(handler: (request: Request) => Response | Promise<Re
 import { cors } from "../_shared/cors.ts";
 import { getAuthedClient } from "../_shared/auth.ts";
 import { adminClient, conversationContextUrl, createExecution, recordAssistantProgress, startConversationActivity } from "../_shared/integration.ts";
-import { triggerWorkflow } from "../_shared/n8n/client.ts";
+import { assistantWebhookPath, triggerWorkflow } from "../_shared/n8n/client.ts";
 import { assistantInputSchema } from "../_shared/validation.ts";
+import { ASSISTANT_CONTEXT_CONTRACT, parseAssistantFormSubmission, type AssistantTurnKind } from "../_shared/assistant-contracts.ts";
 
 function conversationTitle(content: string) {
   const normalized = content.replace(/\s+/g, " ").trim();
@@ -38,10 +39,14 @@ export function buildAssistantEnvelope({
   activity,
   analysisIds = [],
   analysisFiles = [],
-}: AssistantEnvelopeInput) {
+  userTimezone = null,
+}: AssistantEnvelopeInput & { userTimezone?: string | null }) {
+  const formSubmission = parseAssistantFormSubmission(content);
+  const turnKind: AssistantTurnKind = formSubmission ? "form_submission" : "user_message";
   const hasAttachmentAnalysisIntent = analysisIds.length > 0 && /\b(analiza|analizar|analisis|resum|resume|extrae|extraer|interpreta|interpretar|revisa|revisar)\b/i.test(content);
+  const createDocumentAfterAnalysis = hasAttachmentAnalysisIntent && /\b(?:documento|archivo|informe|reporte)\s+nuev[oa]\b|\b(?:crea|crear|genera|generar|prepara|preparar)\b.{0,80}\b(?:documento|archivo|informe|reporte)\b/i.test(content);
   const intentHint = hasAttachmentAnalysisIntent
-    ? { capability: "document_analysis", workflow_code: "DOC_ANALYSIS01", source: "attachment_precedence" }
+    ? { capability: "document_analysis", workflow_code: "DOC_ANALYSIS01", source: "attachment_precedence", create_document_after_analysis: createDocumentAfterAnalysis }
     : null;
   return {
     event_type: "assistant_command",
@@ -57,15 +62,22 @@ export function buildAssistantEnvelope({
     input_data: {
       source_channel: "dashboard",
       content,
+      turn_kind: turnKind,
+      form_submission: formSubmission,
       context_url: conversationContextUrl(),
-      context_contract_version: "conversation-context.v2",
+      context_contract_version: ASSISTANT_CONTEXT_CONTRACT,
       context_request: {
         operation: "get_context_snapshot",
         organization_id: organizationId,
         conversation_id: conversationId,
         case_id: caseId,
         request_id: requestId,
-        parameters: {},
+        user_id: userId,
+        parameters: {
+          analysis_ids: analysisIds,
+          analysis_files: analysisFiles,
+          query_text: content.slice(0, 2000),
+        },
       },
       inactivity_timer_id: activity.timer_id,
       inactivity_generation: activity.generation,
@@ -74,6 +86,7 @@ export function buildAssistantEnvelope({
       analysis_ids: analysisIds,
       analysis_files: analysisFiles,
       intent_hint: intentHint,
+      user_timezone: userTimezone,
       current_request_only: true,
     },
   };
@@ -98,7 +111,7 @@ Deno.serve(async (req: Request) => {
       { status: 422, headers: cors(req) });
 
     const { content, case_id: caseId, analysis_ids: analysisIds, analysis_files: analysisFiles } = parsed.data;
-    const { data: profile } = await client.from("users").select("organization_id").eq("id", user.id).single();
+    const { data: profile } = await client.from("users").select("organization_id,settings").eq("id", user.id).single();
     if (!profile) return Response.json({ error: "Usuario sin organización" }, 
       { status: 403, headers: cors(req) });
 
@@ -160,6 +173,7 @@ Deno.serve(async (req: Request) => {
       idempotency_key: `assistant-request:${conversationId}:${requestId}`,
     });
     if (requestError) throw requestError;
+    const settings = profile.settings && typeof profile.settings === "object" ? profile.settings as Record<string, unknown> : {};
     const envelope = buildAssistantEnvelope({
       content,
       organizationId: profile.organization_id,
@@ -175,6 +189,7 @@ Deno.serve(async (req: Request) => {
       },
       analysisIds,
       analysisFiles,
+      userTimezone: typeof settings.timezone === "string" ? settings.timezone : null,
     });
     const executionId = await createExecution(admin, envelope);
     const { data: sourceMessage, error: sourceMessageError } = await admin.from("messages").insert({
@@ -212,7 +227,7 @@ Deno.serve(async (req: Request) => {
       progress_order: 1,
     });
     try {
-      const n8nResponse = await triggerWorkflow({ ...envelope, workflow_execution_id: executionId, action_type: "assistant_command" });
+      const n8nResponse = await triggerWorkflow({ ...envelope, workflow_execution_id: executionId, action_type: "assistant_command" }, { path: assistantWebhookPath("dashboard") });
       return Response.json({ 
         conversation_id: conversationId, 
         request_id: requestId, 

@@ -40,7 +40,7 @@ Deno.serve(async (req: Request) => {
       return Response.json({ success: true }, { headers: cors(req) });
     }
 
-    const { data, error } = await client.from("notifications").select("id,organization_id,user_id,notification_type,title,body,entity_type,entity_id,metadata,read_at,created_at").order("created_at", { ascending: false }).limit(30);
+    const { data, error } = await client.from("notifications").select("id,organization_id,user_id,department_id,notification_type,title,body,entity_type,entity_id,metadata,dedupe_key,read_at,created_at").order("created_at", { ascending: false }).limit(30);
     if (error) throw error;
     return Response.json({ data: data || [] }, { headers: cors(req) });
   } catch {

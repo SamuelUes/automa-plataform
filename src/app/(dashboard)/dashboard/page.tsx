@@ -59,8 +59,7 @@ async function getCases(context: DashboardContext): Promise<DemoCase[]> {
     .from("cases")
     .select("id,case_number,title,description,status,priority,updated_at,created_at,requires_approval,requires_human,contacts(name,company),departments(name)")
     .eq("organization_id", context.organizationId)
-    .order("updated_at", { ascending: false })
-    .limit(8);
+    .order("updated_at", { ascending: false });
 
   if (isIndividualRole(context.role)) query = query.eq("assigned_to", context.userId);
 
@@ -172,7 +171,11 @@ export default async function DashboardPage() {
   ]);
   const { userName } = context;
   const workflowSummaries = workflowSummary.workflows;
-  const attention = cases.filter((c) => ["waiting_approval", "waiting_human", "waiting_verification", "follow_up"].includes(c.status as string)).slice(0, 4);
+  const priorityOrder = { critical: 5, urgent: 4, high: 3, normal: 2, low: 1 } as const;
+  const attention = [...cases].sort((a, b) => {
+    const priorityDifference = (priorityOrder[b.priority as keyof typeof priorityOrder] ?? 0) - (priorityOrder[a.priority as keyof typeof priorityOrder] ?? 0);
+    return priorityDifference || new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+  });
   return (
   <div className="min-w-0 space-y-8">
     <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
@@ -189,10 +192,10 @@ export default async function DashboardPage() {
     <section>
       <div className="flex items-center justify-between mb-4">
         <div>
-          <h2 className="text-[13px] font-semibold tracking-wide uppercase">Atención requerida</h2>
-          <p className="text-xs text-muted-foreground mt-1">Asuntos que esperan una decisión humana.</p>
+          <h2 className="text-[13px] font-semibold tracking-wide uppercase">Todos los casos</h2>
+          <p className="text-xs text-muted-foreground mt-1">Ordenados de mayor a menor importancia.</p>
         </div>
-        <Link href="/cases?filter=attention" className="text-xs font-medium text-muted-foreground hover:text-foreground flex items-center gap-1">Ver todos <ArrowUpRight className="h-3.5 w-3.5" /></Link>
+        <Link href="/cases" className="text-xs font-medium text-muted-foreground hover:text-foreground flex items-center gap-1">Gestionar <ArrowUpRight className="h-3.5 w-3.5" /></Link>
       </div>
 
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
@@ -222,7 +225,7 @@ export default async function DashboardPage() {
             </CardContent>
           </Card>
         ))}
-        {attention.length === 0 ? <Card className="sm:col-span-2 xl:col-span-4"><EmptyState compact title="Todo está al día" description="No hay casos que requieran una decisión humana en este momento." /></Card> : null}
+        {attention.length === 0 ? <Card className="sm:col-span-2 xl:col-span-4"><EmptyState compact title="No hay casos" description="Los casos de tu organización aparecerán aquí." /></Card> : null}
       </div>
     </section>
 

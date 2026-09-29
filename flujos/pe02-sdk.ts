@@ -1,4 +1,3 @@
-// @ts-expect-error - virtual module resolved by the n8n Workflow SDK MCP server, not a project dependency
 import { workflow, node, trigger, expr } from '@n8n/workflow-sdk';
 
 const ANALYSIS_SYSTEM_PROMPT = `You are Pulso's case-analysis component (PE02) inside a debt-collection operations platform. Analyze ONLY the supplied case-scoped context: case, emails, approvals, email_drafts, actions, evaluations, follow_ups, delegations, workflow_executions, workflow_events, conversation and messages. Every fact must come from that context; never invent IDs, emails, payments, people or completed actions. Never send emails, mutate data, or claim that an action already happened.

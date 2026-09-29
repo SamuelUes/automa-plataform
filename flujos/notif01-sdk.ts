@@ -1,0 +1,365 @@
+import { workflow, node, trigger, expr } from '@n8n/workflow-sdk';
+
+const supabaseCredential = { supabaseApi: { id: 'yeaLzMdZMmoTErwP', name: 'Supabase account' } };
+const schedule = trigger({
+  type: 'n8n-nodes-base.scheduleTrigger',
+  version: 1.4,
+  config: {
+    name: 'NOTIF01 · Cada 45 minutos',
+    position: [0, 0],
+    parameters: { rule: { interval: [{ field: 'minutes', minutesInterval: 45 }] } },
+  },
+});
+
+const loadOrganizations = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Organizaciones activas',
+    position: [240, 0],
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: { resource: 'row', operation: 'getAll', tableId: 'organizations', returnAll: true, filterType: 'manual', matchType: 'allFilters', filters: { conditions: [{ keyName: 'is_active', condition: 'eq', keyValue: 'true' }] } },
+    credentials: supabaseCredential,
+  },
+});
+const loadUsers = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Usuarios activos',
+    position: [480, 0],
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: { resource: 'row', operation: 'getAll', tableId: 'users', returnAll: true, filterType: 'manual', matchType: 'allFilters', filters: { conditions: [{ keyName: 'is_active', condition: 'eq', keyValue: 'true' }] } },
+    credentials: supabaseCredential,
+  },
+});
+const loadContacts = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Clientes',
+    position: [720, 0],
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: { resource: 'row', operation: 'getAll', tableId: 'contacts', returnAll: true, filterType: 'none' },
+    credentials: supabaseCredential,
+  },
+});
+const loadCases = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Casos',
+    position: [960, 0],
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: { resource: 'row', operation: 'getAll', tableId: 'cases', returnAll: true, filterType: 'none' },
+    credentials: supabaseCredential,
+  },
+});
+const loadCaseAnalyses = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Análisis de casos',
+    position: [1200, 0],
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: { resource: 'row', operation: 'getAll', tableId: 'evaluations', returnAll: true, filterType: 'manual', matchType: 'allFilters', filters: { conditions: [{ keyName: 'evaluation_type', condition: 'eq', keyValue: 'case_analysis' }] } },
+    credentials: supabaseCredential,
+  },
+});
+const loadUrgentEmails = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Correos urgentes',
+    position: [1440, 0],
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: { resource: 'row', operation: 'getAll', tableId: 'emails', returnAll: true, filterType: 'manual', matchType: 'allFilters', filters: { conditions: [
+      { keyName: 'direction', condition: 'eq', keyValue: 'inbound' },
+      { keyName: 'evaluation', condition: 'eq', keyValue: 'urgent' },
+    ] } },
+    credentials: supabaseCredential,
+  },
+});
+const loadCriticalEmails = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Correos críticos',
+    position: [1680, 0],
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: { resource: 'row', operation: 'getAll', tableId: 'emails', returnAll: true, filterType: 'manual', matchType: 'allFilters', filters: { conditions: [
+      { keyName: 'direction', condition: 'eq', keyValue: 'inbound' },
+      { keyName: 'evaluation', condition: 'eq', keyValue: 'critical' },
+    ] } },
+    credentials: supabaseCredential,
+  },
+});
+const findOldestUrgentEmail = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Lógica · Determinar fecha mínima de respuesta',
+    position: [1920, 0],
+    executeOnce: true,
+    parameters: {
+      mode: 'runOnceForAllItems',
+      jsCode: `const urgent = [...$items('Supabase · Correos urgentes'), ...$items('Supabase · Correos críticos')].map((item) => item.json);
+const dates = urgent.map((email) => Date.parse(email.received_at || email.created_at)).filter((value) => Number.isFinite(value));
+return [{ json: { since: dates.length ? new Date(Math.min(...dates)).toISOString() : new Date().toISOString() } }];`,
+    },
+  },
+});
+const loadOutboundEmails = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Respuestas enviadas',
+    position: [2160, 0],
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: { resource: 'row', operation: 'getAll', tableId: 'emails', returnAll: true, filterType: 'manual', matchType: 'allFilters', filters: { conditions: [
+      { keyName: 'direction', condition: 'eq', keyValue: 'outbound' },
+      { keyName: 'sent_at', condition: 'gte', keyValue: expr("{{ $('Lógica · Determinar fecha mínima de respuesta').first().json.since }}") },
+    ] } },
+    credentials: supabaseCredential,
+  },
+});
+const loadEmailConnections = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Propiedad de buzones',
+    position: [2400, 0],
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: { resource: 'row', operation: 'getAll', tableId: 'email_connections', returnAll: true, filterType: 'none' },
+    credentials: supabaseCredential,
+  },
+});
+const loadCalendars = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Calendarios',
+    position: [2640, 0],
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: { resource: 'row', operation: 'getAll', tableId: 'calendars', returnAll: true, filterType: 'none' },
+    credentials: supabaseCredential,
+  },
+});
+const loadCalendarEvents = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Eventos próximos',
+    position: [2880, 0],
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: { resource: 'row', operation: 'getAll', tableId: 'calendar_events', returnAll: true, filterType: 'manual', matchType: 'allFilters', filters: { conditions: [{ keyName: 'status', condition: 'eq', keyValue: 'confirmed' }] } },
+    credentials: supabaseCredential,
+  },
+});
+const loadExistingNotifications = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Avisos ya enviados',
+    position: [3120, 0],
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: { resource: 'row', operation: 'getAll', tableId: 'notifications', returnAll: true, filterType: 'string', filterString: 'notification_type=in.(missing_client_data,missing_case_data,upcoming_calendar_event,urgent_email_unanswered)' },
+    credentials: supabaseCredential,
+  },
+});
+const buildNotifications = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Lógica · Evaluar reglas y deduplicar',
+    position: [3360, 0],
+    executeOnce: true,
+    parameters: {
+      mode: 'runOnceForAllItems',
+      jsCode: `const rows = (name) => $items(name).map((item) => item.json);
+const organizations = rows('Supabase · Organizaciones activas');
+const users = rows('Supabase · Usuarios activos');
+const contacts = rows('Supabase · Clientes');
+const cases = rows('Supabase · Casos');
+const evaluations = rows('Supabase · Análisis de casos');
+const urgentEmails = [...rows('Supabase · Correos urgentes'), ...rows('Supabase · Correos críticos')];
+const outboundEmails = rows('Supabase · Respuestas enviadas');
+const emailConnections = rows('Supabase · Propiedad de buzones');
+const calendars = rows('Supabase · Calendarios');
+const events = rows('Supabase · Eventos próximos');
+const existingNotifications = rows('Supabase · Avisos ya enviados');
+const activeOrganizations = new Set(organizations.filter((org) => org.is_active).map((org) => org.id));
+const activeUsers = users.filter((user) => user.is_active && activeOrganizations.has(user.organization_id));
+const userById = new Map(activeUsers.map((user) => [user.id, user]));
+const caseById = new Map(cases.map((record) => [record.id, record]));
+const connectionById = new Map(emailConnections.map((connection) => [connection.id, connection]));
+const calendarById = new Map(calendars.map((calendar) => [calendar.id, calendar]));
+const analyzedCases = new Set(evaluations.filter((evaluation) => evaluation.evaluation_type === 'case_analysis').map((evaluation) => evaluation.case_id));
+const previousKeys = new Set(existingNotifications.map((notification) => notification.dedupe_key).filter(Boolean));
+const latestReplyByThread = new Map();
+for (const email of outboundEmails) {
+  if (!email.thread_id) continue;
+  const sentAt = Date.parse(email.sent_at || email.created_at);
+  if (!Number.isFinite(sentAt)) continue;
+  latestReplyByThread.set(email.thread_id, Math.max(latestReplyByThread.get(email.thread_id) || 0, sentAt));
+}
+const activeCases = cases.filter((record) => activeOrganizations.has(record.organization_id) && !['resolved', 'closed', 'cancelled'].includes(record.status));
+const candidates = new Map();
+function departmentRecipients(organizationId, departmentId) {
+  return departmentId ? activeUsers.filter((user) => user.organization_id === organizationId && user.department_id === departmentId) : [];
+}
+function caseRecipients(record) {
+  const recipients = new Map();
+  if (record.assigned_to) {
+    const assigned = userById.get(record.assigned_to);
+    if (assigned && assigned.organization_id === record.organization_id) recipients.set(assigned.id, record.department_id || assigned.department_id || null);
+  }
+  for (const user of departmentRecipients(record.organization_id, record.department_id)) recipients.set(user.id, record.department_id);
+  return recipients;
+}
+function put(record, recipient, type, rule, title, body, entityType, entityId, departmentId, href) {
+  const dedupeKey = rule + ':' + entityId + ':' + recipient.id;
+  if (previousKeys.has(dedupeKey) || candidates.has(dedupeKey)) return;
+  candidates.set(dedupeKey, {
+    organization_id: record.organization_id,
+    user_id: recipient.id,
+    department_id: departmentId || recipient.department_id || null,
+    notification_type: type,
+    title,
+    body,
+    entity_type: entityType,
+    entity_id: entityId,
+    metadata: { rule, href },
+    dedupe_key: dedupeKey,
+  });
+}
+for (const contact of contacts) {
+  if (!activeOrganizations.has(contact.organization_id)) continue;
+  const linkedCases = activeCases.filter((record) => record.organization_id === contact.organization_id && record.contact_id === contact.id);
+  const recipients = new Map();
+  for (const record of linkedCases) for (const [userId, departmentId] of caseRecipients(record)) recipients.set(userId, { id: userId, department_id: departmentId });
+  if (!recipients.size) continue;
+  const label = contact.name || contact.email || contact.company || 'Cliente';
+  const missing = [];
+  if (!String(contact.physical_address || '').trim()) missing.push(['physical_address', 'dirección física']);
+  if (!String(contact.name || '').trim()) missing.push(['name', 'nombre']);
+  if (!String(contact.email || '').trim() && !String(contact.phone || '').trim()) missing.push(['contact_method', 'correo o teléfono']);
+  for (const [field, fieldLabel] of missing) {
+    for (const recipient of recipients.values()) put(contact, recipient, 'missing_client_data', 'client_missing_' + field, 'Información pendiente del cliente', label + ': falta ' + fieldLabel + '.', 'contact', contact.id, recipient.department_id, '/contacts');
+  }
+}
+for (const record of activeCases) {
+  const recipients = caseRecipients(record);
+  if (!recipients.size) continue;
+  const metadata = record.metadata && typeof record.metadata === 'object' ? record.metadata : {};
+  const amount = ['amount', 'monto', 'deal_amount', 'total', 'value'].map((key) => metadata[key]).find((value) => value !== null && value !== undefined && String(value).trim() !== '');
+  if (metadata.requires_amount === true && amount === undefined) {
+    for (const [userId, departmentId] of recipients) put(record, { id: userId }, 'missing_case_data', 'case_missing_amount', 'Falta un monto requerido', 'Caso #' + record.case_number + ': registra el monto requerido.', 'case', record.id, departmentId, '/cases/' + record.id);
+  }
+  if (!analyzedCases.has(record.id)) {
+    for (const [userId, departmentId] of recipients) put(record, { id: userId }, 'missing_case_data', 'case_missing_analysis', 'Caso sin análisis', 'Caso #' + record.case_number + ': aún no tiene análisis registrado.', 'case', record.id, departmentId, '/cases/' + record.id);
+  }
+}
+for (const email of urgentEmails) {
+  if (!activeOrganizations.has(email.organization_id) || email.direction !== 'inbound') continue;
+  const receivedAt = Date.parse(email.received_at || email.created_at);
+  if (!Number.isFinite(receivedAt)) continue;
+  const latestReply = email.thread_id ? latestReplyByThread.get(email.thread_id) || 0 : 0;
+  if (latestReply > receivedAt) continue;
+  const recipients = new Map();
+  const linkedCase = email.case_id ? caseById.get(email.case_id) : null;
+  if (linkedCase && linkedCase.organization_id === email.organization_id) {
+    for (const [userId, departmentId] of caseRecipients(linkedCase)) recipients.set(userId, departmentId);
+  }
+  if (email.department_id) for (const user of departmentRecipients(email.organization_id, email.department_id)) recipients.set(user.id, email.department_id);
+  const connection = email.email_connection_id ? connectionById.get(email.email_connection_id) : null;
+  if (connection?.owner_type === 'personal' && connection.user_id) {
+    const owner = userById.get(connection.user_id);
+    if (owner && owner.organization_id === email.organization_id) recipients.set(owner.id, owner.department_id || null);
+  }
+  if (connection?.owner_type === 'department' && connection.department_id) {
+    for (const user of departmentRecipients(email.organization_id, connection.department_id)) recipients.set(user.id, connection.department_id);
+  }
+  const subject = String(email.subject || '').trim() || 'Correo urgente';
+  for (const [userId, departmentId] of recipients) put(email, { id: userId }, 'urgent_email_unanswered', 'urgent_email_unanswered', 'Correo urgente sin respuesta', subject, 'email', email.id, departmentId, '/emails');
+}
+const now = Date.now();
+const horizon = now + 24 * 60 * 60 * 1000;
+for (const event of events) {
+  if (!activeOrganizations.has(event.organization_id) || event.status !== 'confirmed') continue;
+  const startsAt = Date.parse(event.start_at);
+  if (!Number.isFinite(startsAt) || startsAt < now || startsAt > horizon) continue;
+  const recipients = new Map();
+  const calendar = calendarById.get(event.calendar_id);
+  if (calendar?.calendar_type === 'personal' && calendar.user_id) {
+    const owner = userById.get(calendar.user_id);
+    if (owner && owner.organization_id === event.organization_id) recipients.set(owner.id, owner.department_id || null);
+  } else if (calendar?.calendar_type === 'department' && calendar.department_id) {
+    for (const user of departmentRecipients(event.organization_id, calendar.department_id)) recipients.set(user.id, calendar.department_id);
+  } else {
+    for (const user of activeUsers.filter((candidate) => candidate.organization_id === event.organization_id)) recipients.set(user.id, user.department_id || null);
+  }
+  const linkedCase = event.case_id ? caseById.get(event.case_id) : null;
+  if (linkedCase && linkedCase.organization_id === event.organization_id) {
+    for (const [userId, departmentId] of caseRecipients(linkedCase)) recipients.set(userId, departmentId);
+  }
+  const title = String(event.title || '').trim() || 'Evento próximo';
+  const body = title + ' · ' + new Date(startsAt).toISOString();
+  for (const [userId, departmentId] of recipients) put(event, { id: userId }, 'upcoming_calendar_event', 'upcoming_calendar_event', 'Evento próximo', body, 'calendar_event', event.id, departmentId, '/calendar');
+}
+return [...candidates.values()].map((notification) => ({ json: notification }));`,
+    },
+  },
+});
+const saveNotifications = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Crear avisos individuales',
+    position: [3600, 0],
+    parameters: {
+      resource: 'row',
+      operation: 'create',
+      tableId: 'notifications',
+      dataToSend: 'autoMapInputData',
+      inputsToIgnore: '',
+    },
+    credentials: supabaseCredential,
+  },
+});
+
+export default workflow('notif01-deterministic-alerts', 'NOTIF01 · Avisos automáticos determinísticos')
+  .add(schedule)
+  .to(loadOrganizations)
+  .to(loadUsers)
+  .to(loadContacts)
+  .to(loadCases)
+  .to(loadCaseAnalyses)
+  .to(loadUrgentEmails)
+  .to(loadCriticalEmails)
+  .to(findOldestUrgentEmail)
+  .to(loadOutboundEmails)
+  .to(loadEmailConnections)
+  .to(loadCalendars)
+  .to(loadCalendarEvents)
+  .to(loadExistingNotifications)
+  .to(buildNotifications)
+  .to(saveNotifications)
+  .group('Leer datos operativos', [loadOrganizations, loadUsers, loadContacts, loadCases, loadCaseAnalyses, loadUrgentEmails, loadCriticalEmails, findOldestUrgentEmail, loadOutboundEmails, loadEmailConnections, loadCalendars, loadCalendarEvents, loadExistingNotifications], {
+    description: 'Consulta registros por organización para calcular avisos sin modelos de lenguaje.',
+  })
+  .group('Aplicar reglas e insertar avisos', [buildNotifications, saveNotifications], {
+    description: 'Evalúa faltantes, agenda y correo; inserta un aviso deduplicado por destinatario.',
+  });

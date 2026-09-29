@@ -13,6 +13,8 @@ export type OAuthState = {
   user_id: string;
   org_id: string;
   provider: CalendarProvider;
+  owner_type: "personal" | "department";
+  department_id: string | null;
   nonce: string;
   exp: number;
 };

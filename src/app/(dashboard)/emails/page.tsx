@@ -8,6 +8,7 @@ import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import { demoEmails, type DemoEmail, type EmailDraftSummary } from "@/lib/email-demo-data";
 import { formatRelativeTime } from "@/lib/utils";
 import { createAction, getOperationError } from "@/lib/actions";
+import { setEmailCaseLinks } from "@/lib/email-case-links";
 import { isDemoId } from "@/components/dashboard/action-feedback";
 import { EmailComposeForm, type EmailComposeValues } from "@/components/dashboard/email-compose-form";
 import { OperationDialog, OperationDialogContent, OperationDialogDescription, OperationDialogFooter, OperationDialogHeader, OperationDialogTitle } from "@/components/dashboard/operation-dialog";
@@ -394,11 +395,7 @@ export default function EmailsPage() {
       });
       const newCase = result?.case;
       if (newCase?.id) {
-        const { error } = await (createClient() as any)
-          .from("emails")
-          .update({ case_id: newCase.id })
-          .eq("id", selected.id);
-        if (error) throw error;
+        await setEmailCaseLinks([selected.id], newCase.id);
         setEmails((current) => current.map((email) => email.id === selected.id ? { ...email, caseId: newCase.id, caseNumber: newCase.case_number || 0 } : email));
         toast.success(`Caso #${newCase.case_number} creado desde el correo.`);
         router.push(`/cases/${newCase.id}`);
@@ -492,13 +489,10 @@ export default function EmailsPage() {
     }
     setLinkCaseSaving(true);
     try {
-      const { error } = await (createClient() as any)
-        .from("emails")
-        .update({ case_id: caseId || null })
-        .eq("id", selected.id);
-      if (error) throw error;
-      const linkedCase = availableCases.find((item) => item.id === caseId);
-      setEmails((current) => current.map((email) => email.id === selected.id ? { ...email, caseId: caseId || undefined, caseNumber: linkedCase?.case_number || 0 } : email));
+      const [link] = await setEmailCaseLinks([selected.id], caseId || null);
+      const linkedCaseId = link.case_id;
+      const linkedCase = availableCases.find((item) => item.id === linkedCaseId);
+      setEmails((current) => current.map((email) => email.id === selected.id ? { ...email, caseId: linkedCaseId || undefined, caseNumber: linkedCase?.case_number || 0 } : email));
       setLinkCaseOpen(false);
       toast.success(caseId ? "Correo enlazado al caso." : "Enlace del correo eliminado.");
     } catch (error) {
@@ -576,11 +570,11 @@ export default function EmailsPage() {
   }, [visible, mailboxScope, mailboxLabelById]);
 
   useEffect(() => {
-    if (emailIdFromUrl && emails.some((email) => email.id === emailIdFromUrl)) {
+    if (emailIdFromUrl && accessibleEmails.some((email) => email.id === emailIdFromUrl)) {
       setSelectedId(emailIdFromUrl);
       setMobilePanel("detail");
     }
-  }, [emailIdFromUrl, emails]);
+  }, [emailIdFromUrl, accessibleEmails]);
 
   function selectEmail(emailId: string) {
     setSelectedId(emailId);
@@ -597,7 +591,7 @@ export default function EmailsPage() {
   }
 
   const hasActiveFilters = Boolean(search || mailboxScope !== "mine" || directionFilter !== "all" || filter !== "all" || sortDir !== "desc");
-  const selected = visible.find((email) => email.id === selectedId) || emails.find((email) => email.id === selectedId) || visible[0] || emails[0];
+  const selected = visible.find((email) => email.id === selectedId) || visible[0];
   const selectedDraft = selected ? emailDrafts[selected.id] : undefined;
   const selectedBodyHtml = useMemo(() => selected?.bodyHtml ? sanitizeEmailHtml(selected.bodyHtml) : "", [selected]);
   
@@ -663,7 +657,7 @@ export default function EmailsPage() {
       <div className="grid gap-4">
         <label className="grid gap-1.5 text-sm">Caso relacionado
           <select
-            defaultValue={selected?.caseId || ""}
+            value={selected?.caseId || ""}
             onChange={(event) => { void linkSelectedCase(event.target.value); }}
             disabled={linkCaseSaving}
             className="h-10 rounded-md border bg-background px-3 text-sm"

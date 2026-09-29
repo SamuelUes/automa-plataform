@@ -1,8 +1,14 @@
 export type CalendarProvider = "google" | "microsoft";
+export type CalendarOwnerType = "personal" | "department";
+export type CalendarType = "personal" | "department" | "organization" | "project" | "sprint" | "goal";
+export type CalendarEventType = "manual" | "case_follow_up" | "external" | "project" | "sprint" | "goal";
+export type CalendarProjectionStatus = "pending" | "active" | "failed" | "cancelled";
 
 export type CalendarConnection = {
   id: string;
-  user_id: string;
+  owner_type: CalendarOwnerType;
+  user_id: string | null;
+  department_id: string | null;
   provider: CalendarProvider;
   provider_account_email: string | null;
   calendars: unknown;
@@ -20,8 +26,10 @@ export type CalendarAttendee = {
 
 export type CalendarEvent = {
   id: string;
-  connection_id: string;
-  external_event_id: string;
+  calendar_id: string;
+  event_type: CalendarEventType;
+  connection_id: string | null;
+  external_event_id: string | null;
   external_calendar_id: string | null;
   title: string | null;
   description: string | null;
@@ -36,7 +44,29 @@ export type CalendarEvent = {
   meeting_url: string | null;
   recurrence: string | null;
   case_id: string | null;
+  follow_up_id: string | null;
   created_by_action_id: string | null;
+};
+
+export type Calendar = {
+  id: string;
+  organization_id: string;
+  name: string;
+  calendar_type: CalendarType;
+  user_id: string | null;
+  department_id: string | null;
+  is_active: boolean;
+};
+
+export type CalendarEventProjection = {
+  id: string;
+  calendar_event_id: string;
+  connection_id: string;
+  external_event_id: string | null;
+  external_calendar_id: string | null;
+  status: CalendarProjectionStatus;
+  last_synced_at: string | null;
+  last_error: unknown;
 };
 
 export const providerMeta: Record<CalendarProvider, { label: string; chipClass: string; dotClass: string }> = {

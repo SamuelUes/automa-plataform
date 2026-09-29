@@ -5,11 +5,13 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { createAction, getOperationError } from "@/lib/actions";
+import { analyzeCaseDocuments } from "@/lib/case-documents";
 import { demoCases, type DemoCase } from "@/lib/demo-data";
 import { isDemoId } from "@/components/dashboard/action-feedback";
 import { CaseEditForm, type CaseEditFormValues } from "@/components/dashboard/case-edit-form";
 import { DelegationForm, type DelegationFormValues } from "@/components/dashboard/delegation-form";
 import { FollowUpForm, type FollowUpFormValues } from "@/components/dashboard/follow-up-form";
+import { CalendarApprovalDialog, type CalendarApprovalRequest } from "@/components/dashboard/calendar-event-dialog";
 import { ActionCenter } from "@/components/dashboard/action-center";
 import { MarkdownMessage } from "@/components/format-message";
 import { OperationDialog, OperationDialogContent, OperationDialogDescription, OperationDialogHeader, OperationDialogTitle } from "@/components/dashboard/operation-dialog";
@@ -21,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
+import { CaseDocuments } from "@/components/cases/case-documents";
 import { CaseStatusBadge, PriorityBadge } from "@/components/cases/status-badge";
 import { ArrowLeft, Bot, CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, CircleCheck, FileText, LoaderCircle, Mail, MessageSquare, MoreHorizontal, Pencil, Send, ShieldCheck, Sparkles, UserRound, type LucideIcon } from "lucide-react";
 import type { CaseStatus, PriorityLevel } from "@/types/database";
@@ -68,7 +71,7 @@ type CaseRow = Omit<CaseDetail, "client" | "company" | "department" | "assignee"
   users: Embedded<{ full_name: string | null }>;
 };
 
-type TimelineKind = "email" | "agent" | "approval" | "follow_up" | "action" | "case";
+type TimelineKind = "email" | "agent" | "approval" | "follow_up" | "calendar" | "action" | "case";
 
 type TimelineEvent = {
   id: string;
@@ -81,6 +84,7 @@ type TimelineEvent = {
 
 type ApprovalRow = { id: string; status: string; comment: string | null; requested_at: string; responded_at: string | null };
 type FollowUpRow = { id: string; status: string; reason: string | null; scheduled_for: string; created_at: string };
+type CalendarEventRow = { id: string; title: string | null; start_at: string; status: string; event_type: string; updated_at: string };
 type DelegationRow = { id: string; reason: string | null; created_at: string };
 type ActionRow = { id: string; action_type: string; status: string; workflow_name: string | null; created_at: string; completed_at: string | null };
 type WorkflowEventRow = { id: string; event_type: string; event_data: unknown; created_at: string; workflow_execution_id: string | null };
@@ -164,6 +168,7 @@ const TIMELINE_STYLES: Record<TimelineKind, { icon: LucideIcon; className: strin
   agent: { icon: Bot, className: "bg-[#d7e7e2] text-[#28584e]" },
   approval: { icon: FileText, className: "bg-warning/15 text-warning" },
   follow_up: { icon: CalendarClock, className: "bg-primary/10 text-primary" },
+  calendar: { icon: CalendarClock, className: "bg-info/15 text-info" },
   action: { icon: Sparkles, className: "bg-[#d7e7e2] text-[#28584e]" },
   case: { icon: CircleCheck, className: "bg-success/15 text-success" },
 };
@@ -293,11 +298,12 @@ const ACTION_RUNNING_LABELS: Record<string, string> = {
 
 async function loadCaseTimeline(detail: CaseDetail): Promise<{ events: TimelineEvent[]; running: RunningAction[] }> {
   const client = createClient();
-  const [emailsRes, linksRes, approvalsRes, followUpsRes, delegationsRes, actionsRes, workflowRes] = await Promise.all([
+  const [emailsRes, linksRes, approvalsRes, followUpsRes, calendarEventsRes, delegationsRes, actionsRes, workflowRes] = await Promise.all([
     client.from("emails").select("id,direction,subject,sender,received_at,sent_at,created_at").eq("case_id", detail.id).order("created_at", { ascending: false }).limit(15),
     client.from("email_case_links").select("email_id,source,created_at,emails(id,direction,subject,sender,received_at,sent_at,created_at)").eq("case_id", detail.id).order("created_at", { ascending: false }).limit(15),
     client.from("approvals").select("id,status,comment,requested_at,responded_at").eq("case_id", detail.id),
     client.from("follow_ups").select("id,status,reason,scheduled_for,created_at").eq("case_id", detail.id),
+    client.from("calendar_events").select("id,title,start_at,status,event_type,updated_at").eq("case_id", detail.id).order("updated_at", { ascending: false }).limit(15),
     client.from("delegations").select("id,reason,created_at").eq("case_id", detail.id),
     client.from("actions").select("id,action_type,status,workflow_name,created_at,completed_at").eq("case_id", detail.id).order("created_at", { ascending: false }).limit(15),
     client.from("workflow_events").select("id,event_type,event_data,created_at,workflow_execution_id").eq("case_id", detail.id).order("created_at", { ascending: false }).limit(15),
@@ -332,7 +338,17 @@ async function loadCaseTimeline(detail: CaseDetail): Promise<{ events: TimelineE
     }
   }
   for (const followUp of (followUpsRes.data ?? []) as FollowUpRow[]) {
-    events.push({ id: `follow-up-${followUp.id}`, kind: "follow_up", title: "Seguimiento programado", description: followUp.reason || `Programado para ${formatDateTime(followUp.scheduled_for)}`, at: followUp.created_at });
+    events.push({ id: `follow-up-${followUp.id}`, kind: "follow_up", title: followUp.status === "pending" ? "Seguimiento programado" : `Seguimiento ${humanize(followUp.status).toLowerCase()}`, description: followUp.reason || `Programado para ${formatDateTime(followUp.scheduled_for)}`, at: followUp.created_at });
+  }
+  for (const calendarEvent of (calendarEventsRes.data ?? []) as CalendarEventRow[]) {
+    events.push({
+      id: `calendar-event-${calendarEvent.id}`,
+      kind: "calendar",
+      title: calendarEvent.status === "cancelled" ? "Evento de calendario cancelado" : "Evento de calendario sincronizado",
+      description: `${calendarEvent.title || "Sin título"} · ${formatDateTime(calendarEvent.start_at)}`,
+      at: calendarEvent.updated_at,
+      failed: calendarEvent.status === "cancelled",
+    });
   }
   for (const delegation of (delegationsRes.data ?? []) as DelegationRow[]) {
     events.push({ id: `delegation-${delegation.id}`, kind: "action", title: "Caso delegado", description: delegation.reason, at: delegation.created_at });
@@ -385,6 +401,8 @@ export default function CaseDetailPage() {
   const [runningActions, setRunningActions] = useState<RunningAction[]>([]);
   const [evaluation, setEvaluation] = useState<CaseEvaluation | null>(null);
   const [pendingApproval, setPendingApproval] = useState(false);
+  const [inlineApproval, setInlineApproval] = useState<CalendarApprovalRequest | null>(null);
+  const [decidingApproval, setDecidingApproval] = useState<"approve" | "reject" | null>(null);
   const [nextFollowUp, setNextFollowUp] = useState<string | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
@@ -453,6 +471,8 @@ export default function CaseDetailPage() {
   useRealtimeTable("approvals", refreshCase, caseEventsFilter);
   useRealtimeTable("workflow_events", refreshCase, caseEventsFilter);
   useRealtimeTable("actions", refreshCase, caseEventsFilter);
+  useRealtimeTable("follow_ups", refreshCase, caseEventsFilter);
+  useRealtimeTable("calendar_events", refreshCase, caseEventsFilter);
 
   const refreshConversation = useCallback(async () => {
     if (!conversationId) return;
@@ -512,10 +532,37 @@ export default function CaseDetailPage() {
         toast.info("Esta acción requiere un caso conectado a Supabase.");
         return;
       }
-      await createAction(actionType, {
-        case_id: id,
-        ...(actionType === "analyze_case" ? { idempotency_key: `analyze_case:${id}:${Date.now()}` } : {}),
-      });
+      if (actionType === "analyze_case") {
+        const documentRequest = (async () => {
+          const { data, error } = await (createClient() as any).from("documents").select("id").eq("case_id", id);
+          if (error) throw error;
+          const documentIds = (data ?? []).map((document: { id: string }) => document.id);
+          return documentIds.length ? analyzeCaseDocuments(id, documentIds) : null;
+        })();
+        const [caseResult, documentsResult] = await Promise.allSettled([
+          createAction("analyze_case", { case_id: id, idempotency_key: `analyze_case:${id}:${Date.now()}` }),
+          documentRequest,
+        ]);
+        setActionCenterOpen(false);
+        if (caseResult.status === "rejected") {
+          if (documentsResult.status === "fulfilled" && documentsResult.value?.submittedCount) {
+            toast.error(`No se inició el análisis del caso; ${documentsResult.value.submittedCount} documento(s) sí fueron enviados a análisis.`);
+          } else {
+            toast.error(getOperationError(caseResult.reason));
+          }
+        } else if (documentsResult.status === "rejected") {
+          toast.error(`El análisis del caso se inició, pero no se pudieron enviar los documentos: ${getOperationError(documentsResult.reason)}`);
+        } else if (documentsResult.value?.failedCount) {
+          toast.error(`El análisis del caso se inició; ${documentsResult.value.submittedCount} documento(s) enviados y ${documentsResult.value.failedCount} no enviados.`);
+        } else {
+          toast.success(documentsResult.value?.submittedCount
+            ? `Análisis del caso y ${documentsResult.value.submittedCount} documento(s) en proceso.`
+            : feedback[actionType]);
+        }
+        void reload();
+        return;
+      }
+      await createAction(actionType, { case_id: id });
       toast.success(feedback[actionType]);
       setActionCenterOpen(false);
       void reload();
@@ -548,6 +595,7 @@ export default function CaseDetailPage() {
           metadata: {
             ...item.metadata,
             ...(amount !== null && Number.isFinite(amount) ? { amount } : {}),
+            requires_amount: values.requires_amount,
             ...(values.deadline ? { deadline: values.deadline } : {}),
           },
         })
@@ -581,20 +629,68 @@ export default function CaseDetailPage() {
   async function createFollowUp(values: FollowUpFormValues) {
     if (!id) return;
     setProcessing(true);
-    try { if (isDemoId(id)) toast.success("Seguimiento simulado; no se guardó en Supabase."); else { await
-      createAction("schedule_follow_up", {
-        case_id: id,
-        input_data: {
-          ...values,
-          scheduled_for: new Date(values.scheduled_for).toISOString()
+    try {
+      if (isDemoId(id)) {
+        toast.success("Seguimiento simulado; no se guardó en Supabase.");
+      } else {
+        const input = { ...values, scheduled_for: new Date(values.scheduled_for).toISOString() };
+        const result = await createAction("schedule_follow_up", {
+          case_id: id,
+          input_data: input,
+          idempotency_key: `follow-up:${id}:${input.scheduled_for}:${crypto.randomUUID()}`,
+        });
+        if (result?.action?.status === "pending" && result?.approval_id && result?.action?.id) {
+          setInlineApproval({
+            actionId: result.action.id,
+            approvalId: result.approval_id,
+            actionType: "schedule_follow_up",
+            caseId: id,
+            input,
+            title: item?.title || "Seguimiento del caso",
+            startAt: input.scheduled_for,
+            endAt: null,
+          });
+        } else {
+          toast.success("Seguimiento enviado a procesamiento.");
+          void reload();
         }
-      });
-      toast.success("Seguimiento enviado a procesamiento.");
-      void reload();
+      }
+      setDialog(null);
+    } catch (error) {
+      toast.error(getOperationError(error));
+    } finally {
+      setProcessing(false);
     }
-    setDialog(null); }
-    catch (error) { toast.error(getOperationError(error)); }
-    finally { setProcessing(false); }
+  }
+
+  async function decideInlineApproval(approval: CalendarApprovalRequest, approve: boolean) {
+    if (decidingApproval) return;
+    setDecidingApproval(approve ? "approve" : "reject");
+    const client = createClient() as any;
+    try {
+      const { error } = await client.from("approvals")
+        .update({ status: approve ? "approved" : "rejected", responded_at: new Date().toISOString() })
+        .eq("id", approval.approvalId).eq("status", "pending");
+      if (error) throw error;
+      try {
+        await createAction(approve ? approval.actionType : "reject_approval", {
+          case_id: approval.caseId,
+          approval_id: approval.approvalId,
+          input_data: { ...(approve ? approval.input : {}), supersedes_action_id: approval.actionId },
+          idempotency_key: `${approval.actionType}:${approval.approvalId}:${approve ? "approve" : "reject"}`,
+        });
+      } catch (dispatchError) {
+        await client.from("approvals").update({ status: "pending", responded_at: null }).eq("id", approval.approvalId);
+        throw dispatchError;
+      }
+      setInlineApproval(null);
+      toast.success(approve ? "Seguimiento aprobado y calendarizado." : "Solicitud rechazada.");
+      void reload();
+    } catch (error) {
+      toast.error(getOperationError(error));
+    } finally {
+      setDecidingApproval(null);
+    }
   }
 
   useEffect(() => {
@@ -718,6 +814,7 @@ export default function CaseDetailPage() {
             assigned_to: item.assigned_to || "",
             department_id: item.department_id || "",
             amount: typeof item.metadata.amount === "number" || typeof item.metadata.amount === "string" ? String(item.metadata.amount) : "",
+            requires_amount: item.metadata.requires_amount === true,
             deadline: typeof item.metadata.deadline === "string" ? item.metadata.deadline.slice(0, 10) : "",
           }}
           optionLabels={{
@@ -739,6 +836,18 @@ export default function CaseDetailPage() {
       <FollowUpForm onSubmit={createFollowUp} onCancel={() => setDialog(null)} submitting={processing} />
     </OperationDialogContent>
   </OperationDialog>
+
+  <CalendarApprovalDialog
+    approval={inlineApproval}
+    deciding={decidingApproval}
+    onApprove={(approval) => void decideInlineApproval(approval, true)}
+    onReject={(approval) => void decideInlineApproval(approval, false)}
+    onDismiss={() => {
+      if (decidingApproval) return;
+      setInlineApproval(null);
+      toast.info("La solicitud queda pendiente en Aprobaciones.");
+    }}
+  />
 
   <ActionCenter
     open={actionCenterOpen}
@@ -778,7 +887,7 @@ export default function CaseDetailPage() {
         <Button variant="outline" onClick={() => setActionCenterOpen(true)} disabled={processing}>
           <MoreHorizontal />Más acciones
         </Button>
-        <Button onClick={() => void resolveCase()} disabled={processing || item.status === "resolved"}>
+        <Button onClick={() => void resolveCase()} disabled={processing || item.status === "resolved"} >
           <Check />{processing ? "Procesando..." : "Resolver caso"}
         </Button>
       </div>
@@ -835,6 +944,7 @@ export default function CaseDetailPage() {
             )}
           </CardContent>
         </Card>
+        {!isDemoId(id) && <CaseDocuments caseId={item.id} contactId={item.contact_id} />}
       <Card>
         <CardHeader className="flex-row items-center justify-between">
           <CardTitle className="text-[13px] uppercase tracking-wide">Análisis del agente</CardTitle>
@@ -895,20 +1005,32 @@ export default function CaseDetailPage() {
             <div className="space-y-4">
               {messages.length === 0 && <p className="text-xs text-muted-foreground">Aún no hay mensajes en esta conversación.</p>}
               {messages.map((message) => <div key={message.id} className={`flex gap-3 ${message.sender_type === "human" ? "justify-end" : ""}`}>
-                <div className={`rounded-lg p-3 max-w-[80%] ${message.sender_type === "human" ? "bg-primary text-primary-foreground" : "bg-muted/50"}`}>
-                  <div className="text-xs leading-relaxed"><MarkdownMessage content={getMessageText(message)} /></div>
-                  <p className="text-[10px] opacity-60 mt-2">{message.sender_type === "ai" ? "Agente IA" : message.sender_type === "system" ? "Sistema" : "Usuario"} · {formatDateTime(message.created_at)}</p>
+                <div className={`rounded-lg p-3 max-w-[80%] ${message.sender_type === "human" ? "bg-primary/10" : "bg-muted/50"}`}>
+                  <div className="text-xs leading-relaxed">
+                    <MarkdownMessage content={getMessageText(message)} />
+                  </div>
+                  <p className="text-[10px] opacity-60 mt-2">
+                    {message.sender_type === "ai" ? "Agente IA" : message.sender_type === "system" ? "Sistema" : "Usuario"} · {formatDateTime(message.created_at)}
+                  </p>
                 </div>
-                {message.sender_type !== "human" && <div className="h-7 w-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center shrink-0"><Bot className="h-3.5 w-3.5" /></div>}
+                {message.sender_type !== "human" && <div className="h-7 w-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center shrink-0">
+                  <Bot className="h-3.5 w-3.5" /></div>}
               </div>)}
             </div>
             {conversationStatus === "closed" && <div className="mt-6 rounded-lg border border-border bg-muted/40 p-4">
-              <p className="text-sm font-semibold">El chat se finalizó</p>
-              <p className="mt-1 text-xs text-muted-foreground">Envía un nuevo mensaje para reactivarlo.</p>
+              <p className="text-sm font-semibold">
+                El chat se finalizó
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Envía un nuevo mensaje para reactivarlo.
+              </p>
             </div>}
             {conversationStatus === "paused" && <div className="mt-6 rounded-lg border border-warning/40 bg-warning/10 p-4">
-              <p className="text-sm font-semibold">Conversación pausada por inactividad</p>
-              <p className="mt-1 text-xs text-muted-foreground">No hubo actividad durante el tiempo establecido. Puedes reanudarla o finalizar el caso.</p>
+              <p className="text-sm font-semibold">
+                Conversación pausada por inactividad
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                No hubo actividad durante el tiempo establecido. Puedes reanudarla o finalizar el caso.</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button size="sm" variant="outline" onClick={() => void updateConversation("resume")}>
                   <MessageSquare />Reanudar conversación
@@ -990,7 +1112,7 @@ export default function CaseDetailPage() {
 
           <CardContent className="space-y-2">
             <Button variant="outline" className="w-full justify-start"
-              onClick={() => void runCaseAction("analyze_case")} disabled={processing}>
+              onClick={() => void runCaseAction("analyze_case")} disabled={processing} style={{ background: "linear-gradient(145deg, #eaf1f6, #c2d0dc)", border: "2px solid #7692b0", color: "#333333"}}>
               <Sparkles />Analizar caso <ChevronRight className="ml-auto" />
             </Button>
             {pendingApproval ? (
