@@ -301,9 +301,7 @@ export default function EmailsPage() {
       void finishInboxRefresh();
     }, 15000);
     try {
-      await createAction("execute_workflow", {
-        workflow_code: "PE14",
-        input_data: { mode: "inbound_sync", lookback_hours: 72 },
+      await createAction("sync_emails", {
         idempotency_key: `pe14:inbound_sync:${crypto.randomUUID()}`,
       });
     } catch (error) {
@@ -440,10 +438,11 @@ export default function EmailsPage() {
     try {
       for (let index = 0; index < emailIds.length; index += 15) {
         const chunk = emailIds.slice(index, index + 15);
+        const workflowCode = chunk.length === 1 ? "PE01" : "PE01_BATCH";
         await createAction("execute_workflow", {
-          workflow_code: "PE01",
+          workflow_code: workflowCode,
           input_data: { email_ids: chunk, mode: "email_analysis" },
-          idempotency_key: `pe01:analyze:${crypto.randomUUID()}`,
+          idempotency_key: `${workflowCode.toLowerCase()}:analyze:${crypto.randomUUID()}`,
         });
       }
       toast.success(`Análisis enviado para ${emailIds.length} correo${emailIds.length === 1 ? "" : "s"} (${label}).`);
@@ -745,7 +744,12 @@ export default function EmailsPage() {
       </div>
       <OperationDialogFooter>
         <Button variant="outline" onClick={() => setAnalyzeOpen(false)} disabled={analyzing}>Cancelar</Button>
-        <Button onClick={() => analyzeBulk(Date.now())} disabled={analyzing}>
+        <Button
+          className="border-transparent text-white shadow-sm hover:brightness-110 disabled:grayscale"
+          onClick={() => analyzeBulk(Date.now())}
+          disabled={analyzing}
+          style={{ background: "linear-gradient(90deg, #2f589a 0%, #6748b0 80%)", color: "#f8fafc" }}
+        >
           {analyzing ? <Loader2 className="animate-spin" /> : <Sparkles />}
           {analyzing ? "Enviando…" : "Analizar correos"}
         </Button>
@@ -800,67 +804,83 @@ export default function EmailsPage() {
         <Button onClick={() => { setUsingDraft(false); setComposeMode("new"); setComposeOpen(true); }}>
           <Mail />Redactar correo
         </Button>
-        <Button variant="outline" onClick={() => { setAnalyzeScope(mailboxScope); setAnalyzeOpen(true); }} disabled={analyzing} style={{ background: "linear-gradient(to right, rgba(226, 219, 120, 0.6), rgba(150, 108, 12, 0.6), rgba(130, 100, 8, 0.8))" }}>
+        <Button
+          variant="outline"
+          className="border-transparent text-white shadow-sm hover:brightness-110 disabled:grayscale"
+          onClick={() => { setAnalyzeScope(mailboxScope); setAnalyzeOpen(true); }}
+          disabled={analyzing}
+          style={{ background: "linear-gradient(90deg, #2f589a 0%, #6748b0 80%)", color: "#f8fafc" }}
+        >
           <Sparkles />{analyzing ? "Analizando…" : "Analizar"}
         </Button>
       </div>
     </div>
-    <div className="grid gap-3 rounded-lg border bg-muted/20 p-3 lg:grid-cols-[minmax(240px,1fr)_auto] lg:items-end">
-      <div className="relative w-full min-w-0">
-        <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar en correos..." className="bg-background pl-9" />
+    <div className="space-y-3 rounded-xl border bg-card p-3 shadow-sm sm:p-4">
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="relative min-w-0">
+          <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar por remitente, asunto o empresa"
+            aria-label="Buscar correos por remitente, asunto o empresa"
+            className="h-11 bg-background pl-9 sm:h-10"
+          />
+        </div>
+        <select
+          aria-label="Buzón"
+          value={mailboxScope}
+          onChange={(event) => setMailboxScope(event.target.value as "mine" | "department" | "all")}
+          className="h-11 rounded-md border bg-background px-3 text-sm sm:h-10"
+        >
+          <option value="mine">Mi buzón</option>
+          <option value="department">Mi departamento</option>
+        </select>
       </div>
-      <select
-        aria-label="Buzón"
-        value={mailboxScope}
-        onChange={(event) => setMailboxScope(event.target.value as "mine" | "department" | "all")}
-        className="h-10 rounded-md border bg-background px-3 text-sm"
-      >
-        <option value="mine">Mi buzón</option>
-        <option value="department">Mi departamento</option>
-        {/* {canSeeAll && <option value="all">Toda la organización</option>} */}
-      </select>
-      <div className="flex min-w-0 flex-wrap items-center gap-2 lg:col-span-2">
-        <span className="mr-1 text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground">Vista</span>
-        <Button variant={directionFilter === "all" ? "secondary" : "outline"} size="sm" onClick={() => setDirectionFilter("all")}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-3 border-t pt-3">
+        <span className="mr-1 text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground">Dirección</span>
+        <Button variant={directionFilter === "all" ? "secondary" : "ghost"} size="sm" aria-pressed={directionFilter === "all"} onClick={() => setDirectionFilter("all")}>
           <Inbox />Todos <span className="font-mono text-[10px]">{accessibleEmails.length}</span>
         </Button>
-        <Button variant={directionFilter === "inbound" ? "secondary" : "outline"} size="sm" onClick={() => setDirectionFilter("inbound")}>
+        <Button variant={directionFilter === "inbound" ? "secondary" : "ghost"} size="sm" aria-pressed={directionFilter === "inbound"} onClick={() => setDirectionFilter("inbound")}>
           <ArrowDownLeft />Recibidos <span className="font-mono text-[10px]">{accessibleEmails.filter((email) => email.direction === "inbound").length}</span>
         </Button>
-        <Button variant={directionFilter === "outbound" ? "secondary" : "outline"} size="sm" onClick={() => setDirectionFilter("outbound")}>
+        <Button variant={directionFilter === "outbound" ? "secondary" : "ghost"} size="sm" aria-pressed={directionFilter === "outbound"} onClick={() => setDirectionFilter("outbound")}>
           <Send />Enviados <span className="font-mono text-[10px]">{accessibleEmails.filter((email) => email.direction === "outbound").length}</span>
         </Button>
         <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
-        <Button variant={filter === "urgent" ? "secondary" : "outline"} size="sm" onClick={() => setFilter("urgent")}>Urgentes</Button>
-        <Button variant={filter === "approval" ? "secondary" : "outline"} size="sm" onClick={() => setFilter("approval")}>
+        <span className="mr-1 text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground">Atención</span>
+        <Button variant={filter === "urgent" ? "secondary" : "ghost"} size="sm" aria-pressed={filter === "urgent"} onClick={() => setFilter("urgent")}>Urgentes</Button>
+        <Button variant={filter === "approval" ? "secondary" : "ghost"} size="sm" aria-pressed={filter === "approval"} onClick={() => setFilter("approval")}>
           <FileCheck2 />Requieren aprobación
         </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setSortDir((current) => current === "desc" ? "asc" : "desc")}
-          aria-label={sortDir === "desc" ? "Ordenar por más antiguos" : "Mostrar más recientes"}
-          title={sortDir === "desc" ? "Mostrando más recientes primero" : "Mostrando más antiguos primero"}
-        >
-          <ArrowUpDown />
-          {sortDir === "desc" ? "Más recientes" : "Más antiguos"}
-        </Button>
-        {hasActiveFilters ? (
-          <Button variant="ghost" size="sm" onClick={clearFilters} title="Restablecer filtros">
-            <RotateCcw />Limpiar filtros
+        <div className="ml-auto flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setSortDir((current) => current === "desc" ? "asc" : "desc")}
+            aria-label={sortDir === "desc" ? "Ordenar por más antiguos" : "Mostrar más recientes"}
+            title={sortDir === "desc" ? "Mostrando más recientes primero" : "Mostrando más antiguos primero"}
+          >
+            <ArrowUpDown />
+            {sortDir === "desc" ? "Más recientes" : "Más antiguos"}
           </Button>
-        ) : null}
+          {hasActiveFilters ? (
+            <Button variant="ghost" size="sm" onClick={clearFilters} title="Restablecer filtros">
+              <RotateCcw />Limpiar filtros
+            </Button>
+          ) : null}
+        </div>
       </div>
     </div>
 
       <Card className="overflow-hidden">
       <div className="grid min-w-0 grid-cols-1 divide-x md:grid-cols-[minmax(260px,300px)_minmax(0,1fr)]">
         <div className={`min-w-0 md:block ${mobilePanel === "inbox" ? "block" : "hidden"}`}>
-          <div className="h-12 px-4 border-b flex items-center justify-between">
+          <div className="flex h-12 items-center justify-between border-b bg-muted/20 px-4">
             <span className="text-xs font-semibold">Bandeja de entrada</span>
-            <span className="text-[11px] text-muted-foreground">{visible.length} mensajes</span>
-            </div>
+            <span className="text-[11px] tabular-nums text-muted-foreground">{visible.length} mensajes</span>
+          </div>
             {visibleSections.map((section) => (
               <section key={section.label} aria-label={section.label}>
                 <div className="flex items-center justify-between gap-2 border-b bg-muted/40 px-4 py-1.5">
@@ -868,31 +888,53 @@ export default function EmailsPage() {
                   <span className="shrink-0 text-[10px] text-muted-foreground">{section.emails.length}</span>
                 </div>
                 {section.emails.map((email) => (
-                <button key={email.id} onClick={() => selectEmail(email.id)} className={`w-full text-left p-4 border-b transition-colors ${selected?.id === email.id ? "bg-muted/55" : "hover:bg-muted/30"}`}>
+                <button
+                  key={email.id}
+                  type="button"
+                  onClick={() => selectEmail(email.id)}
+                  aria-current={selected?.id === email.id ? "true" : undefined}
+                  className={`w-full border-b p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selected?.id === email.id ? "bg-primary/5" : "hover:bg-muted/40"}`}
+                >
                   <div className="flex items-center gap-2">
                     <PriorityBadge priority={email.priority} />
-                    <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-[.08em] ${email.direction === "outbound" ? "border-blue-500/25 bg-blue-500/10 text-blue-700 dark:text-blue-300" : "border-red-500/25 bg-purple-500/10 text-purple-700 dark:text-red-300"}`}>
+                    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9px] font-medium uppercase tracking-[.06em] ${email.direction === "outbound" ? "border-blue-500/25 bg-blue-500/10 text-blue-700 dark:text-blue-300" : "border-red-500/25 bg-purple-500/10 text-purple-700 dark:text-red-300"}`}>
                       {email.direction === "outbound" ? <Send className="h-3 w-3" /> : <ArrowDownLeft className="h-3 w-3" />}
                       {email.direction === "outbound" ? "Enviado" : "Recibido"}
                     </span>
-                    <span className="ml-auto text-[10px] text-muted-foreground">
+                    <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
                       {formatRelativeTime(email.receivedAt)}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 mt-3">
-                    <p className={`text-xs truncate ${selected?.id === email.id ? "font-semibold" : "font-medium"}`}>{email.sender}</p>
+                  <div className="mt-3 flex items-center gap-2">
+                    <p className={`min-w-0 truncate text-xs ${selected?.id === email.id ? "font-semibold" : "font-medium"}`}>{email.sender}</p>
                     {email.emailConnectionId ? (
-                      <span className={`ml-auto shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-[.08em] ${mailboxKindById.get(email.emailConnectionId) === "department" ? "border-cyan-500/25 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300" : "border-green-500/40 bg-green-500/10 text-green-700 dark:text-green-300"}`}>
+                      <span
+                        className="ml-auto shrink-0 rounded-full px-2 py-0.5 text-[9px]"
+                        style={
+                          mailboxKindById.get(email.emailConnectionId) === "department"
+                            ? { background: "linear-gradient(90deg, #2f589a 0%, #6748b0 80%)", color: "#f8fafc", border: "1px solid #2caa9b" }
+                            : { background: "linear-gradient(90deg, #ffffff 20%, #c6c6c6 60%)", color: "#3f3f46", border: "1px solid #bcbcbc" }
+                        }
+                      >
                         {mailboxKindById.get(email.emailConnectionId) === "department" ? "Departamento" : "Personal"}
                       </span>
                     ) : (
-                      <span className="inline-flex shrink-0 items-center rounded border border-border px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-[.08em] text-muted-foreground">Compartida</span>
+                      <span
+                        className="ml-auto shrink-0 rounded-full px-2 py-0.5 text-[9px]"
+                        style={{ background: "linear-gradient(90deg, #22c55e 0%, #facc15 80%)", color: "#171717" }}
+                      >
+                        Compartida
+                      </span>
                     )}
                   </div>
-                  <p className="text-xs mt-1 truncate" title={email.subject}>{email.subject}</p>
-                  <p className="text-[11px] text-muted-foreground mt-1.5 line-clamp-1" title={email.preview}>{email.preview}</p>{email.requiresApproval &&
+                  <p className="mt-1 truncate text-xs font-medium" title={email.subject}>{email.subject || "Sin asunto"}</p>
+                  <p className="mt-1.5 line-clamp-2 text-[11px] leading-4 text-muted-foreground" title={email.preview}>{email.preview}</p>
+                  {email.requiresApproval && (
                     <Badge variant="warning" className="mt-3">
-                      <FileCheck2 className="h-3 w-3 mr-1" />Aprobación</Badge>}</button>
+                      <FileCheck2 className="mr-1 h-3 w-3" />Aprobación
+                    </Badge>
+                  )}
+                </button>
                 ))}
             </section>
             ))}
@@ -923,7 +965,7 @@ export default function EmailsPage() {
                   <div className="min-w-0 p-5 sm:p-8">
 
                     <div className="flex items-center gap-3 pb-6 border-b">
-                      <div className="h-9 w-9 rounded-full bg-[#e4e0d8] text-[#625b4c] flex items-center justify-center text-xs font-semibold">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold text-foreground">
                         {selected.sender.split(" ").map((n) => n[0]).join("").slice(0,2)}
                       </div>
                       <div>
@@ -976,7 +1018,7 @@ export default function EmailsPage() {
                         <Button
                           type="button"
                           variant="secondary"
-                          className="w-full border border-zinc-300 bg-gradient-to-br from-white via-purple-200 to-zinc-600 text-zinc-900 shadow-sm hover:from-white hover:via-purple-300 hover:to-zinc-600 sm:w-fit"
+                          className="w-full sm:w-fit"
                           onClick={() => setDraftOpen(true)}
                           aria-label="Abrir borrador generado"
                         >
@@ -993,7 +1035,13 @@ export default function EmailsPage() {
                       <Button variant="outline" onClick={() => { setUsingDraft(false); setComposeMode("forward"); setComposeOpen(true); }}>
                         Reenviar
                       </Button>
-                      <Button variant="outline" onClick={() => analyzeSelected()} disabled={analyzing} style={{ background: "linear-gradient(to right, rgba(226, 219, 120, 0.6), rgba(150, 108, 12, 0.4), rgba(128, 130, 8, 0.8))" }}>
+                      <Button
+                        variant="outline"
+                        className="border-transparent text-white shadow-sm hover:brightness-110 disabled:grayscale"
+                        onClick={() => analyzeSelected()}
+                        disabled={analyzing}
+                        style={{ background: "linear-gradient(90deg, #2f589a 0%, #6748b0 80%)", color: "#f8fafc" }}
+                      >
                         <Sparkles />{analyzing ? "Analizando…" : "Analizar"}
                       </Button>
                     </div>

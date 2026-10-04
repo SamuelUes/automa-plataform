@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { ArrowUpRight, ChevronRight, Clock3, FileCheck2, Inbox, MoreHorizontal, OctagonAlert, Sparkles, Workflow } from "lucide-react";
+import { ArrowUpRight, CalendarDays, ChevronRight, Clock3, FileCheck2, Inbox, MapPin, OctagonAlert, Sparkles, Workflow } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { type DemoCase } from "@/lib/demo-data";
-import { formatRelativeTime, getGreeting } from "@/lib/utils";
+import { formatDate, formatRelativeTime, formatTime, getGreeting } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { PriorityBadge, CaseStatusBadge } from "@/components/cases/status-badge";
 import { EmptyState } from "@/components/ui/states";
@@ -121,6 +122,55 @@ async function getDashboardSummary(context: DashboardContext) {
   };
 }
 
+type UpcomingCalendarEvent = {
+  id: string;
+  calendar_id: string;
+  title: string | null;
+  start_at: string;
+  end_at: string;
+  all_day: boolean;
+  location: string | null;
+  status: "confirmed" | "tentative" | "cancelled";
+  calendarType: "personal" | "department";
+};
+
+async function getUpcomingCalendarEvents(context: DashboardContext): Promise<UpcomingCalendarEvent[]> {
+  const supabase = (await createClient()) as any;
+  const now = new Date();
+  const weekEnd = new Date(now);
+  weekEnd.setDate(weekEnd.getDate() + 7);
+  const { data: calendars, error: calendarsError } = await supabase
+    .from("calendars")
+    .select("id,calendar_type")
+    .eq("organization_id", context.organizationId)
+    .eq("is_active", true)
+    .in("calendar_type", ["personal", "department"]);
+
+  if (calendarsError) throw calendarsError;
+  const visibleCalendars = (calendars || []) as Array<{ id: string; calendar_type: "personal" | "department" }>;
+  if (!visibleCalendars.length) return [];
+
+  const calendarTypes = new Map(visibleCalendars.map((calendar) => [calendar.id, calendar.calendar_type]));
+  const { data: events, error: eventsError } = await supabase
+    .from("calendar_events")
+    .select("id,calendar_id,title,start_at,end_at,all_day,location,status")
+    .eq("organization_id", context.organizationId)
+    .in("calendar_id", visibleCalendars.map((calendar) => calendar.id))
+    .gte("end_at", now.toISOString())
+    .lte("start_at", weekEnd.toISOString())
+    .neq("status", "cancelled")
+    .order("start_at", { ascending: true })
+    .limit(3);
+
+  if (eventsError) throw eventsError;
+
+  const visibleEvents = (events || []) as Array<Omit<UpcomingCalendarEvent, "calendarType">>;
+  return visibleEvents.map((event) => ({
+    ...event,
+    calendarType: calendarTypes.get(event.calendar_id) === "department" ? "department" : "personal",
+  }));
+}
+
 async function getWorkflowSummaries(context: DashboardContext): Promise<{ workflows: WorkflowSummary[]; total: number }> {
   const supabase = await createClient();
   const { data, count } = await supabase
@@ -159,7 +209,7 @@ export default async function DashboardPage() {
     return null;
   }
 
-  const [cases, summary, workflowSummary, recentActivity] = await Promise.all([
+  const [cases, summary, workflowSummary, recentActivity, upcomingCalendarEvents] = await Promise.all([
     getCases(context),
     getDashboardSummary(context),
     context.role === "owner"
@@ -168,14 +218,18 @@ export default async function DashboardPage() {
     context.role === "owner"
       ? getRecentActivity(context)
       : Promise.resolve([] as RecentActivity[]),
+    getUpcomingCalendarEvents(context),
   ]);
   const { userName } = context;
   const workflowSummaries = workflowSummary.workflows;
   const priorityOrder = { critical: 5, urgent: 4, high: 3, normal: 2, low: 1 } as const;
-  const attention = [...cases].sort((a, b) => {
-    const priorityDifference = (priorityOrder[b.priority as keyof typeof priorityOrder] ?? 0) - (priorityOrder[a.priority as keyof typeof priorityOrder] ?? 0);
-    return priorityDifference || new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
-  });
+  const attention = cases
+    .filter((item) => !["resolved", "closed", "cancelled"].includes(item.status))
+    .sort((a, b) => {
+      const priorityDifference = (priorityOrder[b.priority as keyof typeof priorityOrder] ?? 0) - (priorityOrder[a.priority as keyof typeof priorityOrder] ?? 0);
+      return priorityDifference || new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+    });
+  const priorityCases = attention.slice(0, 6);
   return (
   <div className="min-w-0 space-y-8">
     <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
@@ -189,24 +243,42 @@ export default async function DashboardPage() {
       <RefreshDashboardButton />
     </div>
 
+    <nav aria-label="Accesos rápidos" className="flex flex-wrap gap-2">
+      <Button asChild variant="outline" size="sm">
+        <Link href="/approvals">
+          <FileCheck2 />Aprobaciones <Badge variant="secondary" className="ml-1 tabular-nums">{summary.pendingApprovals}</Badge>
+        </Link>
+      </Button>
+      <Button asChild variant="outline" size="sm">
+        <Link href="/follow-ups">
+          <Clock3 />Seguimientos <Badge variant="secondary" className="ml-1 tabular-nums">{summary.openFollowUps}</Badge>
+        </Link>
+      </Button>
+      <Button asChild variant="outline" size="sm">
+        <Link href="/emails"><Inbox />Bandeja de correos</Link>
+      </Button>
+    </nav>
+
     <section>
-      <div className="flex items-center justify-between mb-4">
+      <div className="mb-4 flex items-center justify-between gap-4">
         <div>
-          <h2 className="text-[13px] font-semibold tracking-wide uppercase">Todos los casos</h2>
-          <p className="text-xs text-muted-foreground mt-1">Ordenados de mayor a menor importancia.</p>
+          <div className="flex items-center gap-2">
+            <h2 className="text-[13px] font-semibold tracking-wide uppercase">Casos que requieren atención</h2>
+            <Badge variant="secondary" className="tabular-nums">{attention.length}</Badge>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">Casos activos, ordenados por prioridad y actividad reciente.</p>
         </div>
-        <Link href="/cases" className="text-xs font-medium text-muted-foreground hover:text-foreground flex items-center gap-1">Gestionar <ArrowUpRight className="h-3.5 w-3.5" /></Link>
+        <Link href="/cases" className="flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
+          Ver todos <ArrowUpRight className="h-3.5 w-3.5" />
+        </Link>
       </div>
 
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-        {attention.map((item) => (
-          <Card key={item.id} className="group hover:border-foreground/25 transition-colors">
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {priorityCases.map((item) => (
+          <Card key={item.id} className="group transition-colors hover:border-foreground/25">
             <CardContent className="p-4">
               <div className="flex items-start justify-between gap-3">
                 <PriorityBadge priority={item.priority as any} />
-                <button aria-label="Más opciones" className="opacity-0 group-hover:opacity-100 transition-opacity">
-                  <MoreHorizontal className="h-4 w-4 text-muted-foreground" />
-                </button>
               </div>
               <Link href={`/cases/${item.id}`} className="block mt-4">
                 <h3 className="font-medium text-sm leading-snug group-hover:underline underline-offset-4">{item.title}</h3>
@@ -225,11 +297,11 @@ export default async function DashboardPage() {
             </CardContent>
           </Card>
         ))}
-        {attention.length === 0 ? <Card className="sm:col-span-2 xl:col-span-4"><EmptyState compact title="No hay casos" description="Los casos de tu organización aparecerán aquí." /></Card> : null}
+        {attention.length === 0 ? <Card className="sm:col-span-2 xl:col-span-3"><EmptyState compact title="No hay casos pendientes de atención" description="Los casos activos aparecerán aquí cuando los haya." /></Card> : null}
       </div>
     </section>
 
-    <div className="grid gap-6 xl:grid-cols-[1.1fr_.9fr]">
+    <div className={context.role === "owner" ? "grid gap-6 xl:grid-cols-[1.1fr_.9fr]" : "grid gap-6"}>
       <Card>
         <CardHeader className="flex-row items-center justify-between pb-4">
           <div>
@@ -240,26 +312,26 @@ export default async function DashboardPage() {
         </CardHeader>
 
         <CardContent className="grid grid-cols-2 gap-y-5 sm:grid-cols-4 sm:gap-y-0">
-          <div className="min-w-0 border-b border-r pb-4 pr-4 sm:border-b-0 sm:pb-0">
-            <Inbox className="mb-3 h-4 w-4 text-muted-foreground" />
+          <Link href="/emails" aria-label={`Ver correos registrados hoy: ${summary.emailsProcessed}`} className="group min-w-0 rounded-lg border-b border-r pb-4 pr-4 transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:border-b-0 sm:pb-0">
+            <Inbox className="mb-3 h-4 w-4 text-muted-foreground transition-colors group-hover:text-primary" />
             <p className="text-2xl font-semibold tracking-tight tabular-nums">{summary.emailsProcessed.toLocaleString("es-ES")}</p>
-            <p className="text-xs text-muted-foreground mt-1">Correos procesados</p>
-          </div>
-          <div className="min-w-0 border-b pb-4 pl-4 sm:border-b-0 sm:border-r sm:pb-0">
-            <FileCheck2 className="mb-3 h-4 w-4 text-muted-foreground" />
+            <p className="mt-1 text-xs text-muted-foreground">Correos registrados hoy</p>
+          </Link>
+          <Link href="/cases" aria-label={`Ver casos activos: ${summary.activeCases}`} className="group min-w-0 rounded-lg border-b pb-4 pl-4 transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:border-b-0 sm:border-r sm:pb-0">
+            <FileCheck2 className="mb-3 h-4 w-4 text-muted-foreground transition-colors group-hover:text-primary" />
             <p className="text-2xl font-semibold tracking-tight tabular-nums">{summary.activeCases.toLocaleString("es-ES")}</p>
-            <p className="text-xs text-muted-foreground mt-1">Casos activos</p>
-          </div>
-          <div className="min-w-0 border-r pr-4 sm:px-4">
+            <p className="mt-1 text-xs text-muted-foreground">Casos activos</p>
+          </Link>
+          <Link href="/approvals" aria-label={`Ver aprobaciones pendientes: ${summary.pendingApprovals}`} className="group min-w-0 rounded-lg border-r pr-4 transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4">
             <OctagonAlert className="mb-3 h-4 w-4 text-warning" />
             <p className="text-2xl font-semibold tracking-tight tabular-nums">{summary.pendingApprovals.toLocaleString("es-ES")}</p>
-            <p className="text-xs text-muted-foreground mt-1">Aprobaciones</p>
-          </div>
-          <div className="min-w-0 pl-4">
-            <Clock3 className="mb-3 h-4 w-4 text-muted-foreground" />
+            <p className="mt-1 text-xs text-muted-foreground">Aprobaciones pendientes</p>
+          </Link>
+          <Link href="/follow-ups" aria-label={`Ver seguimientos abiertos: ${summary.openFollowUps}`} className="group min-w-0 rounded-lg pl-4 transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <Clock3 className="mb-3 h-4 w-4 text-muted-foreground transition-colors group-hover:text-primary" />
             <p className="text-2xl font-semibold tracking-tight tabular-nums">{summary.openFollowUps.toLocaleString("es-ES")}</p>
-            <p className="text-xs text-muted-foreground mt-1">Seguimientos</p>
-          </div>
+            <p className="mt-1 text-xs text-muted-foreground">Seguimientos</p>
+          </Link>
         </CardContent>
       </Card>
 
@@ -293,6 +365,67 @@ export default async function DashboardPage() {
         </Card>
       ) : null}
     </div>
+
+    <Card className="overflow-hidden">
+      <CardHeader className="flex-row items-center justify-between gap-3 pb-4">
+        <div>
+          <CardTitle className="text-[13px] uppercase tracking-wide">Próximos eventos</CardTitle>
+          <p className="mt-1 text-xs text-muted-foreground">Agenda personal y del departamento, próximos 7 días.</p>
+        </div>
+        <Button asChild variant="ghost" size="sm" className="shrink-0">
+          <Link href="/calendar">Ver calendario <ChevronRight /></Link>
+        </Button>
+      </CardHeader>
+      <CardContent className="p-0">
+        {upcomingCalendarEvents.length ? (
+          <div className="divide-y">
+            {upcomingCalendarEvents.map((event) => (
+              <Link
+                key={event.id}
+                href={`/calendar?eventId=${encodeURIComponent(event.id)}`}
+                className="group flex min-w-0 items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/30 focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-6"
+              >
+                <div className="w-28 shrink-0">
+                  <p className="text-xs font-medium capitalize">{formatDate(event.start_at)}</p>
+                  <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                    {event.all_day ? "Todo el día" : `${formatTime(event.start_at)}–${formatTime(event.end_at)}`}
+                  </p>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <p className="truncate text-sm font-medium group-hover:text-primary">{event.title || "Sin título"}</p>
+                    {event.status === "tentative" && <Badge variant="warning">Tentativo</Badge>}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {event.location && (
+                      <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+                        <MapPin className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{event.location}</span>
+                      </span>
+                    )}
+                    <Badge variant={event.calendarType === "department" ? "secondary" : "outline"}>
+                      {event.calendarType === "department" ? "Departamento" : "Personal"}
+                    </Badge>
+                  </div>
+                </div>
+                <ArrowUpRight className="h-4 w-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            compact
+            title="Agenda despejada"
+            description="No hay eventos personales o del departamento en los próximos 7 días."
+            action={
+              <Button asChild variant="outline" size="sm">
+                <Link href="/calendar"><CalendarDays />Abrir calendario</Link>
+              </Button>
+            }
+          />
+        )}
+      </CardContent>
+    </Card>
 
     {context.role === "owner" ? (
       <Card>

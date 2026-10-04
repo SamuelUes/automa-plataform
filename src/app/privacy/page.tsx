@@ -2,97 +2,122 @@ import type { Metadata } from "next";
 import { LegalPage } from "@/components/legal/legal-page";
 
 export const metadata: Metadata = {
-  title: "Política de privacidad | Prologistica AI",
-  description: "Conoce cómo ImpulsaTEC trata la información de las personas y organizaciones que usan Prologistica AI.",
+  title: "Política de privacidad | Automa-Platform",
+  description: "Información detallada sobre los datos que Automa-Platform recopila, usa, almacena y comparte.",
 };
 
 const sections = [
   {
-    id: "alcance",
-    title: "1. Alcance y responsable",
+    id: "responsable",
+    title: "1. Quién opera el servicio",
     content: (
       <>
-        <p>Esta Política de privacidad explica cómo ImpulsaTEC (&quot;ImpulsaTEC&quot;, &quot;nosotros&quot; o &quot;nuestro&quot;) recopila, usa, conserva y protege la información relacionada con Prologistica AI, una plataforma para gestionar operaciones, correos, calendarios, casos, automatizaciones y conversaciones asistidas por inteligencia artificial.</p>
-        <p>ImpulsaTEC es responsable de la información necesaria para operar la plataforma, administrar cuentas, prestar soporte y mejorar la seguridad. Cuando una empresa contrata el servicio y carga información de sus clientes, proveedores, colaboradores o contactos, esa empresa decide para qué se usa esa información. En ese caso, la empresa cliente es responsable del tratamiento y debe contar con la base legal y las autorizaciones que correspondan.</p>
+        <p>Automa-Platform es una plataforma de ImpulsaTEC para gestionar correos, calendarios, casos, documentos, tareas, aprobaciones y automatizaciones empresariales. Esta política explica cómo se tratan los datos cuando visitas el sitio, creas una cuenta o usas una integración.</p>
+        <p>ImpulsaTEC administra los datos necesarios para crear cuentas, proteger el servicio y atender consultas. La empresa que contrata la plataforma decide qué información incorpora sobre sus clientes, proveedores, colaboradores y contactos, y para qué la usa. Para esos datos, la empresa cliente determina las finalidades y debe informar a las personas correspondientes.</p>
       </>
     ),
   },
   {
-    id: "informacion",
-    title: "2. Información que tratamos",
+    id: "datos",
+    title: "2. Datos que podemos tratar",
     content: (
       <>
-        <p>Según cómo se use el servicio, podemos tratar:</p>
+        <p>Los datos dependen de las funciones que habilite cada organización. Pueden incluir:</p>
         <ul>
-          <li><strong>Datos de cuenta:</strong> nombre, correo corporativo, cargo, organización, rol, preferencias y datos necesarios para autenticar el acceso.</li>
-          <li><strong>Información operativa:</strong> casos, tareas, aprobaciones, notas, eventos, seguimientos, archivos y registros creados por una organización.</li>
-          <li><strong>Datos de integraciones:</strong> identificadores y permisos necesarios para conectar servicios de correo, calendario, almacenamiento u otras herramientas autorizadas por la organización.</li>
-          <li><strong>Contenido procesado:</strong> mensajes, documentos y otros datos que la empresa decida enviar a la plataforma o a sus automatizaciones.</li>
-          <li><strong>Datos técnicos:</strong> dirección IP, navegador, dispositivo, registros de actividad, errores y eventos de seguridad.</li>
+          <li><strong>Cuenta y organización:</strong> nombre, correo electrónico, identificador de usuario, organización, departamento, rol, estado de la cuenta e invitaciones.</li>
+          <li><strong>Registros de trabajo:</strong> contactos, casos, asignaciones, notas, tareas, aprobaciones, seguimientos, acciones, ejecuciones de automatización y eventos de calendario.</li>
+          <li><strong>Correo conectado:</strong> dirección del buzón, remitente, destinatarios, copias, asunto, contenido del mensaje, fecha, identificadores de conversación y categorías disponibles. La sincronización de correo guarda el contenido del mensaje y sus datos asociados; no descarga el contenido de los adjuntos como parte de esa sincronización.</li>
+          <li><strong>Calendario conectado:</strong> nombre y dirección de la cuenta, calendarios seleccionados y, según la acción, título, descripción, fecha, hora, zona horaria, ubicación, asistentes y enlace de reunión.</li>
+          <li><strong>Documentos y conversaciones:</strong> archivos que una persona carga, su contenido cuando se solicita análisis, instrucciones y mensajes enviados al asistente, respuestas, resúmenes y memorias que el usuario decida guardar.</li>
+          <li><strong>Datos de conexión:</strong> proveedor, permisos autorizados, estado de la integración y tokens de acceso y renovación. Los tokens se cifran antes de guardarse.</li>
+          <li><strong>Datos técnicos y de seguridad:</strong> registros de acceso, actividad, solicitudes, errores y eventos necesarios para operar el servicio, investigar problemas y proteger las cuentas.</li>
         </ul>
-        <p>No solicitamos datos sensibles para operar el servicio. La organización cliente debe evitar cargar información que no sea necesaria para el uso contratado y debe aplicar sus propias reglas de clasificación y acceso.</p>
+        <p>Los mensajes y documentos pueden incluir datos personales o sensibles que una organización haya recibido de terceros. La organización debe cargar únicamente información necesaria y contar con las autorizaciones que correspondan.</p>
       </>
     ),
   },
   {
     id: "finalidades",
-    title: "3. Para qué usamos la información",
+    title: "3. Cómo usamos los datos",
     content: (
       <>
-        <p>Usamos la información para prestar y mantener el servicio, permitir el trabajo colaborativo dentro de cada organización, ejecutar automatizaciones solicitadas, sincronizar integraciones autorizadas, atender solicitudes de soporte, prevenir abusos, detectar incidentes y cumplir obligaciones legales.</p>
-        <p>También podemos usar información técnica y datos agregados que no permitan identificar a una persona para medir rendimiento, diagnosticar fallos y mejorar la plataforma. No vendemos información personal ni usamos el contenido de una organización para crear perfiles publicitarios.</p>
+        <p>Usamos los datos para autenticar usuarios, aplicar permisos por organización y rol, mostrar y mantener los registros de trabajo, prestar soporte, proteger el servicio y cumplir obligaciones legales.</p>
+        <p>Cuando una persona conecta un buzón, usamos los permisos concedidos para sincronizar mensajes y mostrarlos en la bandeja de la organización. Las funciones habilitadas pueden analizar mensajes, asociarlos a casos y preparar borradores. El envío de un mensaje se realiza cuando un usuario inicia o aprueba esa acción.</p>
+        <p>Cuando una persona conecta un calendario, usamos los permisos concedidos para consultar los calendarios disponibles y, según la función que se utilice, sincronizar, crear, actualizar o cancelar eventos.</p>
+        <p>También procesamos documentos, conversaciones, eventos e instrucciones cuando el usuario solicita una función de análisis o automatización. No vendemos datos personales ni usamos los datos obtenidos de Google para publicidad.</p>
+      </>
+    ),
+  },
+  {
+    id: "google",
+    title: "4. Datos de Google y permisos de Gmail",
+    content: (
+      <>
+        <p>Si conectas una cuenta de Google, Automa-Platform recibe la dirección e identidad básica de la cuenta y accede a los datos de Gmail o Google Calendar cubiertos por los permisos que aceptas en la pantalla de consentimiento. En el correo, esto puede incluir mensajes, remitentes, destinatarios, asunto, contenido, fecha, conversación y categorías. En Calendar, puede incluir calendarios y detalles de eventos, como título, horario, asistentes y ubicación.</p>
+        <p>Usamos esos datos únicamente para ofrecer las funciones que la organización habilita: mostrar y sincronizar correo, analizar mensajes a solicitud del usuario, preparar borradores, enviar mensajes iniciados o aprobados por un usuario y gestionar eventos de calendario. No vendemos datos de Google, no los usamos para publicidad y no los usamos para entrenar modelos generales de inteligencia artificial o aprendizaje automático.</p>
+        <p>Cuando una función solicitada requiere análisis mediante inteligencia artificial, el contenido pertinente puede enviarse a los proveedores de IA descritos en esta política para producir ese resultado. No autorizamos que esos proveedores usen los datos de Google para entrenar modelos generales.</p>
+        <p>El uso de información recibida de las API de Google cumple con la <a href="https://developers.google.com/terms/api-services-user-data-policy">Política de datos de usuario de los servicios API de Google</a>, incluidos sus requisitos de uso limitado. Puedes retirar el acceso desde la configuración de Automa-Platform o desde los controles de seguridad de tu cuenta de Google. Al desconectar una cuenta, eliminamos de la conexión los tokens almacenados; los correos o eventos ya importados permanecen en el espacio de la organización hasta que esta solicite su eliminación.</p>
       </>
     ),
   },
   {
     id: "ia",
-    title: "4. Inteligencia artificial y automatizaciones",
+    title: "5. Inteligencia artificial y automatizaciones",
     content: (
       <>
-        <p>Algunas funciones pueden analizar instrucciones, correos, casos, documentos o eventos para generar resúmenes, clasificaciones, sugerencias y acciones automatizadas. La disponibilidad y el alcance de estas funciones depende de la configuración de cada organización.</p>
-        <p>La inteligencia artificial puede equivocarse. La empresa cliente y sus usuarios deben revisar los resultados antes de tomar decisiones relevantes, enviar comunicaciones, modificar registros o ejecutar acciones que puedan afectar a terceros. El uso de estas funciones no sustituye la supervisión humana ni el criterio profesional.</p>
-        <p>Cuando recurrimos a proveedores tecnológicos para procesar solicitudes de IA, aplicamos controles contractuales y técnicos razonables y compartimos únicamente la información necesaria para prestar la función habilitada.</p>
+        <p>Las funciones asistidas por inteligencia artificial pueden resumir, clasificar o analizar instrucciones, correos, casos, documentos y conversaciones, y preparar borradores o sugerencias. En las funciones que lo requieren, el texto pertinente y el contexto necesario se envían a proveedores de modelos, incluidos OpenAI y Anthropic, para obtener una respuesta. Los resultados se guardan en el espacio de la organización cuando la función lo requiere.</p>
+        <p>Los modelos pueden equivocarse o producir resultados incompletos. La persona usuaria debe revisarlos antes de tomar decisiones, modificar registros o comunicarse con terceros. Una acción que requiere aprobación no se ejecuta hasta que se cumpla el control de aprobación configurado.</p>
+        <p>Automa-Platform no usa el contenido de correos o documentos de una organización para entrenar modelos generales. El contenido se procesa para responder a la función solicitada y no se utiliza para publicidad.</p>
       </>
     ),
   },
   {
-    id: "comparticion",
-    title: "5. Proveedores y transferencias",
+    id: "proveedores",
+    title: "6. Proveedores, divulgación y transferencias",
     content: (
       <>
-        <p>Podemos contratar proveedores que nos ayudan con alojamiento, autenticación, almacenamiento, correo, observabilidad, seguridad, pagos e inteligencia artificial. Estos proveedores solo pueden acceder a la información necesaria para prestar sus servicios y deben mantener medidas de protección adecuadas.</p>
-        <p>Algunos proveedores pueden operar desde un país distinto al de la organización o del usuario. Al usar la plataforma, la organización reconoce que pueden existir transferencias internacionales y acepta que ImpulsaTEC adopte las garantías contractuales, técnicas o legales disponibles para proteger la información.</p>
-        <p>También podremos revelar información cuando sea necesario para cumplir una obligación legal, responder a un requerimiento válido, proteger derechos y seguridad, investigar fraude o hacer cumplir nuestras condiciones.</p>
+        <p>Para operar la plataforma, podemos compartir los datos necesarios con proveedores que prestan servicios por cuenta de ImpulsaTEC:</p>
+        <ul>
+          <li><strong>Supabase:</strong> autenticación, base de datos, almacenamiento y ejecución de funciones de backend.</li>
+          <li><strong>Vercel:</strong> alojamiento y entrega de la aplicación web.</li>
+          <li><strong>n8n:</strong> ejecución y coordinación de automatizaciones.</li>
+          <li><strong>OpenAI y Anthropic:</strong> procesamiento de solicitudes de inteligencia artificial cuando una función habilitada los utiliza.</li>
+          <li><strong>Google y Microsoft:</strong> autenticación de las integraciones y acceso a los buzones o calendarios que el usuario conecta.</li>
+          <li><strong>Twilio:</strong> procesamiento de mensajes de WhatsApp cuando la organización habilita esa integración.</li>
+        </ul>
+        <p>Estos proveedores reciben solo los datos necesarios para la función correspondiente y los procesan conforme a sus términos y compromisos de servicio. No compartimos datos de Google con terceros para publicidad ni para fines independientes de Automa-Platform. También podemos divulgar información si una norma, autoridad competente o necesidad de seguridad lo requiere.</p>
+        <p>Algunos proveedores pueden procesar información fuera del país donde se encuentra la organización o el usuario. El lugar de procesamiento depende de la infraestructura y configuración del proveedor. Cuando corresponda, ImpulsaTEC aplica las garantías legales disponibles para transferencias internacionales.</p>
       </>
     ),
   },
   {
-    id: "seguridad",
-    title: "6. Seguridad y conservación",
+    id: "conservacion",
+    title: "7. Seguridad y conservación",
     content: (
       <>
-        <p>Aplicamos controles de acceso por organización y rol, autenticación, cifrado en tránsito, registros de actividad y medidas de respaldo y recuperación acordes con la naturaleza del servicio. Ningún servicio conectado a Internet puede garantizar seguridad absoluta, por lo que también pedimos a cada organización que proteja sus credenciales, limite permisos y revise las integraciones autorizadas.</p>
-        <p>Conservamos la información mientras la cuenta esté activa o sea necesaria para prestar el servicio. Después de la cancelación, podemos conservar copias limitadas durante el tiempo necesario para cumplir obligaciones legales, resolver disputas, prevenir abuso o mantener respaldos que se eliminen conforme a sus ciclos habituales.</p>
+        <p>Aplicamos controles de acceso por organización y rol. Las conexiones usan transporte cifrado y los tokens OAuth se cifran antes de guardarse. Limitamos el acceso a datos al personal y proveedores que los necesitan para operar, mantener o proteger el servicio.</p>
+        <p>Conservamos los datos de trabajo mientras la organización mantenga el servicio o hasta que solicite su eliminación, salvo que debamos conservarlos para cumplir la ley, resolver disputas o proteger la seguridad. Al cancelar el servicio, la organización puede solicitar la eliminación de sus datos. Las copias de respaldo se eliminan conforme a los ciclos de conservación del proveedor que las almacena; no fijamos en esta política un plazo único para todos los tipos de datos y respaldos.</p>
+        <p>Al desconectar una integración, eliminamos los tokens de esa conexión, pero no se borran automáticamente los mensajes, documentos o eventos que ya se hayan incorporado al espacio de la organización. La organización puede solicitar su eliminación escribiendo al contacto indicado abajo.</p>
       </>
     ),
   },
   {
     id: "derechos",
-    title: "7. Derechos y solicitudes",
+    title: "8. Derechos y controles",
     content: (
       <>
-        <p>Dependiendo de la legislación aplicable, puedes solicitar acceso, corrección, actualización, eliminación, limitación u oposición al tratamiento de tus datos, así como retirar un consentimiento cuando el tratamiento se base en él. También puedes presentar una reclamación ante la autoridad de protección de datos competente.</p>
-        <p>Si tus datos aparecen dentro del espacio de una empresa cliente, normalmente debes dirigir la solicitud a esa empresa. ImpulsaTEC colaborará con el cliente cuando corresponda. Para consultas sobre el tratamiento que realiza ImpulsaTEC, escribe a <a href="mailto:legal@impulsatec.com">legal@impulsatec.com</a>.</p>
+        <p>Según la legislación aplicable, puedes solicitar acceso, corrección, actualización, eliminación, limitación u oposición al tratamiento, o retirar un consentimiento cuando corresponda. También puedes desconectar tus integraciones y retirar permisos desde el proveedor externo.</p>
+        <p>Si tus datos están en el espacio de una empresa cliente, dirige la solicitud a esa empresa, que administra ese espacio. ImpulsaTEC ayudará al cliente a atender solicitudes relacionadas con datos procesados por cuenta suya. Para consultas sobre datos de cuenta o sobre el tratamiento realizado por ImpulsaTEC, escribe a <a href="mailto:legal@impulsatec.com">legal@impulsatec.com</a>.</p>
       </>
     ),
   },
   {
-    id: "cambios",
-    title: "8. Cambios y contacto",
+    id: "cambios-contacto",
+    title: "9. Cambios y contacto",
     content: (
       <>
-        <p>Podemos actualizar esta política para reflejar cambios en el servicio, en la ley o en nuestros procesos. Publicaremos la versión vigente en esta página y actualizaremos la fecha indicada al inicio. Si el cambio afecta de forma relevante los derechos de los usuarios, procuraremos notificarlo por un canal razonable.</p>
-        <p>Para preguntas sobre privacidad, seguridad o ejercicio de derechos, contacta a <a href="mailto:legal@impulsatec.com">legal@impulsatec.com</a>. Antes de publicar este documento, la empresa debe completar y validar sus datos legales, domicilio, jurisdicción y canales oficiales de atención.</p>
+        <p>Actualizaremos esta página cuando cambien de forma relevante las funciones, los datos tratados o esta política. Publicaremos la versión vigente aquí y comunicaremos los cambios importantes a través de un canal razonable.</p>
+        <p>Automa-Platform es operada por ImpulsaTEC. Para preguntas sobre privacidad, seguridad, datos de Google o solicitudes de eliminación, contacta a <a href="mailto:legal@impulsatec.com">legal@impulsatec.com</a>.</p>
       </>
     ),
   },
@@ -103,8 +128,8 @@ export default function PrivacyPage() {
     <LegalPage
       eyebrow="Privacidad"
       title="Política de privacidad"
-      intro="Explicamos qué información necesita Prologistica AI para funcionar, qué papel tiene ImpulsaTEC y qué responsabilidades conserva cada empresa que usa la plataforma."
-      effectiveDate="23 de septiembre de 2026"
+      intro="Esta política detalla qué datos trata Automa-Platform, cómo usa la información de Google, qué proveedores intervienen y cómo puedes ejercer tus controles."
+      effectiveDate="30 de septiembre de 2026"
       sections={sections}
       otherDocument={{ href: "/terms", label: "Ver condiciones de servicio" }}
     />

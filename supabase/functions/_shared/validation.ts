@@ -29,6 +29,7 @@ export const actionInputSchema = z.object({
     "connect_mailbox",
     "disconnect_mailbox",
     "execute_workflow",
+    "sync_emails",
     "sync_calendar",
   ]),
   idempotency_key: z.string().min(8).max(200),

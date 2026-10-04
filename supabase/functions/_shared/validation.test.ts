@@ -102,6 +102,14 @@ Deno.test("actionInputSchema accepts calendar action types", () => {
   }
 });
 
+Deno.test("actionInputSchema accepts email inbox sync dispatches", () => {
+  const parsed = actionInputSchema.safeParse({
+    action_type: "sync_emails",
+    idempotency_key: "email-sync:test",
+  });
+  if (!parsed.success) throw new Error("sync_emails action was rejected");
+});
+
 Deno.test("actionInputSchema accepts document analysis dispatches", () => {
   const parsed = actionInputSchema.safeParse({
     action_type: "analyze_documents",

@@ -8,7 +8,7 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const mono = IBM_Plex_Mono({ subsets: ["latin"], variable: "--font-mono", weight: ["400", "500"] });
 
 export const metadata: Metadata = {
-  title: "Prologistica AI Command Center",
+  title: "Automa-Platform",
   description: "Centro de control ejecutivo para agentes IA y automatizaciones.",
   icons: {
     icon: [

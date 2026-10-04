@@ -51,6 +51,15 @@ const priorityMeta: Record<ApprovalPriority, { label: string; variant: "danger" 
   low: { label: "Baja", variant: "secondary" },
 };
 const priorityRank: Record<ApprovalPriority, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+const emailActions = new Set(["approve_email", "reject_approval", "send_email", "create_email_draft", "discard_email_draft", "connect_mailbox", "disconnect_mailbox"]);
+const calendarActions = new Set(["sync_calendar", "schedule_meeting", "update_meeting", "cancel_meeting", "connect_calendar", "disconnect_calendar"]);
+
+function approvalCategory(group: ApprovalGroup) {
+  if (group.caseId) return `CASO #${group.caseNumber}`;
+  if (group.actionType && emailActions.has(group.actionType)) return "CORREO";
+  if (group.actionType && calendarActions.has(group.actionType)) return "CALENDARIO";
+  return "ACCIÓN";
+}
 
 export function ApprovalsPanel() {
   const router = useRouter();
@@ -93,7 +102,7 @@ export function ApprovalsPanel() {
         caseId: row.case_id ?? null,
         caseNumber: relatedCase?.case_number || 0,
         title: relatedCase?.title || (typeof decisionPayload.title === "string" ? decisionPayload.title : null) || "Aprobación pendiente",
-        company: contact?.company || (actionType ? "Calendario" : "Cliente sin empresa"),
+        company: contact?.company || "Cliente sin empresa",
         requestedAt: row.requested_at,
         draft: decisionPayload.draft ? String(decisionPayload.draft) : "Consulta el caso relacionado para revisar el contenido propuesto.",
         reason: row.comment || "Esta acción requiere validación humana.",
@@ -347,7 +356,7 @@ export function ApprovalsPanel() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-mono text-[10px] text-muted-foreground">
-                      {group.caseId ? `CASO #${group.caseNumber}` : "CALENDARIO"}
+                      {approvalCategory(group)}
                     </span>
                     <Badge variant={priorityMeta[group.priority].variant}>
                       {priorityMeta[group.priority].label}
@@ -386,7 +395,7 @@ export function ApprovalsPanel() {
               Aprobaciones pendientes
             </p>
             <p className="text-[11px] text-muted-foreground truncate">
-              {openCase.caseId ? `Caso #${openCase.caseNumber}` : "Calendario"} · {openCase.title} · {openCase.company}
+              {openCase.caseId ? `Caso #${openCase.caseNumber}` : "Acción"} · {openCase.title} · {openCase.company}
             </p>
           </div>
           {openCase.caseId && (

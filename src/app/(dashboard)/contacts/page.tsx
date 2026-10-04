@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Mail, MapPin, Pencil, Phone, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,9 @@ const emptyForm: ContactForm = {
 };
 
 export default function ContactsPage() {
+  const router = useRouter();
+  const contactIdFromUrl = useSearchParams().get("contactId");
+  const openedContactIdRef = useRef<string | null>(null);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -53,6 +57,21 @@ export default function ContactsPage() {
   }, []);
 
   useEffect(() => { void loadContacts(); }, [loadContacts]);
+
+  useEffect(() => {
+    if (!contactIdFromUrl) {
+      openedContactIdRef.current = null;
+      return;
+    }
+    if (loading || openedContactIdRef.current === contactIdFromUrl) return;
+    const contact = contacts.find((item) => item.id === contactIdFromUrl);
+    if (!contact) return;
+    openedContactIdRef.current = contact.id;
+    setEditing(contact);
+    setForm({ name: contact.name || "", email: contact.email || "", phone: contact.phone || "", company: contact.company || "", physical_address: contact.physical_address || "" });
+    setDialogOpen(true);
+    router.replace("/contacts", { scroll: false });
+  }, [contactIdFromUrl, contacts, loading, router]);
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();

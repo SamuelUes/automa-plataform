@@ -35,13 +35,13 @@ const commands: SearchItem[] = [
   { id: "nav-settings", label: "Abrir configuración", meta: "Sistema", href: "/settings", icon: Settings },
 ];
 
-export function GlobalSearch() {
+export function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const router = useRouter();
+  const rootRef = useRef<HTMLDivElement>(null);
   const desktopInputRef = useRef<HTMLInputElement>(null);
   const mobileInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResults>(emptyResults);
-  const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -92,14 +92,21 @@ export function GlobalSearch() {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setOpen(true);
+        onOpenChange(true);
         focusSearch();
       }
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape" && open) onOpenChange(false);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) onOpenChange(false);
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [focusSearch]);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [focusSearch, onOpenChange, open]);
 
   useEffect(() => {
     if (query.trim().length < 2) {
@@ -126,7 +133,7 @@ export function GlobalSearch() {
   function selectItem(index: number) {
     const item = items[index];
     if (!item) return;
-    setOpen(false);
+    onOpenChange(false);
     setQuery("");
     router.push(item.href);
   }
@@ -145,25 +152,25 @@ export function GlobalSearch() {
   }
 
   return (
-    <div className="relative md:w-70">
-      <Button variant="ghost" size="icon" className="md:hidden" aria-label="Abrir búsqueda global" aria-expanded={open} onClick={() => { setOpen(true); focusSearch(); }}><Search /></Button>
+    <div ref={rootRef} className="relative md:w-56 lg:w-64 xl:w-70">
+      <Button variant="ghost" size="icon" className="md:hidden" aria-label="Abrir búsqueda global" aria-expanded={open} onClick={() => { onOpenChange(true); focusSearch(); }}><Search /></Button>
       <div className="hidden h-9 items-center gap-2 rounded-md border px-3 text-muted-foreground md:flex">
         <Search className="h-4 w-4" />
         <Input 
          ref={desktopInputRef} 
          value={query} 
-         onChange={(event) => { setQuery(event.target.value); setOpen(true); }} 
-         onFocus={() => setOpen(true)} 
-         onKeyDown={onInputKeyDown} 
-         placeholder="Buscar o ir a..." 
-         className="h-8 border-0 p-0 text-xs shadow-none focus-visible:ring-0" 
-         aria-label="Buscar casos, correos o acciones" 
-         aria-controls="global-search-results" 
+         onChange={(event) => { setQuery(event.target.value); onOpenChange(true); }}
+         onFocus={() => onOpenChange(true)}
+         onKeyDown={onInputKeyDown}
+         placeholder="Buscar o ir a..."
+         className="h-8 border-0 p-0 text-sm shadow-none focus-visible:ring-0"
+         aria-label="Buscar casos, correos o acciones"
+         aria-controls="global-search-results"
          aria-activedescendant={items[activeIndex]?.id} />
         <kbd className="pointer-events-none hidden h-5 select-none items-center rounded border bg-muted px-1.5 font-mono text-[10px] xl:inline-flex">⌘+K</kbd>
       </div>
 
-      {open ? <div className="fixed inset-x-3 top-3 z-50 overflow-hidden rounded-xl border bg-popover shadow-lg md:absolute md:inset-x-auto md:right-0 md:top-11 md:w-[min(440px,calc(100vw-2rem))]">
+      {open ? <div className="fixed inset-x-3 top-[4.5rem] z-50 overflow-hidden rounded-xl border bg-popover shadow-lg md:absolute md:inset-x-auto md:right-0 md:top-11 md:w-[min(440px,calc(100vw-2rem))]">
         <div className="flex items-center gap-2 border-b p-2 md:hidden">
           <Search className="ml-2 h-4 w-4 text-muted-foreground" />
           <Input 
@@ -176,9 +183,9 @@ export function GlobalSearch() {
            aria-label="Buscar casos, correos o acciones" 
            aria-controls="global-search-results" 
            aria-activedescendant={items[activeIndex]?.id} />
-          <Button variant="ghost" size="icon" aria-label="Cerrar búsqueda" onClick={() => setOpen(false)}><X /></Button>
+          <Button variant="ghost" size="icon" aria-label="Cerrar búsqueda" onClick={() => onOpenChange(false)}><X /></Button>
         </div>
-        <div id="global-search-results" role="listbox" className="max-h-[min(70dvh,28rem)] overflow-y-auto p-2">
+        <div id="global-search-results" role="listbox" className="max-h-[min(65dvh,28rem)] overflow-y-auto p-2">
           {loading ? <p role="status" className="px-3 py-8 text-center text-xs text-muted-foreground">Buscando...</p> : error ? <p role="alert" className="px-3 py-8 text-center text-xs text-destructive">No se pudo completar la búsqueda.</p> : items.length === 0 ? <p className="px-3 py-8 text-center text-xs text-muted-foreground">Sin resultados para “{query}”.</p> : items.map((item, index) => {
             const Icon = item.icon;
             return <button id={item.id} role="option" aria-selected={index === activeIndex} key={item.id} onMouseEnter={() => setActiveIndex(index)} onClick={() => selectItem(index)} className={`flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left transition-colors ${index === activeIndex ? "bg-accent text-accent-foreground" : "hover:bg-muted/50"}`}>

@@ -30,12 +30,12 @@ export function LegalPage({ eyebrow, title, intro, effectiveDate, sections, othe
               <Logo className="h-5 w-5" />
             </span>
             <span className="text-sm font-semibold tracking-tight">
-              Prologistica <span className="font-normal text-muted-foreground">AI</span>
+              Automa- <span className="font-normal text-muted-foreground">Platform</span>
             </span>
           </Link>
           <Link href="/login" className="inline-flex items-center gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground">
             <ArrowLeft className="h-3.5 w-3.5" />
-            Iniciar sesión
+            Volver
           </Link>
         </div>
       </header>

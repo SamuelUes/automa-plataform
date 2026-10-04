@@ -24,5 +24,6 @@ export type Notification = {
   metadata: Record<string, unknown>;
   dedupe_key: string | null;
   read_at: string | null;
+  archived_at: string | null;
   created_at: string;
 };

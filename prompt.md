@@ -1,6 +1,6 @@
 # PROMPT — PLATAFORMA / DASHBOARD DE AGENTES IA Y AUTOMATIZACIONES
 
-Construye una plataforma web SaaS profesional llamada provisionalmente "Prologistica AI Command Center".
+Construye una plataforma web SaaS profesional llamada provisionalmente "Automa-Platform Command Center".
 
 La plataforma será un centro de control para administrar correos, casos, automatizaciones de n8n, agentes de IA, aprobaciones humanas, delegaciones, seguimientos y conversaciones con un asistente de IA.
 

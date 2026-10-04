@@ -38,9 +38,7 @@ export default function LoginPage() {
         <div className="h-9 w-9 rounded-lg bg-white text-[#1b2028] flex items-center justify-center">
           <Logo className="h-5 w-5" />
         </div>
-        <span className="text-white/45 ">Pro 
-          <span className="text-white/85 font-semibold tracking-tight">logistica</span>
-        </span>
+        <span className="text-white/85 font-semibold tracking-tight">Automa-Platform</span>
       </div>
       
       <div className="relative max-w-lg">
@@ -62,10 +60,7 @@ export default function LoginPage() {
           <div className="h-9 w-9 rounded-lg bg-primary text-primary-foreground flex items-center justify-center">
             <Logo className="h-5 w-5" />
           </div>
-          <span className="font-semibold">Prologistica 
-            <span className="text-muted-foreground">AI
-              </span>
-            </span>
+          <span className="font-semibold">Automa-Platform</span>
           </div>
       <p className="font-mono text-[11px] uppercase tracking-[.2em] text-muted-foreground mb-4">Command Center
         </p>

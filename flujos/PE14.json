@@ -1,0 +1,186 @@
+{
+  "id": "3o9rqjFUlGrQgKHx",
+  "name": "PE14 · Mailbox Intake · Supabase",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "email_connections",
+        "returnAll": true,
+        "matchType": "allFilters",
+        "resource": "row",
+        "filterType": "manual",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "active"
+            }
+          ]
+        }
+      },
+      "id": "1e8e6f26-f5eb-47e2-b114-bfc6fd460424",
+      "name": "Supabase · Load active mailboxes",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [224, 0],
+      "credentials": {
+        "supabaseApi": {
+          "id": "yeaLzMdZMmoTErwP",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://aqackcsunogyyyhclixh.supabase.co/functions/v1/email-sync",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ operation: 'intake', connection_id: $('Loop · Mailboxes').item.json.id, organization_id: $('Loop · Mailboxes').item.json.organization_id, idempotency_key: 'intake:' + $execution.id + ':' + $('Loop · Mailboxes').item.json.id }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "46a88266-5168-4d5d-86cb-c866d4907e2f",
+      "name": "HTTP · Mailbox intake",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [1056, 96],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Pc04UURgPB7W4Fuf",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "1b4dc490-2fc8-40d8-af99-0af56a65edc1",
+      "name": "Loop · Mailboxes",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [864, -64]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "prologistica-pe14",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "dbcb1a61-15e2-49d9-86d3-f7adc2aa31b1",
+      "name": "PE14 Intake Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [-224, 0],
+      "webhookId": "23c97da0-ac12-4732-9091-d05e1920726a",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Pc04UURgPB7W4Fuf",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ accepted: true, workflow_code: 'PE14' }) }}",
+        "options": {}
+      },
+      "id": "28405852-834e-4e86-9606-923853fbb22e",
+      "name": "Respond PE14",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [1360, -112]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 50
+            }
+          ]
+        }
+      },
+      "id": "9070e83b-decd-46bb-9498-ba5296caec62",
+      "name": "PE14 Schedule · Every 20 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [-224, 144]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://n8n.novatec.digital/webhook/prologistica-pe01-batch",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ organization_id: $('Loop · Mailboxes').item.json.organization_id, email_ids: $json.email_ids || [], source: 'pe14' }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "fcdbf71f-bc8f-4557-816e-5f31dd3a071d",
+      "name": "HTTP · Evaluar con PE01_BATCH",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [560, -208],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Pc04UURgPB7W4Fuf",
+          "name": "Header Auth account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Supabase · Load active mailboxes": {
+      "main": [[{"node": "Loop · Mailboxes", "type": "main", "index": 0}]]
+    },
+    "HTTP · Mailbox intake": {
+      "main": [[{"node": "Loop · Mailboxes", "type": "main", "index": 0}, {"node": "HTTP · Evaluar con PE01_BATCH", "type": "main", "index": 0}]]
+    },
+    "Loop · Mailboxes": {
+      "main": [[{"node": "Respond PE14", "type": "main", "index": 0}], [{"node": "HTTP · Mailbox intake", "type": "main", "index": 0}]]
+    },
+    "PE14 Intake Webhook": {
+      "main": [[{"node": "Supabase · Load active mailboxes", "type": "main", "index": 0}]]
+    },
+    "PE14 Schedule · Every 20 minutes": {
+      "main": [[{"node": "Supabase · Load active mailboxes", "type": "main", "index": 0}]]
+    },
+    "HTTP · Evaluar con PE01_BATCH": {
+      "main": [[{"node": "Loop · Mailboxes", "type": "main", "index": 0}]]
+    }
+  },
+  "nodeGroups": [
+    {
+      "id": "00ed3854-dcb0-4386-9175-8ac0495b90fa",
+      "name": "Sincronización por buzón",
+      "nodeNames": ["Loop · Mailboxes", "HTTP · Mailbox intake", "HTTP · Evaluar con PE01_BATCH"],
+      "description": "Recorre cada buzón activo, importa correos vía email-sync y delega la evaluación IA por lotes en PE01_BATCH."
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lrb5WaELPE9dmkqR",
+    "timezone": "UTC",
+    "binaryMode": "separate"
+  },
+  "tags": []
+}

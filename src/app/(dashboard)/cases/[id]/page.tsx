@@ -852,16 +852,16 @@ export default function CaseDetailPage() {
   <ActionCenter
     open={actionCenterOpen}
     onOpenChange={setActionCenterOpen}
-    title="Acciones del caso"
+    title="Acciones del caso" 
     description="Estas acciones se validan y procesan mediante el workflow correspondiente."
     actions={[
-      { id: "analyze", label: "Analizar caso", description: "Ejecuta un análisis del caso y registra el resultado en aprobaciones.", workflow: "PE02", icon: <Sparkles className="h-4 w-4" />,
+      { id: "analyze", label: "Analizar", description: "Ejecuta un análisis del caso y registra el resultado en aprobaciones.", workflow: "PE02", icon: <Sparkles className="h-4 w-4" />,
         onSelect: () => void runCaseAction("analyze_case") },
-      { id: "verify", label: "Verificar caso", description: "Confirma que la gestión cumple las condiciones del caso.", workflow: "PE12", icon: <ShieldCheck className="h-4 w-4" />,
+      { id: "verify", label: "Verificar", description: "Confirma que la gestión cumple las condiciones del caso.", workflow: "PE12", icon: <ShieldCheck className="h-4 w-4" />,
         onSelect: () => void runCaseAction("verify_case") },
-      { id: "close", label: "Cerrar caso", description: "Registra el cierre definitivo después de la resolución.", workflow: "PE12", icon: <CircleCheck className="h-4 w-4" />, tone: "warning" as const,
+      { id: "close", label: "Cerrar", description: "Registra el cierre definitivo después de la resolución.", workflow: "PE12", icon: <CircleCheck className="h-4 w-4" />, tone: "warning" as const,
         onSelect: () => void runCaseAction("close_case") },
-      { id: "delegate", label: "Delegar caso", description: "Transfiere la responsabilidad a otra persona o departamento.", workflow: "PE04", icon: <UserRound className="h-4 w-4" />,
+      { id: "delegate", label: "Delegar", description: "Transfiere la responsabilidad a otra persona o departamento.", workflow: "PE04", icon: <UserRound className="h-4 w-4" />,
         onSelect: () => { setActionCenterOpen(false); setDialog("delegation"); } },
       { id: "follow-up", label: "Crear seguimiento", description: "Programa la próxima acción y evita que el caso se quede detenido.", workflow: "PE06", icon: <CalendarClock className="h-4 w-4" />,
         onSelect: () => { setActionCenterOpen(false); setDialog("follow-up"); } },
@@ -1111,8 +1111,8 @@ export default function CaseDetailPage() {
           </CardHeader>
 
           <CardContent className="space-y-2">
-            <Button variant="outline" className="w-full justify-start"
-              onClick={() => void runCaseAction("analyze_case")} disabled={processing} style={{ background: "linear-gradient(145deg, #eaf1f6, #c2d0dc)", border: "2px solid #7692b0", color: "#333333"}}>
+            <Button variant="outline" className="w-full justify-start border-transparent text-white shadow-sm hover:brightness-110 disabled:grayscale"
+              onClick={() => void runCaseAction("analyze_case")} disabled={processing} style={{ background: "linear-gradient(145deg, #eaf1f6, #c2d0dc)", color: "#333333", border: "1px solid #7692b0" }}>
               <Sparkles />Analizar caso <ChevronRight className="ml-auto" />
             </Button>
             {pendingApproval ? (

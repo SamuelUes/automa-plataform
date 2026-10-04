@@ -131,6 +131,9 @@ export function CalendarConnectionsPanel() {
       ? String((connection.last_error as Record<string, unknown>).message || (connection.last_error as Record<string, unknown>).code || "")
       : "";
     const department = departments.find((item) => item.id === connection.department_id);
+    const canDisconnect = connection.owner_type === "personal"
+      ? connection.user_id === currentUserId || canManageDepartments
+      : canManageDepartments;
     return (
       <div key={connection.id} className="flex flex-wrap items-center gap-3 rounded-md border px-3 py-2.5">
         <span className={`h-2.5 w-2.5 rounded-full ${providerMeta[connection.provider].dotClass}`} />
@@ -143,7 +146,7 @@ export function CalendarConnectionsPanel() {
           </p>
         </div>
         <Badge variant={status.variant}>{status.label}</Badge>
-        {connection.status !== "paused" && (
+        {connection.status !== "paused" && canDisconnect && (
           <Button variant="ghost" size="sm" disabled={disconnecting === connection.id} onClick={() => void disconnect(connection)}>
             <Unplug className="mr-1.5 h-3.5 w-3.5" />
             {disconnecting === connection.id ? "Pausando…" : "Desconectar"}

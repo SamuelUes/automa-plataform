@@ -25,6 +25,7 @@ export type ActionType =
   | "connect_mailbox"
   | "disconnect_mailbox"
   | "execute_workflow"
+  | "sync_emails"
   | "sync_calendar";
 
 export async function createAction(

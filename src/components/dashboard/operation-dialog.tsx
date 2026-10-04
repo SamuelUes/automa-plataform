@@ -28,7 +28,8 @@ export function OperationDialogContent({ className, children, ...props }: Compon
 export const OperationDialogHeader = ({ className, ...props }: ComponentProps<"div">) => 
 <div className={cn("flex flex-col gap-1.5", className)} {...props} />;
 
-export const OperationDialogTitle = DialogPrimitive.Title;
+export const OperationDialogTitle = ({ className, ...props }: ComponentProps<"h2">) => 
+<h2 className={cn("text-lg font-semibold", className)} {...props} />;
 
 export const OperationDialogDescription = DialogPrimitive.Description;
 

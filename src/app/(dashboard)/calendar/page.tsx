@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { createAction, getOperationError } from "@/lib/actions";
 import { Button } from "@/components/ui/button";
@@ -15,8 +16,12 @@ import { CalendarDays, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 type LinkableCase = { id: string; case_number: number; title: string };
+const calendarEventSelect = "id,calendar_id,event_type,connection_id,external_event_id,external_calendar_id,title,description,location,start_at,end_at,all_day,time_zone,status,organizer,attendees,meeting_url,recurrence,case_id,follow_up_id,created_by_action_id";
 
 export default function CalendarPage() {
+  const router = useRouter();
+  const eventIdFromUrl = useSearchParams().get("eventId");
+  const openedEventIdRef = useRef<string | null>(null);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [calendars, setCalendars] = useState<Calendar[]>([]);
   const [connections, setConnections] = useState<CalendarConnection[]>([]);
@@ -45,7 +50,7 @@ export default function CalendarPage() {
       client.from("users").select("role,department_id").eq("id", user.id).maybeSingle(),
       client
         .from("calendar_events")
-        .select("id,calendar_id,event_type,connection_id,external_event_id,external_calendar_id,title,description,location,start_at,end_at,all_day,time_zone,status,organizer,attendees,meeting_url,recurrence,case_id,follow_up_id,created_by_action_id")
+        .select(calendarEventSelect)
         .gte("start_at", range.from)
         .lte("start_at", range.to)
         .order("start_at", { ascending: true })
@@ -90,6 +95,41 @@ export default function CalendarPage() {
 
   useRealtimeTable("calendar_events", () => { void loadData().catch(() => {}); });
   useRealtimeTable("calendar_connections", () => { void loadData().catch(() => {}); });
+
+  useEffect(() => {
+    if (!eventIdFromUrl) {
+      openedEventIdRef.current = null;
+      return;
+    }
+    if (loading || openedEventIdRef.current === eventIdFromUrl) return;
+    openedEventIdRef.current = eventIdFromUrl;
+    let cancelled = false;
+    void (async () => {
+      const { data, error: eventError } = await (createClient() as any).from("calendar_events")
+        .select(calendarEventSelect)
+        .eq("id", eventIdFromUrl)
+        .maybeSingle();
+      if (cancelled) return;
+      if (eventError || !data) {
+        toast.info("El evento ya no está disponible.");
+        return;
+      }
+      const calendar = calendars.find((item) => item.id === data.calendar_id);
+      const canSeeAll = role === "owner" || role === "admin";
+      const ownCalendar = calendar?.calendar_type === "personal" && calendar.user_id === myUserId;
+      const departmentCalendar = calendar?.calendar_type === "department" && calendar.department_id === myDepartmentId;
+      if (!calendar || (!canSeeAll && !ownCalendar && !departmentCalendar)) {
+        toast.info("No tienes acceso a ese calendario.");
+        return;
+      }
+      setCalendarScope(departmentCalendar ? "department" : ownCalendar ? "mine" : "all");
+      setCursor(new Date(data.start_at));
+      setSelectedEvent(data as CalendarEvent);
+      setDialogOpen(true);
+      router.replace("/calendar", { scroll: false });
+    })();
+    return () => { cancelled = true; };
+  }, [calendars, eventIdFromUrl, loading, myDepartmentId, myUserId, role, router]);
 
   async function refresh() {
     if (refreshing) return;

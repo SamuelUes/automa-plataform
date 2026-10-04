@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -13,7 +13,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { CurrentUserProvider } from "@/components/providers/current-user-context";
 import { Logo } from "@/components/brand/logo";
 import { canAccessPath } from "@/lib/permissions";
-import { Bot, BriefcaseBusiness, CalendarDays, ChevronRight, CircleHelp, Inbox, Layers, LayoutDashboard, LogOut, Menu, Moon, PanelLeft, Settings, Sun, UserRound, Workflow } from "lucide-react";
+import { BellRing, Bot, BriefcaseBusiness, CalendarDays, ChevronRight, CircleHelp, Inbox, Layers, LayoutDashboard, LogOut, Menu, Moon, PanelLeft, Settings, Sun, UserRound, Workflow } from "lucide-react";
 import { useTheme } from "next-themes";
 
 const mainNav = [
@@ -28,7 +28,24 @@ const operationsNav = [
   { href: "/assistant", label: "Conversaciones", icon: Bot },
   { href: "/automations", label: "Automatizaciones", icon: Workflow },
 ];
-const systemNav = [{ href: "/activity", label: "Actividad", icon: PanelLeft }, { href: "/settings", label: "Configuración", icon: Settings }];
+const systemNav = [
+  { href: "/notification-center", label: "Notificaciones", icon: BellRing },
+  { href: "/activity", label: "Actividad", icon: PanelLeft },
+  { href: "/settings", label: "Configuración", icon: Settings }
+];
+const sectionLabels: Record<string, string> = {
+  dashboard: "Inicio",
+  cases: "Casos",
+  contacts: "Clientes",
+  emails: "Correos",
+  calendar: "Calendario",
+  operations: "Operaciones",
+  assistant: "Conversaciones",
+  automations: "Automatizaciones",
+  "notification-center": "Notificaciones",
+  activity: "Actividad",
+  settings: "Configuración",
+};
 
 function NavContent({ collapsed, onNavigate, badges, role }: { collapsed: boolean; onNavigate?: () => void; badges?: { cases?: string; approvals?: string }; role: string }) {
   const pathname = usePathname();
@@ -37,24 +54,21 @@ function NavContent({ collapsed, onNavigate, badges, role }: { collapsed: boolea
     if (!visible.length) return null;
 
   return <div className="mb-6">
-    <p className={cn("px-3 mb-2 font-mono text-[10px] uppercase tracking-[.16em] text-muted-foreground/65", collapsed && "sr-only")}>{title} </p>
-    
+    <p className={cn("mb-2 px-3 font-mono text-[10px] uppercase tracking-[.16em] text-muted-foreground/65", collapsed && "sr-only")}>{title}</p>
     {visible.map(({ href, label, icon: Icon }) => {
       const badge = badges && href === "/cases" ? badges.cases : badges && href === "/operations" ? badges.approvals : undefined;
-      const active = pathname === href || pathname.startsWith(href + "/"); 
-    
-    return (
-    
-    <Link key={href} href={href} onClick={onNavigate} title={collapsed ? label : undefined} className={cn("group flex items-center gap-3 h-9 rounded-md px-3 text-[13px] transition-colors", active ? "bg-sidebar-accent text-foreground font-medium" : "text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground", collapsed && "justify-center px-0") }>
-      <Icon className={cn("h-4.25 w-4.25 shrink-0", active ? "text-foreground" : "text-muted-foreground/80")} />
-      <span className={cn("flex-1 truncate", collapsed && "hidden")}>{label}
-        {badge && !collapsed && 
-         <span className="min-w-5 h-5 px-1.5 rounded-full bg-foreground/8 text-[10px] font-mono text-muted-foreground flex items-center justify-center">{badge}
-         </span>}
-      </span>
-      </Link>
-    );
-  })}
+      const active = pathname === href || pathname.startsWith(href + "/");
+
+      return (
+        <Link key={href} href={href} onClick={onNavigate} title={collapsed ? label : undefined} className={cn("group flex h-10 items-center gap-3 rounded-md px-3 text-[13px] transition-colors", active ? "bg-sidebar-accent font-medium text-foreground" : "text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground", collapsed && "justify-center px-0")}>
+          <Icon className={cn("h-4 w-4 shrink-0", active ? "text-foreground" : "text-muted-foreground/80")} />
+          {!collapsed && <span className="flex min-w-0 flex-1 items-center justify-between gap-2 truncate">
+            <span className="truncate">{label}</span>
+            {badge && <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-foreground/8 px-1.5 font-mono text-[10px] text-muted-foreground">{badge}</span>}
+          </span>}
+        </Link>
+      );
+    })}
   </div>;
   };
 
@@ -63,8 +77,8 @@ function NavContent({ collapsed, onNavigate, badges, role }: { collapsed: boolea
     <div className="h-8 w-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shrink-0">
       <Logo className="h-5 w-5" />
     </div>
-    {!collapsed && <div className="font-semibold text-sm tracking-tight">Prologistica 
-      <span className="text-muted-foreground font-normal">AI</span>
+    {!collapsed && <div className="font-semibold text-sm tracking-tight">Automa- 
+      <span className="text-muted-foreground font-normal">Platform</span>
     </div>}
   </div>
   {navGroup(mainNav, "Command Center")}
@@ -99,7 +113,7 @@ function Sidebar({
   }
     
   return (
-  <aside className={cn("hidden lg:flex flex-col border-r bg-sidebar border-sidebar-border p-3 transition-[width] duration-200", collapsed ? "w-18" : "w-61")}>
+  <aside className={cn("sticky top-0 hidden h-dvh shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar p-3 transition-[width] duration-200 lg:flex", collapsed ? "w-18" : "w-61")}>
     <NavContent collapsed={collapsed} badges={badges} role={currentUser.role} />
     <div className="mt-auto">
       <div className={cn("border-t border-sidebar-border pt-3", collapsed && "flex flex-col items-center")}>
@@ -138,13 +152,22 @@ export function AppShell({
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [activePopover, setActivePopover] = useState<"search" | "notifications" | null>(null);
   const pathname = usePathname();
-  const currentSection = pathname.split("/")[1] || "inicio";
+  const currentSection = pathname.split("/")[1] || "dashboard";
+  const currentSectionLabel = sectionLabels[currentSection] ?? currentSection;
   const { theme, setTheme } = useTheme();
+  const handleSearchOpenChange = useCallback((open: boolean) => {
+    setActivePopover((current) => open ? "search" : current === "search" ? null : current);
+  }, []);
+  const handleNotificationsOpenChange = useCallback((open: boolean) => {
+    setActivePopover((current) => open ? "notifications" : current === "notifications" ? null : current);
+  }, []);
   useEffect(() => setMounted(true), []);
+
   return (
   <CurrentUserProvider value={currentUser}>
-  <div className="min-h-screen flex min-w-0 bg-background">
+  <div className="flex min-h-dvh min-w-0 bg-background">
     <div className="relative">
       <Sidebar
         collapsed={collapsed}
@@ -164,15 +187,15 @@ export function AppShell({
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <span className="truncate font-medium text-foreground">Command Center</span>
                 <ChevronRight className="hidden h-3 w-3 shrink-0 sm:block" />
-                <span className="hidden capitalize sm:block">{currentSection}</span>
+                <span className="hidden sm:block">{currentSectionLabel}</span>
               </div>
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1.5">
-              <GlobalSearch />
+              <GlobalSearch open={activePopover === "search"} onOpenChange={handleSearchOpenChange} />
               <Button variant="ghost" size="icon" aria-label="Ayuda">
                 <CircleHelp />
               </Button>
-              <NotificationBell />
+              <NotificationBell open={activePopover === "notifications"} onOpenChange={handleNotificationsOpenChange} />
               <Button variant="ghost" size="icon" aria-label="Cambiar tema" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
                 {mounted ? (theme === "dark" ? <Sun /> : <Moon />) : <Sun className="opacity-0" />}
               </Button>
@@ -184,13 +207,13 @@ export function AppShell({
             </div>
           </header>
 
-          <main className="min-w-0 flex-1 overflow-auto">
+          <main className="min-w-0 flex-1">
             <div className="mx-auto flex min-h-full max-w-360 flex-col px-3 py-5 sm:px-7 sm:py-7 lg:px-10">
               <div className="min-w-0 flex-1">{children}</div>
               <footer className="mt-12 border-t border-border/70 pt-5 pb-1">
                 <div className="flex flex-col gap-3 text-[11px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="font-medium text-foreground/75">Prologistica AI</span>
+                    <span className="font-medium text-foreground/75">Automa-Platform</span>
                     <span aria-hidden="true" className="text-border">·</span>
                     <span>Operado por ImpulsaTEC</span>
                     <span className="hidden font-mono text-[10px] text-muted-foreground/65 sm:inline">v0.1</span>

@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,18 +15,26 @@ export default function ResetPasswordPage() {
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [loading, setLoading] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [hasSession, setHasSession] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [updated, setUpdated] = useState(false);
 
   useEffect(() => {
-    const client = createClient();
-    const { data: listener } = client.auth.onAuthStateChange((event) => {
-      if (event === "PASSWORD_RECOVERY") {
-        setError(null);
+    let mounted = true;
+
+    void createClient().auth.getSession().then(({ data, error: sessionError }) => {
+      if (!mounted) return;
+      setHasSession(Boolean(data.session) && !sessionError);
+      setCheckingSession(false);
+      if (!data.session || sessionError) {
+        setError("El enlace venció o ya fue utilizado. Solicita uno nuevo para restablecer tu contraseña.");
       }
     });
 
-    return () => listener.subscription.unsubscribe();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -63,7 +72,7 @@ export default function ResetPasswordPage() {
             <Logo className="h-5 w-5" />
           </div>
           <span className="font-semibold tracking-tight">
-            Prologistica 
+            Automa-Platform
             {/* <span className="text-muted-foreground">AI</span> */}
           </span>
         </div>
@@ -73,6 +82,19 @@ export default function ResetPasswordPage() {
             <CheckCircle2 className="h-10 w-10 text-success" />
             <h1 className="text-3xl font-semibold tracking-tight">Contraseña actualizada</h1>
             <p className="text-sm text-muted-foreground">Te estamos llevando al Command Center.</p>
+          </div>
+        ) : checkingSession ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Validando enlace seguro...
+          </div>
+        ) : !hasSession ? (
+          <div className="space-y-4">
+            <h1 className="text-3xl font-semibold tracking-tight">Enlace inválido o vencido</h1>
+            <p className="text-sm text-muted-foreground">Solicita un nuevo enlace para restablecer tu contraseña.</p>
+            <Link href="/forgot-password" className="inline-flex text-sm font-medium hover:underline">
+              Solicitar nuevo enlace
+            </Link>
           </div>
         ) : (
           <>

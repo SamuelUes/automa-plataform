@@ -229,7 +229,7 @@ function caseRecipients(record) {
   for (const user of departmentRecipients(record.organization_id, record.department_id)) recipients.set(user.id, record.department_id);
   return recipients;
 }
-function put(record, recipient, type, rule, title, body, entityType, entityId, departmentId, href) {
+function put(record, recipient, type, rule, title, body, entityType, entityId, departmentId, href, entityLabel, details) {
   const dedupeKey = rule + ':' + entityId + ':' + recipient.id;
   if (previousKeys.has(dedupeKey) || candidates.has(dedupeKey)) return;
   candidates.set(dedupeKey, {
@@ -241,7 +241,7 @@ function put(record, recipient, type, rule, title, body, entityType, entityId, d
     body,
     entity_type: entityType,
     entity_id: entityId,
-    metadata: { rule, href },
+    metadata: { rule, href, entity_label: entityLabel, details },
     dedupe_key: dedupeKey,
   });
 }
@@ -257,7 +257,7 @@ for (const contact of contacts) {
   if (!String(contact.name || '').trim()) missing.push(['name', 'nombre']);
   if (!String(contact.email || '').trim() && !String(contact.phone || '').trim()) missing.push(['contact_method', 'correo o teléfono']);
   for (const [field, fieldLabel] of missing) {
-    for (const recipient of recipients.values()) put(contact, recipient, 'missing_client_data', 'client_missing_' + field, 'Información pendiente del cliente', label + ': falta ' + fieldLabel + '.', 'contact', contact.id, recipient.department_id, '/contacts');
+    for (const recipient of recipients.values()) put(contact, recipient, 'missing_client_data', 'client_missing_' + field, 'Información pendiente del cliente', label + ': falta ' + fieldLabel + '.', 'contact', contact.id, recipient.department_id, '/contacts?contactId=' + encodeURIComponent(contact.id), label, { missing_field: field, missing_label: fieldLabel, company: contact.company || null });
   }
 }
 for (const record of activeCases) {
@@ -265,12 +265,21 @@ for (const record of activeCases) {
   if (!recipients.size) continue;
   const metadata = record.metadata && typeof record.metadata === 'object' ? record.metadata : {};
   const amount = ['amount', 'monto', 'deal_amount', 'total', 'value'].map((key) => metadata[key]).find((value) => value !== null && value !== undefined && String(value).trim() !== '');
+  const caseLabel = 'Caso #' + record.case_number + ' · ' + String(record.title || 'Sin título');
   if (metadata.requires_amount === true && amount === undefined) {
-    for (const [userId, departmentId] of recipients) put(record, { id: userId }, 'missing_case_data', 'case_missing_amount', 'Falta un monto requerido', 'Caso #' + record.case_number + ': registra el monto requerido.', 'case', record.id, departmentId, '/cases/' + record.id);
+    for (const [userId, departmentId] of recipients) put(record, { id: userId }, 'missing_case_data', 'case_missing_amount', 'Falta un monto requerido', 'Registra el monto requerido para continuar.', 'case', record.id, departmentId, '/cases/' + record.id, caseLabel, { case_number: record.case_number, case_title: record.title || null, priority: record.priority || null, missing_field: 'amount' });
   }
   if (!analyzedCases.has(record.id)) {
-    for (const [userId, departmentId] of recipients) put(record, { id: userId }, 'missing_case_data', 'case_missing_analysis', 'Caso sin análisis', 'Caso #' + record.case_number + ': aún no tiene análisis registrado.', 'case', record.id, departmentId, '/cases/' + record.id);
+    for (const [userId, departmentId] of recipients) put(record, { id: userId }, 'missing_case_data', 'case_missing_analysis', 'Caso sin análisis', 'Este caso aún no tiene análisis registrado.', 'case', record.id, departmentId, '/cases/' + record.id, caseLabel, { case_number: record.case_number, case_title: record.title || null, priority: record.priority || null, missing_field: 'case_analysis' });
   }
+}
+function emailSenderLabel(value) {
+  let sender = value;
+  if (typeof sender === 'string') {
+    try { sender = JSON.parse(sender); } catch { return sender; }
+  }
+  if (sender && typeof sender === 'object') return sender.name || sender.email || null;
+  return null;
 }
 for (const email of urgentEmails) {
   if (!activeOrganizations.has(email.organization_id) || email.direction !== 'inbound') continue;
@@ -293,7 +302,9 @@ for (const email of urgentEmails) {
     for (const user of departmentRecipients(email.organization_id, connection.department_id)) recipients.set(user.id, connection.department_id);
   }
   const subject = String(email.subject || '').trim() || 'Correo urgente';
-  for (const [userId, departmentId] of recipients) put(email, { id: userId }, 'urgent_email_unanswered', 'urgent_email_unanswered', 'Correo urgente sin respuesta', subject, 'email', email.id, departmentId, '/emails');
+  const sender = emailSenderLabel(email.sender);
+  const body = [sender ? 'De: ' + sender : null, subject].filter(Boolean).join(' · ');
+  for (const [userId, departmentId] of recipients) put(email, { id: userId }, 'urgent_email_unanswered', 'urgent_email_unanswered', 'Correo urgente sin respuesta', body, 'email', email.id, departmentId, '/emails?emailId=' + encodeURIComponent(email.id), subject, { sender, received_at: email.received_at || email.created_at, priority: email.evaluation || null, case_number: linkedCase?.case_number || null });
 }
 const now = Date.now();
 const horizon = now + 24 * 60 * 60 * 1000;
@@ -317,7 +328,7 @@ for (const event of events) {
   }
   const title = String(event.title || '').trim() || 'Evento próximo';
   const body = title + ' · ' + new Date(startsAt).toISOString();
-  for (const [userId, departmentId] of recipients) put(event, { id: userId }, 'upcoming_calendar_event', 'upcoming_calendar_event', 'Evento próximo', body, 'calendar_event', event.id, departmentId, '/calendar');
+  for (const [userId, departmentId] of recipients) put(event, { id: userId }, 'upcoming_calendar_event', 'upcoming_calendar_event', 'Evento próximo', body, 'calendar_event', event.id, departmentId, '/calendar?eventId=' + encodeURIComponent(event.id), title, { start_at: event.start_at, end_at: event.end_at, location: event.location || null, case_number: linkedCase?.case_number || null });
 }
 return [...candidates.values()].map((notification) => ({ json: notification }));`,
     },
@@ -335,6 +346,177 @@ const saveNotifications = node({
       tableId: 'notifications',
       dataToSend: 'autoMapInputData',
       inputsToIgnore: '',
+    },
+    credentials: supabaseCredential,
+  },
+});
+
+const whatsappSchedule = trigger({
+  type: 'n8n-nodes-base.scheduleTrigger',
+  version: 1.4,
+  config: {
+    name: 'NOTIF01 · WhatsApp 7:00, 12:00 y 17:00 CDMX',
+    position: [0, 520],
+    parameters: {
+      rule: { interval: [
+        { field: 'days', triggerAtHour: 7, triggerAtMinute: 0 },
+        { field: 'days', triggerAtHour: 12, triggerAtMinute: 0 },
+        { field: 'days', triggerAtHour: 17, triggerAtMinute: 0 },
+      ] },
+    },
+  },
+});
+const loadPendingWhatsAppNotifications = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Avisos WhatsApp pendientes',
+    position: [240, 520],
+    executeOnce: true,
+    parameters: {
+      resource: 'row', operation: 'getAll', tableId: 'notifications', returnAll: true,
+      filterType: 'string',
+      filterString: 'notification_type=in.(missing_client_data,missing_case_data,upcoming_calendar_event,urgent_email_unanswered)&whatsapp_delivered=eq.false&whatsapp_status=is.null&user_id=not.is.null',
+      orderBy: 'created_at.asc',
+    },
+    credentials: supabaseCredential,
+  },
+});
+const loadWhatsAppUsers = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Usuarios WhatsApp activos',
+    position: [480, 520],
+    executeOnce: true,
+    parameters: {
+      resource: 'row', operation: 'getAll', tableId: 'users', returnAll: true,
+      filterType: 'string', filterString: 'is_active=eq.true&whatsapp_phone=not.is.null',
+    },
+    credentials: supabaseCredential,
+  },
+});
+const formatWhatsAppDigests = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Lógica · Agrupar avisos WhatsApp nuevos',
+    position: [720, 520],
+    executeOnce: true,
+    parameters: {
+      mode: 'runOnceForAllItems',
+      jsCode: `const notifications = $items('Supabase · Avisos WhatsApp pendientes').map((item) => item.json).filter((item) => item.id && item.user_id);
+const users = new Map($items('Supabase · Usuarios WhatsApp activos').map((item) => [item.json.id, item.json]));
+const groups = new Map();
+for (const notification of notifications) {
+  const user = users.get(notification.user_id);
+  const to = String(user?.whatsapp_phone || '').trim().replace(/^whatsapp:/i, '');
+  if (!user || !/^\\+[1-9]\\d{7,14}$/.test(to)) continue;
+  if (!groups.has(user.id)) groups.set(user.id, { userId: user.id, to, name: user.full_name || 'Hola', notifications: [] });
+  groups.get(user.id).notifications.push(notification);
+}
+const maxLength = 3500;
+const output = [];
+for (const group of groups.values()) {
+  let notificationRows = [];
+  let body = 'Hola ' + group.name + ', tienes estos avisos nuevos:';
+  for (const notification of group.notifications) {
+    const line = '• ' + notification.title + (notification.body ? ': ' + notification.body : '');
+    if ((body + '\\n' + line).length > maxLength && notificationRows.length) {
+      output.push({ json: { userId: group.userId, name: group.name, to: group.to, notifications: notificationRows, batchId: notificationRows[0].id, message: body } });
+      notificationRows = [];
+      body = 'Hola ' + group.name + ', tienes estos avisos nuevos:';
+    }
+    body += '\\n' + line;
+    notificationRows.push(notification);
+  }
+  if (notificationRows.length) output.push({ json: { userId: group.userId, name: group.name, to: group.to, notifications: notificationRows, batchId: notificationRows[0].id, message: body } });
+}
+return output;`,
+    },
+  },
+});
+const claimWhatsAppDigest = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Reservar avisos WhatsApp',
+    position: [960, 520],
+    parameters: {
+      resource: 'row', operation: 'update', tableId: 'notifications',
+      filterType: 'string',
+      filterString: expr("{{ 'id=in.(' + $json.notifications.map((notification) => notification.id).join(',') + ')&whatsapp_delivered=eq.false&whatsapp_status=is.null' }}"),
+      dataToSend: 'defineBelow',
+      fieldsUi: { fieldValues: [
+        { fieldId: 'whatsapp_batch_id', fieldValue: expr('{{ $json.batchId }}') },
+        { fieldId: 'whatsapp_status', fieldValue: 'processing' },
+      ] },
+    },
+    credentials: supabaseCredential,
+  },
+});
+const prepareClaimedWhatsAppDigest = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Lógica · Confirmar avisos WhatsApp reservados',
+    position: [1200, 520],
+    executeOnce: true,
+    parameters: {
+      mode: 'runOnceForAllItems',
+      jsCode: `const claimed = new Map();
+for (const item of $input.all()) {
+  const row = item.json;
+  if (!row.whatsapp_batch_id || !row.id) continue;
+  if (!claimed.has(row.whatsapp_batch_id)) claimed.set(row.whatsapp_batch_id, new Set());
+  claimed.get(row.whatsapp_batch_id).add(row.id);
+}
+const prepared = $items('Lógica · Agrupar avisos WhatsApp nuevos').map((item) => item.json);
+const output = [];
+for (const digest of prepared) {
+  const ids = claimed.get(digest.batchId);
+  if (!ids?.size) continue;
+  const notifications = digest.notifications.filter((notification) => ids.has(notification.id));
+  if (!notifications.length) continue;
+  const message = ['Hola ' + (digest.name || 'Hola') + ', tienes estos avisos nuevos:', ...notifications.map((notification) => '• ' + notification.title + (notification.body ? ': ' + notification.body : ''))].join('\\n');
+  output.push({ json: { batchId: digest.batchId, userId: digest.userId, to: digest.to, notificationIds: notifications.map((notification) => notification.id), message } });
+}
+return output;`,
+    },
+  },
+});
+const sendWhatsAppDigest = node({
+  type: 'n8n-nodes-base.twilio',
+  version: 1,
+  config: {
+    name: 'Twilio · Enviar resumen WhatsApp',
+    position: [1440, 520],
+    parameters: {
+      resource: 'sms', operation: 'send',
+      from: '+14155238886',
+      to: expr("{{ $('Lógica · Confirmar avisos WhatsApp reservados').item.json.to }}"),
+      toWhatsapp: true,
+      message: expr("{{ $('Lógica · Confirmar avisos WhatsApp reservados').item.json.message }}"),
+      options: { statusCallback: expr("{{ 'https://aqackcsunogyyyhclixh.supabase.co/functions/v1/twilio-whatsapp-status?batch_id=' + $('Lógica · Confirmar avisos WhatsApp reservados').item.json.batchId }}") },
+    },
+    credentials: { twilioApi: { id: 'IH4dnh4V8sn2r0bZ', name: 'Twilio account' } },
+  },
+});
+const recordWhatsAppSid = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Registrar SID WhatsApp',
+    position: [1680, 520],
+    parameters: {
+      resource: 'row', operation: 'update', tableId: 'notifications',
+      filterType: 'string',
+      filterString: expr("{{ 'whatsapp_batch_id=eq.' + $('Lógica · Confirmar avisos WhatsApp reservados').item.json.batchId }}"),
+      dataToSend: 'defineBelow',
+      fieldsUi: { fieldValues: [
+        { fieldId: 'whatsapp_message_sid', fieldValue: expr('{{ $json.sid }}') },
+        { fieldId: 'whatsapp_sent_at', fieldValue: expr('{{ $now.toISO() }}') },
+      ] },
     },
     credentials: supabaseCredential,
   },
@@ -362,4 +544,15 @@ export default workflow('notif01-deterministic-alerts', 'NOTIF01 · Avisos autom
   })
   .group('Aplicar reglas e insertar avisos', [buildNotifications, saveNotifications], {
     description: 'Evalúa faltantes, agenda y correo; inserta un aviso deduplicado por destinatario.',
+  })
+  .add(whatsappSchedule)
+  .to(loadPendingWhatsAppNotifications)
+  .to(loadWhatsAppUsers)
+  .to(formatWhatsAppDigests)
+  .to(claimWhatsAppDigest)
+  .to(prepareClaimedWhatsAppDigest)
+  .to(sendWhatsAppDigest)
+  .to(recordWhatsAppSid)
+  .group('Enviar avisos WhatsApp nuevos', [loadPendingWhatsAppNotifications, loadWhatsAppUsers, formatWhatsAppDigests, claimWhatsAppDigest, prepareClaimedWhatsAppDigest, sendWhatsAppDigest, recordWhatsAppSid], {
+    description: 'En los horarios programados, agrupa avisos pendientes por usuario, los envía y registra el estado de entrega de Twilio.',
   });

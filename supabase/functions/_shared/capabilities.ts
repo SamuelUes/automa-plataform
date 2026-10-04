@@ -200,16 +200,25 @@ export const actionWorkflowByType: Record<string, string> = {
   update_meeting: "CAL01",
   cancel_meeting: "CAL01",
   sync_calendar: "CAL01",
+  sync_emails: "PE14",
 };
 
+const directUserWorkflowCodes = new Set(["PE01", "PE01_BATCH"]);
+
 const readOnlyActionTypes = new Set([
+  "sync_emails",
   "search_emails",
   "analyze_case",
   "analyze_documents",
   "analyze_files",
 ]);
 
-export function actionRequiresConfirmation(actionType: unknown) {
+export function actionRequiresConfirmation(
+  actionType: unknown,
+  source: "assistant" | "user" = "assistant",
+  workflowCode?: unknown,
+) {
+  if (source === "user") return actionType === "execute_workflow" && !directUserWorkflowCodes.has(String(workflowCode || ""));
   return typeof actionType === "string" && !readOnlyActionTypes.has(actionType);
 }
 

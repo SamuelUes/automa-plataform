@@ -35,7 +35,7 @@ export function ActionCenter({
     <OperationDialog open={open} onOpenChange={onOpenChange}>
       <OperationDialogContent className="max-w-xl">
         <OperationDialogHeader>
-          <OperationDialogTitle>{title}</OperationDialogTitle>
+          <OperationDialogTitle style={{ fontSize: "1.30rem", fontWeight: 600 }}>{title}</OperationDialogTitle>
           <OperationDialogDescription>{description}</OperationDialogDescription>
         </OperationDialogHeader>
 

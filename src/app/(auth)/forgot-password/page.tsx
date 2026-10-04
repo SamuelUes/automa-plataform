@@ -21,18 +21,22 @@ export default function ForgotPasswordPage() {
     setLoading(true);
     setError(null);
 
-    const { error: resetError } = await createClient().auth.resetPasswordForEmail(email, {
-      redirectTo: getAuthCallbackUrl("/reset-password"),
-    });
+    try {
+      const { error: resetError } = await createClient().auth.resetPasswordForEmail(email, {
+        redirectTo: getAuthCallbackUrl("/reset-password"),
+      });
 
-    setLoading(false);
+      if (resetError) {
+        setError("No pudimos enviar el enlace. Revisa el correo e inténtalo nuevamente.");
+        return;
+      }
 
-    if (resetError) {
-      setError("No pudimos enviar el enlace. Revisa el correo e inténtalo nuevamente.");
-      return;
+      setSent(true);
+    } catch {
+      setError("No pudimos enviar el enlace. Revisa tu conexión e inténtalo nuevamente.");
+    } finally {
+      setLoading(false);
     }
-
-    setSent(true);
   }
 
   return (
@@ -47,7 +51,7 @@ export default function ForgotPasswordPage() {
           <div className="h-9 w-9 rounded-lg bg-primary text-primary-foreground flex items-center justify-center">
             <Logo className="h-5 w-5" />
           </div>
-          <span className="font-semibold tracking-tight">Prologistica <span className="text-muted-foreground">AI</span></span>
+          <span className="font-semibold tracking-tight">Automa-Platform</span>
         </div>
 
         {sent ? (

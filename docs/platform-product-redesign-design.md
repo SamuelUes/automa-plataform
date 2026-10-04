@@ -2,7 +2,7 @@
 
 ## Contexto
 
-Prologistica AI Command Center es una consola operativa B2B para gestionar casos, correos, aprobaciones, delegaciones, seguimientos, conversaciones y automatizaciones. La plataforma usa Next.js 16, React 19, Tailwind CSS v4, Radix UI, Supabase, Edge Functions y n8n.
+Automa-Platform Command Center es una consola operativa B2B para gestionar casos, correos, aprobaciones, delegaciones, seguimientos, conversaciones y automatizaciones. La plataforma usa Next.js 16, React 19, Tailwind CSS v4, Radix UI, Supabase, Edge Functions y n8n.
 
 El objetivo es mejorar diseño y funcionalidades en toda la plataforma sin reemplazar la arquitectura de información, las rutas, la identidad visual ni el trabajo responsive existente.
 

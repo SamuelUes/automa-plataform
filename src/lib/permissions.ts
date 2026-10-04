@@ -21,6 +21,7 @@ export const PAGE_PERMISSIONS: Record<string, Role> = {
   "/assistant": "manager",
   "/follow-ups": "admin",
   "/automations": "owner",
+  "/notification-center": "viewer",
   "/activity": "owner",
   "/settings": "agent",
 };

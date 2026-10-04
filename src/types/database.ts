@@ -484,6 +484,12 @@ export type Database = {
           metadata: Json;
           dedupe_key: string | null;
           read_at: string | null;
+          archived_at: string | null;
+          whatsapp_delivered: boolean;
+          whatsapp_message_sid: string | null;
+          whatsapp_status: string | null;
+          whatsapp_sent_at: string | null;
+          whatsapp_batch_id: string | null;
           created_at: string;
         };
         Insert: {
@@ -498,9 +504,21 @@ export type Database = {
           entity_id?: string | null;
           metadata?: Json;
           dedupe_key?: string | null;
+          archived_at?: string | null;
+          whatsapp_delivered?: boolean;
+          whatsapp_message_sid?: string | null;
+          whatsapp_status?: string | null;
+          whatsapp_sent_at?: string | null;
+          whatsapp_batch_id?: string | null;
         };
         Update: {
           read_at?: string | null;
+          archived_at?: string | null;
+          whatsapp_delivered?: boolean;
+          whatsapp_message_sid?: string | null;
+          whatsapp_status?: string | null;
+          whatsapp_sent_at?: string | null;
+          whatsapp_batch_id?: string | null;
         };
       };
       actions: {

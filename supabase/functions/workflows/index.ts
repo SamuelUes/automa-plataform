@@ -11,9 +11,22 @@ type RuntimeStatusRow = {
   last_changed_at: string | null;
 };
 
-async function syncRuntimeStatus(organizationId: string, definitions: Array<Record<string, unknown>>) {
-  const runtime = await listWorkflows();
-  const n8nWorkflows = runtime.data || [];
+function safeWorkflowErrorCode(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  if (/^N8N_(?:API_NOT_CONFIGURED|HTTP_\d{3})$/.test(message)) return message;
+  if (message === "UNAUTHORIZED" || message === "AUTH_SERVICE_UNAVAILABLE") return message;
+  return "WORKFLOW_REQUEST_FAILED";
+}
+
+async function syncRuntimeStatus(organizationId: string, definitions: Array<Record<string, unknown>>): Promise<boolean> {
+  let n8nWorkflows: Array<{ id: string; name?: string; active?: boolean }>;
+  try {
+    const runtime = await listWorkflows();
+    n8nWorkflows = runtime.data || [];
+  } catch (error) {
+    console.error(`[workflows] runtime status sync skipped (${safeWorkflowErrorCode(error)})`);
+    return false;
+  }
   const n8nById = new Map(n8nWorkflows.map((workflow) => [String(workflow.id), workflow]));
   const n8nByCode = new Map(
     n8nWorkflows
@@ -38,7 +51,7 @@ async function syncRuntimeStatus(organizationId: string, definitions: Array<Reco
       last_synced_at: new Date().toISOString(),
     };
   });
-  if (!rows.length) return;
+  if (!rows.length) return true;
   const admin = adminClient();
   const { data: previous } = await admin
     .from("workflow_runtime_status")
@@ -59,6 +72,7 @@ async function syncRuntimeStatus(organizationId: string, definitions: Array<Reco
   });
   const { error } = await admin.from("workflow_runtime_status").upsert(changedAt, { onConflict: "workflow_id" });
   if (error) throw error;
+  return true;
 }
 
 Deno.serve(async (req: Request) => {
@@ -76,8 +90,8 @@ Deno.serve(async (req: Request) => {
         .select("id,code,n8n_workflow_id")
         .order("code");
       if (error) throw error;
-      await syncRuntimeStatus(profile.data.organization_id, (definitions || []) as Array<Record<string, unknown>>);
-      return Response.json({ data: { synced: definitions?.length || 0 } }, { headers: cors(req) });
+      const runtimeStatusSynced = await syncRuntimeStatus(profile.data.organization_id, (definitions || []) as Array<Record<string, unknown>>);
+      return Response.json({ data: { synced: runtimeStatusSynced ? definitions?.length || 0 : 0, runtime_status_synced: runtimeStatusSynced } }, { headers: cors(req) });
     }
 
     if (req.method === "GET" || body.operation === "list") {
@@ -87,7 +101,12 @@ Deno.serve(async (req: Request) => {
         .order("code");
       if (error) throw error;
       const definitions = (data || []) as Array<Record<string, unknown>>;
-      await syncRuntimeStatus(profile.data.organization_id, definitions);
+      let runtimeStatusSynced = false;
+      try {
+        runtimeStatusSynced = await syncRuntimeStatus(profile.data.organization_id, definitions);
+      } catch (error) {
+        console.error(`[workflows] runtime status sync skipped (${safeWorkflowErrorCode(error)})`);
+      }
       const { data: runtime, error: runtimeError } = await client
         .from("workflow_runtime_status")
         .select("workflow_id,status,available,last_synced_at,last_changed_at")
@@ -119,6 +138,7 @@ Deno.serve(async (req: Request) => {
             events: 0,
           },
         })),
+        runtime_status_synced: runtimeStatusSynced,
       }, { headers: cors(req) });
     }
     if (body.execution_id) return Response.json({ data: await getWorkflowExecution(body.execution_id) }, { headers: cors(req) });
@@ -170,6 +190,7 @@ Deno.serve(async (req: Request) => {
     return Response.json({ data: result }, { status: 202, headers: cors(req) });
   } 
   catch (error) { 
+    console.error(`[workflows] request failed (${safeWorkflowErrorCode(error)})`);
     const message = error instanceof Error && error.message === "UNAUTHORIZED" ? "No autorizado" : error instanceof Error && error.message.includes("N8N") ? 
     "La integración con n8n no está disponible" : "No se pudo procesar el workflow"; 
     return Response.json({ error: message }, 

@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 /**
- * Logo de Prologistica AI.
+ * Logo de Automa-Platform.
  * Usa el mismo SVG del favicon (src/app/favicon.svg) con `currentColor`
  * para adaptarse al color del contenedor y soportar dark/light mode.
  */
@@ -12,7 +12,7 @@ export function Logo({ className }: { className?: string }) {
       viewBox="522 129 360 360"
       className={cn("h-full w-full", className)}
       role="img"
-      aria-label="Prologistica AI"
+      aria-label="Automa-Platform"
       fill="currentColor"
       stroke="currentColor"
       strokeWidth={0.25}

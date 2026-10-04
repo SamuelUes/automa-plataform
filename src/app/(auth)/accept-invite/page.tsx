@@ -148,7 +148,7 @@ export default function AcceptInvitePage() {
             <Logo className="h-5 w-5" />
           </div>
           <span className="font-semibold tracking-tight">
-            Prologistica <span className="text-muted-foreground">AI</span>
+            Automa-Platform
           </span>
         </div>
 

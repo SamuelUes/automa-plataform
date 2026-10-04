@@ -1,4 +1,4 @@
-# Prologistica AI Command Center
+# Automa-Platform
 
 Centro de control ejecutivo para casos, correos, aprobaciones, agentes IA y automatizaciones n8n.
 

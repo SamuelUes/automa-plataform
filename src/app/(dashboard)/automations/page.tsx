@@ -18,12 +18,14 @@ export default function AutomationsPage() {
   const [filter, setFilter] = useState<WorkflowFilter>("active");
   const [syncing, setSyncing] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [runtimeSyncWarning, setRuntimeSyncWarning] = useState(false);
 
   const load = useCallback(async () => {
     setSyncing(true);
     setLoadError(false);
     const { data, error } = await createClient().functions.invoke("workflows", { body: { operation: "list" } });
     setLoadError(Boolean(error));
+    setRuntimeSyncWarning(!error && data?.runtime_status_synced === false);
     setWorkflows(data?.data?.length ? data.data.map((item: Record<string, unknown>) => {
       const runtime = (item.runtime_status || {}) as Record<string, unknown>;
       const rawStats = (item.stats || {}) as Record<string, unknown>;
@@ -111,7 +113,18 @@ export default function AutomationsPage() {
         </CardContent>
       </Card>
 
-      {loadError ? <Card><ErrorState compact message="No pudimos sincronizar las automatizaciones." onRetry={() => void load()} /></Card> : null}
+      {runtimeSyncWarning && !loadError ? (
+        <Card>
+          <CardContent role="status" className="flex items-start gap-3 p-4">
+            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <div>
+              <p className="text-sm font-medium">No se pudo actualizar el estado de n8n.</p>
+              <p className="mt-1 text-xs text-muted-foreground">Se muestran los últimos estados guardados. Puedes volver a intentarlo con “Sincronizar estado”.</p>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
+      {loadError ? <Card><ErrorState compact message="No pudimos cargar las automatizaciones." onRetry={() => void load()} /></Card> : null}
       {!loadError && !syncing && workflows.length === 0 ? <Card><EmptyState compact title="Sin automatizaciones" description="No hay workflows configurados para esta organización." /></Card> : null}
 
       {visibleWorkflows.length > 0 ? (
