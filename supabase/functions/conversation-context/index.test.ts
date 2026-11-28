@@ -252,3 +252,17 @@ Deno.test("bounded source result reports truncation", async () => {
   const result = await executeContextBroker(fakeAdapter({ count: 40 }), request("search_messages", { limit: 40 }));
   if (!result.coverage.truncated) throw new Error("expected truncated result");
 });
+
+Deno.test("get_orchestration_status selects confirmation_challenge for pending confirmations", async () => {
+  let select = "";
+  const adapter: QueryAdapter = {
+    async query(source, spec) {
+      if (source === "conversations") return { data: [{ id: CONVERSATION, organization_id: ORG, user_id: USER, case_id: null, conversation_type: "assistant" }] };
+      if (source === "users") return { data: [{ id: USER, organization_id: ORG, role: "agent", department_id: DEPT, is_active: true }] };
+      if (source === "assistant_orchestration_tasks") { select = spec.select; return { data: [] }; }
+      return { data: [] };
+    },
+  };
+  await executeContextBroker(adapter, scopedRequest("get_orchestration_status"));
+  if (!select.includes("confirmation_challenge")) throw new Error(`expected confirmation_challenge in select, got ${select}`);
+});

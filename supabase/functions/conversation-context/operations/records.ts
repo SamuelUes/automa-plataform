@@ -380,7 +380,7 @@ export async function getOrchestrationStatus(adapter: QueryAdapter, scope: Acces
   if (typeof p.plan_id === "string") filters.push(["plan_id", "eq", p.plan_id]);
   if (activeOnly) filters.push(["or", "or", "status.in.(planned,ready,dispatched,running,waiting_approval,waiting_dependency,retrying)"]);
   const data = await query(adapter, "assistant_orchestration_tasks", {
-    select: "plan_id,task_id,action_type,status,depends_on,confirmation_status,confirmation_expires_at,result_data,error_data,created_at,completed_at",
+    select: "plan_id,task_id,action_type,status,depends_on,confirmation_status,confirmation_challenge,confirmation_expires_at,result_data,error_data,created_at,completed_at",
     filters,
     order: [["created_at", false]],
     limit,
