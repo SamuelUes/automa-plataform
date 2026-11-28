@@ -23,6 +23,105 @@ export function normalizeAssistantCreationRefs(value: unknown, fallback?: { crea
   return [...new Map(refs.map((ref) => [ref.creation_id, ref])).values()];
 }
 
+export type AssistantDraftShape = {
+  draft_id?: string;
+  draft_version?: number;
+  recipients?: string[];
+  subject?: string;
+  body?: string;
+  caseId?: string | null;
+  status?: string;
+};
+
+const ASSISTANT_DRAFT_ID_KEYS = ["draft_id", "draftId", "email_draft_id", "emailDraftId"];
+const ASSISTANT_DRAFT_IDENTITY_KEYS = ["draftIdentity", "draft_identity"];
+const ASSISTANT_DRAFT_OBJECT_KEYS = ["draft", "email_draft", "emailDraft"];
+const ASSISTANT_DRAFT_SEARCH_KEYS = [...ASSISTANT_DRAFT_ID_KEYS, ...ASSISTANT_DRAFT_IDENTITY_KEYS, ...ASSISTANT_DRAFT_OBJECT_KEYS];
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function draftIdFromIdentity(identity: unknown): { draft_id?: string; draft_version?: number } {
+  if (typeof identity !== "string") return {};
+  const [id, version] = identity.split("@");
+  if (!/^[0-9a-fA-F-]{36}$/.test(id)) return {};
+  const parsed = Number.parseInt(version ?? "", 10);
+  return { draft_id: id, draft_version: Number.isFinite(parsed) ? parsed : undefined };
+}
+
+function findDraftValue(value: unknown, depth = 0): unknown {
+  if (depth > 6 || !value) return undefined;
+  const record = asRecord(value);
+  if (record) {
+    for (const key of ASSISTANT_DRAFT_SEARCH_KEYS) {
+      const candidate = record[key];
+      if (typeof candidate === "string" && candidate.trim()) return candidate;
+      if (asRecord(candidate)) return candidate;
+    }
+    for (const nested of Object.values(record)) {
+      const found = findDraftValue(nested, depth + 1);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
+export function findAssistantDraftRef(outputData: unknown): Record<string, unknown> | null {
+  if (!outputData) return null;
+  const sources: unknown[] = [];
+  const record = asRecord(outputData);
+  if (record) {
+    const taskResults = Array.isArray(record.task_results) ? record.task_results : [];
+    sources.push(...[...taskResults].reverse());
+    sources.push(record);
+  } else if (Array.isArray(outputData)) {
+    sources.push(...[...outputData].reverse());
+  }
+  for (const source of sources) {
+    const found = findDraftValue(source);
+    if (found === undefined) continue;
+    if (typeof found === "string") {
+      const identity = draftIdFromIdentity(found);
+      return identity.draft_id ? identity : /^[0-9a-fA-F-]{36}$/.test(found) ? { draft_id: found } : { draft_identity: found };
+    }
+    const obj = asRecord(found);
+    if (obj) return obj;
+  }
+  return null;
+}
+
+export function assistantDraftFromRow(row: Record<string, unknown>): AssistantDraftShape {
+  const recipients = Array.isArray(row.recipients) ? row.recipients.filter((item): item is string => typeof item === "string") : undefined;
+  const toList = recipients ?? [row.to_address, ...(Array.isArray(row.cc_addresses) ? row.cc_addresses : [])].filter((item): item is string => typeof item === "string");
+  return {
+    draft_id: typeof row.draft_id === "string" ? row.draft_id : typeof row.id === "string" ? row.id : undefined,
+    draft_version: typeof row.draft_version === "number" ? row.draft_version : undefined,
+    recipients: toList.length ? toList : undefined,
+    subject: typeof row.subject === "string" ? row.subject : undefined,
+    body: typeof row.body === "string" ? row.body : undefined,
+    caseId: typeof row.case_id === "string" ? row.case_id : null,
+    status: typeof row.status === "string" ? row.status : undefined,
+  };
+}
+
+export async function hydrateAssistantDraft(
+  admin: { from: (table: string) => { select: (columns: string) => { eq: (column: string, value: string) => { eq: (column: string, value: string) => { maybeSingle: () => Promise<{ data: unknown; error: unknown }> } } } } },
+  organizationId: string,
+  outputData: unknown,
+): Promise<AssistantDraftShape | null> {
+  const ref = findAssistantDraftRef(outputData);
+  if (!ref) return null;
+  const draftId = typeof ref.draft_id === "string" ? ref.draft_id : undefined;
+  if (draftId) {
+    const { data } = await admin.from("email_drafts").select("*").eq("organization_id", organizationId).eq("id", draftId).maybeSingle();
+    if (data) return { ...assistantDraftFromRow(data as Record<string, unknown>), ...(typeof ref.draft_version === "number" ? { draft_version: ref.draft_version } : {}) };
+  }
+  if (ref.subject || ref.body || ref.recipients || ref.to_address) return assistantDraftFromRow(ref);
+  return null;
+}
+
 export function buildAssistantContentJson(
   outputData: Record<string, unknown>,
   context: { contextId: string | null; contextVersion: number | null; creationRefs: unknown[]; requestId: string | null; response: string },

@@ -1,4 +1,4 @@
-import { acknowledgementToReplace, buildAssistantContentJson, normalizeAssistantCreationRefs, resolveAssistantRequestStatus, shouldInsertAiMessage, turnPhaseOf } from "./assistant-messages.ts";
+import { acknowledgementToReplace, assistantDraftFromRow, buildAssistantContentJson, findAssistantDraftRef, hydrateAssistantDraft, normalizeAssistantCreationRefs, resolveAssistantRequestStatus, shouldInsertAiMessage, turnPhaseOf } from "./assistant-messages.ts";
 
 declare const Deno: { test(name: string, fn: () => void | Promise<void>): void };
 
@@ -56,4 +56,46 @@ Deno.test("request status follows the chat contract with safe fallbacks", () => 
   if (resolveAssistantRequestStatus("success", { request_status: "bogus" }) !== "completed") throw new Error("fallback");
   if (resolveAssistantRequestStatus("failed", { request_status: "executing" }) !== "failed") throw new Error("failure wins");
   if (resolveAssistantRequestStatus("success", {}) !== "completed") throw new Error("legacy default");
+});
+
+Deno.test("findAssistantDraftRef finds draftIdentity inside nested task results", () => {
+  const ref = findAssistantDraftRef([
+    { task_id: "t1", status: "completed", result: { outcome: "APPLIED", output_refs: { draftIdentity: "123e4567-e89b-42d3-a456-426614174000@2" } } },
+  ]);
+  if (!ref || ref.draft_id !== "123e4567-e89b-42d3-a456-426614174000") throw new Error("draftIdentity not resolved");
+});
+
+Deno.test("findAssistantDraftRef prefers the last task and returns nested draft objects", () => {
+  const ref = findAssistantDraftRef([
+    { task_id: "t1", status: "completed", result: { draft_id: "123e4567-e89b-42d3-a456-426614174000" } },
+    { task_id: "t2", status: "completed", result: { email_draft: { subject: "Asunto", body: "Cuerpo" } } },
+  ]);
+  if (!ref || ref.subject !== "Asunto") throw new Error("expected last task draft object");
+  if (findAssistantDraftRef([]) !== null || findAssistantDraftRef({ result: { unrelated: true } }) !== null) throw new Error("expected null without draft refs");
+});
+
+Deno.test("assistantDraftFromRow normalizes email_drafts rows and agent objects", () => {
+  const draft = assistantDraftFromRow({ id: "d1", to_address: "ana@x.com", cc_addresses: ["bo@x.com"], subject: "S", body: "B", case_id: "c1", status: "pending_review" });
+  if (draft.draft_id !== "d1" || draft.subject !== "S" || draft.status !== "pending_review") throw new Error("fields");
+  if (!draft.recipients || draft.recipients.join(",") !== "ana@x.com,bo@x.com") throw new Error("recipients");
+  const agent = assistantDraftFromRow({ draft_id: "d2", recipients: ["a@x.com"], body: "B" });
+  if (agent.draft_id !== "d2" || agent.recipients?.[0] !== "a@x.com") throw new Error("agent shape");
+});
+
+Deno.test("hydrateAssistantDraft passes full objects through and hydrates id refs", async () => {
+  const row = { id: "d1", to_address: "ana@x.com", subject: "S", body: "B", status: "draft", case_id: null };
+  const admin = {
+    from: (table: string) => ({
+      select: () => ({
+        eq: () => ({
+          eq: () => ({ maybeSingle: async () => ({ data: table === "email_drafts" ? row : null, error: null }) }),
+        }),
+      }),
+    }),
+  };
+  const hydrated = await hydrateAssistantDraft(admin, "org", { task_results: [{ task_id: "t1", status: "completed", result: { output_refs: { draftIdentity: "123e4567-e89b-42d3-a456-426614174000@1" } } }] });
+  if (!hydrated || hydrated.subject !== "S" || hydrated.recipients?.[0] !== "ana@x.com" || hydrated.draft_id !== "d1") throw new Error("hydration failed");
+  const direct = await hydrateAssistantDraft(admin, "org", { draft: { subject: "Directo", recipients: ["x@y.z"], body: "B", status: "pending_review" } });
+  if (!direct || direct.subject !== "Directo") throw new Error("direct passthrough failed");
+  if (await hydrateAssistantDraft(admin, "org", { task_results: [] }) !== null) throw new Error("expected null without refs");
 });
