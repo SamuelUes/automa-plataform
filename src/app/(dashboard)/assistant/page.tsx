@@ -12,6 +12,7 @@ import { CreationCard } from "@/components/assistant/creation-card";
 import { ContextPickerPanel, ContextRefCard, ContextRefChip } from "@/components/assistant/context-picker";
 import { contextTargetKey, type ContextTargetKind } from "@/lib/context-targets";
 import { SelectionForm } from "@/components/assistant/selection-form";
+import { ConfirmationCard, type ConfirmationResolution } from "@/components/assistant/confirmation-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -277,7 +278,7 @@ export default function AssistantPage() {
   const [plans, setPlans] = useState<PlanState[]>([]);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [resolvedActions, setResolvedActions] = useState<Map<string, "confirmed" | "rejected">>(new Map());
-  const [submittedForms, setSubmittedForms] = useState<Set<string>>(() => new Set());
+  const [formResolutions, setFormResolutions] = useState<Map<string, ConfirmationResolution | "submitted">>(() => new Map());
   const [conversationUpdating, setConversationUpdating] = useState<"resume" | "close" | null>(null);
   const [conversationStatus, setConversationStatus] = useState<"active" | "paused" | "closed">("active");
   const [chatExpanded, setChatExpanded] = useState(false);
@@ -594,27 +595,35 @@ export default function AssistantPage() {
     event.target.value = "";
   }
 
-  async function submitAssistantForm(form: NonNullable<AssistantMessage["form"]>, formId: string, values: Record<string, string>) {
+  async function submitAssistantForm(form: NonNullable<AssistantMessage["form"]>, formId: string, values: Record<string, string>, decisionOverride?: "confirm" | "reject") {
     const selectedLabels = form.fields.flatMap((field) => {
       const option = field.options.find((candidate) => candidate.value === values[field.id]);
       return option ? [`${field.label}: ${option.label}`] : [];
     });
+    const inputData = form.action?.input_data && typeof form.action.input_data === "object" ? form.action.input_data : {};
+    const decision = decisionOverride || form.decision || (form.action.requires_confirmation ? "confirm" : "select");
+    const hasPlanTarget = typeof inputData.plan_id === "string" && typeof inputData.task_id === "string";
+    if (!hasPlanTarget) {
+      await sendAssistantContent(selectedLabels.join("\n") || form.title);
+      setFormResolutions((current) => new Map(current).set(formId, "submitted"));
+      return;
+    }
     const content = JSON.stringify({
       type: "assistant_form_submission",
       action: form.action.type,
-      input_data: { ...(form.action.input_data || {}), ...values },
+      input_data: { ...inputData, ...values },
       selected_labels: selectedLabels,
-      decision: form.decision || (form.action.requires_confirmation ? "confirm" : "select"),
-      confirmed: (form.decision || (form.action.requires_confirmation ? "confirm" : "select")) === "confirm",
-      rejected: form.decision === "reject",
-      validated: form.decision === "validate",
-      consult: form.decision === "consult",
+      decision,
+      confirmed: decision === "confirm",
+      rejected: decision === "reject",
+      validated: decision === "validate",
+      consult: decision === "consult",
       explicit_order: false,
-      parent_request_id: typeof form.action.input_data?.request_id === "string" ? form.action.input_data.request_id : undefined,
-      parent_plan_id: typeof form.action.input_data?.plan_id === "string" ? form.action.input_data.plan_id : undefined,
+      parent_request_id: typeof inputData.request_id === "string" ? inputData.request_id : undefined,
+      parent_plan_id: typeof inputData.plan_id === "string" ? inputData.plan_id : undefined,
     });
     await sendAssistantContent(content);
-    setSubmittedForms((current) => new Set(current).add(formId));
+    setFormResolutions((current) => new Map(current).set(formId, decision === "reject" ? "rejected" : "confirmed"));
   }
 
   async function sendAssistantContent(content: string) {
@@ -912,8 +921,16 @@ export default function AssistantPage() {
               </div>
               <div className={`rounded-xl px-4 py-3 text-sm leading-relaxed lg:px-[18px] lg:py-4 ${message.role === "user" ? "bg-primary text-primary-foreground lg:rounded-[15px_15px_4px_15px]" : "bg-muted/90 lg:rounded-[4px_15px_15px_15px] lg:border lg:border-border/70 lg:bg-card lg:shadow-sm"}`}>
                 {message.content ? <MarkdownMessage content={message.content} className={message.role === "user" ? "!text-primary-foreground [&_*]:!text-primary-foreground" : undefined} /> : null}
-                {message.form ? <SelectionForm form={message.form} submitted={submittedForms.has(message.id)} onSubmit={(values) => submitAssistantForm(message.form!, message.id, values)} /> : null}
-                {message.forms?.map((form, index) => <SelectionForm key={`${message.id}-form-${index}`} form={form} submitted={submittedForms.has(`${message.id}:${index}`)} onSubmit={(values) => submitAssistantForm(form, `${message.id}:${index}`, values)} />)}
+                {message.form ? (message.form.decision === "confirm"
+                  ? <ConfirmationCard form={message.form} resolution={formResolutions.has(message.id) ? (formResolutions.get(message.id) === "rejected" ? "rejected" : "confirmed") : null} onConfirm={() => submitAssistantForm(message.form!, message.id, {}, "confirm")} onReject={() => submitAssistantForm(message.form!, message.id, {}, "reject")} />
+                  : <SelectionForm form={message.form} submitted={formResolutions.has(message.id)} onSubmit={(values) => submitAssistantForm(message.form!, message.id, values)} />) : null}
+                {message.forms?.map((form, index) => {
+                  const formId = `${message.id}:${index}`;
+                  const resolution = formResolutions.get(formId);
+                  return form.decision === "confirm"
+                    ? <ConfirmationCard key={formId} form={form} resolution={resolution === "rejected" ? "rejected" : resolution ? "confirmed" : null} onConfirm={() => submitAssistantForm(form, formId, {}, "confirm")} onReject={() => submitAssistantForm(form, formId, {}, "reject")} />
+                    : <SelectionForm key={formId} form={form} submitted={formResolutions.has(formId)} onSubmit={(values) => submitAssistantForm(form, formId, values)} />;
+                })}
                 {statusTasks.length ?
                 <div className="mt-3 grid gap-2" aria-label="Resultados de la solicitud">
                   {statusTasks.map((task) => <TaskResultRow key={task.taskId} task={task} />)}
