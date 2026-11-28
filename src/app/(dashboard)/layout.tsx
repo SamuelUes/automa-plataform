@@ -1,5 +1,6 @@
 import { AppShell } from "@/components/layout/app-shell";
 import { RealtimeBridge } from "@/components/providers/realtime-bridge";
+import { TimezoneSync } from "@/components/providers/timezone-sync";
 import { createClient } from "@/lib/supabase/server";
 import { Building2 } from "lucide-react";
 import { SignOutButton } from "@/components/auth/sign-out-button";
@@ -76,6 +77,7 @@ export default async function DashboardLayout({
       navBadges={navBadges}
     >
       <RealtimeBridge />
+      <TimezoneSync />
       {children}
     </AppShell>
   );

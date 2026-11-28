@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { cn, getInitials } from "@/lib/utils";
@@ -11,13 +12,15 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { CurrentUserProvider } from "@/components/providers/current-user-context";
+import { AssistantNavProvider } from "@/components/providers/assistant-nav-context";
+import { PulsoNav } from "@/components/assistant/pulso-nav";
 import { Logo } from "@/components/brand/logo";
-import { canAccessPath } from "@/lib/permissions";
-import { BellRing, Bot, BriefcaseBusiness, CalendarDays, ChevronRight, CircleHelp, Inbox, Layers, LayoutDashboard, LogOut, Menu, Moon, PanelLeft, Settings, Sun, UserRound, Workflow } from "lucide-react";
+import { canAccessPath, roleLabel } from "@/lib/permissions";
+import { BellRing, Bot, BriefcaseBusiness, CalendarDays, ChevronRight, CircleHelp, Inbox, Layers, LayoutDashboard, LogOut, Mail, Menu, Moon, PanelLeft, Phone, Settings, Sun, UserRound, Workflow } from "lucide-react";
 import { useTheme } from "next-themes";
 
 const mainNav = [
-  { href: "/dashboard", label: "Inicio", icon: LayoutDashboard },
+  { href: "/dashboard", label: "Resumen", icon: LayoutDashboard },
   { href: "/cases", label: "Casos", icon: BriefcaseBusiness },
   { href: "/contacts", label: "Clientes", icon: UserRound },
   { href: "/emails", label: "Correos", icon: Inbox },
@@ -25,7 +28,6 @@ const mainNav = [
 ];
 const operationsNav = [
   { href: "/operations", label: "Operaciones", icon: Layers },
-  { href: "/assistant", label: "Conversaciones", icon: Bot },
   { href: "/automations", label: "Automatizaciones", icon: Workflow },
 ];
 const systemNav = [
@@ -33,38 +35,42 @@ const systemNav = [
   { href: "/activity", label: "Actividad", icon: PanelLeft },
   { href: "/settings", label: "Configuración", icon: Settings }
 ];
+const MobileNavigationContext = createContext<() => void>(() => {});
+export function useMobileNavigation() {
+  return useContext(MobileNavigationContext);
+}
 const sectionLabels: Record<string, string> = {
-  dashboard: "Inicio",
+  dashboard: "Resumen",
   cases: "Casos",
   contacts: "Clientes",
   emails: "Correos",
   calendar: "Calendario",
   operations: "Operaciones",
-  assistant: "Conversaciones",
+  assistant: "Pulso",
   automations: "Automatizaciones",
   "notification-center": "Notificaciones",
   activity: "Actividad",
   settings: "Configuración",
 };
 
-function NavContent({ collapsed, onNavigate, badges, role }: { collapsed: boolean; onNavigate?: () => void; badges?: { cases?: string; approvals?: string }; role: string }) {
+function NavContent({ collapsed, onNavigate, badges, role, showLogo = true, mobile = false }: { collapsed: boolean; onNavigate?: () => void; badges?: { cases?: string; approvals?: string }; role: string; showLogo?: boolean; mobile?: boolean }) {
   const pathname = usePathname();
   const navGroup = (items: typeof mainNav, title: string) => {
     const visible = items.filter((item) => canAccessPath(role, item.href));
     if (!visible.length) return null;
 
   return <div className="mb-6">
-    <p className={cn("mb-2 px-3 font-mono text-[10px] uppercase tracking-[.16em] text-muted-foreground/65", collapsed && "sr-only")}>{title}</p>
+    <p className={cn("mb-2 px-3 font-mono text-[10px] uppercase tracking-[.16em]", mobile ? "text-muted-foreground" : "text-sidebar-foreground/45", collapsed && "sr-only")}>{title}</p>
     {visible.map(({ href, label, icon: Icon }) => {
       const badge = badges && href === "/cases" ? badges.cases : badges && href === "/operations" ? badges.approvals : undefined;
       const active = pathname === href || pathname.startsWith(href + "/");
 
       return (
-        <Link key={href} href={href} onClick={onNavigate} title={collapsed ? label : undefined} className={cn("group flex h-10 items-center gap-3 rounded-md px-3 text-[13px] transition-colors", active ? "bg-sidebar-accent font-medium text-foreground" : "text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground", collapsed && "justify-center px-0")}>
-          <Icon className={cn("h-4 w-4 shrink-0", active ? "text-foreground" : "text-muted-foreground/80")} />
+        <Link key={href} href={href} onClick={onNavigate} title={collapsed ? label : undefined} aria-current={active ? "page" : undefined} className={cn("group flex items-center gap-3 rounded-md px-3 text-[13px] transition-colors", mobile ? "min-h-12" : "h-10", mobile ? (active ? "bg-primary/10 font-semibold text-primary" : "text-foreground hover:bg-muted") : (active ? "bg-sidebar-accent font-medium text-sidebar-foreground shadow-[inset_3px_0_0_0_var(--primary)]" : "text-sidebar-foreground/65 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground"), collapsed && "justify-center px-0")}>
+          <Icon className={cn("h-4 w-4 shrink-0", active ? "text-primary" : mobile ? "text-muted-foreground" : "text-sidebar-foreground/55")} />
           {!collapsed && <span className="flex min-w-0 flex-1 items-center justify-between gap-2 truncate">
             <span className="truncate">{label}</span>
-            {badge && <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-foreground/8 px-1.5 font-mono text-[10px] text-muted-foreground">{badge}</span>}
+            {badge && <span className={cn("flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 font-mono text-[10px]", mobile ? "bg-muted text-muted-foreground" : "bg-sidebar-foreground/10 text-sidebar-foreground/70")}>{badge}</span>}
           </span>}
         </Link>
       );
@@ -73,15 +79,23 @@ function NavContent({ collapsed, onNavigate, badges, role }: { collapsed: boolea
   };
 
   return <>
-  <div className="flex items-center gap-3 h-12 mb-8 px-2">
-    <div className="h-8 w-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shrink-0">
-      <Logo className="h-5 w-5" />
-    </div>
-    {!collapsed && <div className="font-semibold text-sm tracking-tight">Automa- 
-      <span className="text-muted-foreground font-normal">Platform</span>
-    </div>}
-  </div>
-  {navGroup(mainNav, "Command Center")}
+  {showLogo && <div className={cn("flex items-center h-12 mb-8 px-2", collapsed ? "justify-center" : "")}>
+    {collapsed ? (
+      <Logo className="h-9 w-9" />
+    ) : (
+      <Image src="/manisa-logo.png" alt="MANISA" width={76} height={88} className="h-11 w-auto object-contain object-left" />
+    )}
+  </div>}
+  {canAccessPath(role, "/assistant") && <div className={cn("mb-4", collapsed && "mb-6")}>
+    <Link href="/assistant" onClick={onNavigate} title={collapsed ? "Pulso" : undefined} className={cn("group flex items-center gap-3 rounded-md text-[13px] font-semibold transition-colors", mobile ? "min-h-12 px-3" : "h-10 px-3", "bg-primary/10 text-sidebar-foreground hover:bg-primary/15", collapsed && "justify-center px-0")}>
+      <Bot className="h-4 w-4 shrink-0 text-primary" />
+      {!collapsed && <span className="flex min-w-0 flex-1 items-center justify-between gap-2 truncate">
+        <span className="truncate">Pulso</span>
+        <span className={cn("font-mono text-[9px] uppercase tracking-[.14em]", mobile ? "text-muted-foreground" : "text-sidebar-foreground/45")}>inicio</span>
+      </span>}
+    </Link>
+  </div>}
+  {navGroup(mainNav, "Centro de control")}
   {navGroup(operationsNav, "Operaciones")}
   {navGroup(systemNav, "Sistema")}
   </>;
@@ -99,11 +113,13 @@ function Sidebar({
   setCollapsed,
   currentUser,
   badges,
+  pulsoMode,
 }: {
   collapsed: boolean;
   setCollapsed: (value: boolean) => void;
   currentUser: CurrentUser;
   badges?: { cases?: string; approvals?: string };
+  pulsoMode: boolean;
 }) {
   const router = useRouter();
   async function signOut() { 
@@ -113,21 +129,23 @@ function Sidebar({
   }
     
   return (
-  <aside className={cn("sticky top-0 hidden h-dvh shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar p-3 transition-[width] duration-200 lg:flex", collapsed ? "w-18" : "w-61")}>
-    <NavContent collapsed={collapsed} badges={badges} role={currentUser.role} />
+  <aside className={cn("sticky top-0 hidden h-dvh shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar text-sidebar-foreground p-3 transition-[width] duration-200 lg:flex", collapsed ? "w-18" : "w-61")}>
+    {pulsoMode
+      ? <PulsoNav collapsed={collapsed} badges={badges} role={currentUser.role} />
+      : <NavContent collapsed={collapsed} badges={badges} role={currentUser.role} />}
     <div className="mt-auto">
       <div className={cn("border-t border-sidebar-border pt-3", collapsed && "flex flex-col items-center")}>
         <button className={cn("w-full flex items-center gap-3 rounded-md px-2 py-2.5 text-left hover:bg-sidebar-accent transition-colors", collapsed && "justify-center")}>
           <Avatar className="h-8 w-8">
             {currentUser.avatarUrl && <AvatarImage src={currentUser.avatarUrl} alt={currentUser.fullName} />}
-            <AvatarFallback className="bg-[#d7e7e2] text-[#28584e] text-xs font-semibold">{getInitials(currentUser.fullName)}</AvatarFallback>
+            <AvatarFallback className="bg-primary/20 text-primary text-xs font-semibold">{getInitials(currentUser.fullName)}</AvatarFallback>
           </Avatar>
-          {!collapsed && <div className="min-w-0"><div className="text-xs font-medium truncate">{currentUser.fullName}</div><div className="text-[11px] text-muted-foreground truncate">{currentUser.role}</div></div>}
+          {!collapsed && <div className="min-w-0"><div className="text-xs font-medium truncate">{currentUser.fullName}</div><div className="text-[11px] text-sidebar-foreground/55 truncate">{roleLabel(currentUser.role)}</div></div>}
         </button>
-        {!collapsed && <div className="flex items-center gap-2 px-3 mt-3 text-[11px] text-muted-foreground">
+        {!collapsed && <div className="flex items-center gap-2 px-3 mt-3 text-[11px] text-sidebar-foreground/55">
           <span className="h-1.5 w-1.5 rounded-full bg-success" /> Conectado <span className="ml-auto font-mono text-[10px]">v0.1</span>
         </div>}
-        <button onClick={signOut} title="Cerrar sesión" className={cn("mt-2 flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground px-2 py-2", collapsed && "justify-center")}>
+        <button onClick={signOut} title="Cerrar sesión" className={cn("mt-2 flex items-center gap-2 text-xs text-sidebar-foreground/55 hover:text-sidebar-foreground px-2 py-2", collapsed && "justify-center")}>
           <LogOut className="h-4 w-4" />
           {!collapsed && "Cerrar sesión"}
         </button>
@@ -154,7 +172,9 @@ export function AppShell({
   const [mounted, setMounted] = useState(false);
   const [activePopover, setActivePopover] = useState<"search" | "notifications" | null>(null);
   const pathname = usePathname();
+  const router = useRouter();
   const currentSection = pathname.split("/")[1] || "dashboard";
+  const isAssistant = currentSection === "assistant";
   const currentSectionLabel = sectionLabels[currentSection] ?? currentSection;
   const { theme, setTheme } = useTheme();
   const handleSearchOpenChange = useCallback((open: boolean) => {
@@ -167,30 +187,41 @@ export function AppShell({
 
   return (
   <CurrentUserProvider value={currentUser}>
-  <div className="flex min-h-dvh min-w-0 bg-background">
+  <AssistantNavProvider>
+  <MobileNavigationContext.Provider value={() => setMobileOpen(true)}>
+  <div className={cn("flex min-h-dvh min-w-0 bg-background", isAssistant && "h-dvh min-h-0 overflow-hidden")}>
     <div className="relative">
       <Sidebar
         collapsed={collapsed}
         setCollapsed={setCollapsed}
         currentUser={currentUser}
         badges={navBadges}
+        pulsoMode={isAssistant}
       />
     </div>
 
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 flex min-h-16 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur sm:gap-3 sm:px-7">
+        <div className={cn("flex min-w-0 flex-1 flex-col", isAssistant && "h-full min-h-0 overflow-hidden")}>
+          <header className={cn("sticky top-0 z-20 flex min-h-16 items-center gap-2 border-b border-t-[3px] border-t-primary bg-background/90 px-3 backdrop-blur sm:gap-3 sm:px-7", isAssistant && "hidden")}>
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon" className="shrink-0 lg:hidden" aria-label="Abrir menú"><Menu /></Button>
             </SheetTrigger>
             <div className="min-w-0 flex-1 sm:flex-none">
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span className="truncate font-medium text-foreground">Command Center</span>
+                {canAccessPath(currentUser.role, "/assistant") ? (
+                  <Link href="/assistant" className="truncate font-medium text-foreground transition-colors hover:text-primary">Pulso</Link>
+                ) : (
+                  <span className="truncate font-medium text-foreground">Centro de control</span>
+                )}
                 <ChevronRight className="hidden h-3 w-3 shrink-0 sm:block" />
                 <span className="hidden sm:block">{currentSectionLabel}</span>
               </div>
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1.5">
+              <div className="mr-2 hidden items-center gap-4 border-r border-border pr-4 font-mono text-[10px] text-muted-foreground xl:flex">
+                <span className="flex items-center gap-1.5"><Phone className="h-3 w-3 text-primary" /> +505 7825-5836</span>
+                <span className="flex items-center gap-1.5"><Mail className="h-3 w-3 text-primary" /> servicioalcliente@manisa.cc</span>
+              </div>
               <GlobalSearch open={activePopover === "search"} onOpenChange={handleSearchOpenChange} />
               <Button variant="ghost" size="icon" aria-label="Ayuda">
                 <CircleHelp />
@@ -202,18 +233,18 @@ export function AppShell({
               <div className="hidden h-7 w-px bg-border sm:ml-1 sm:block" />
               <Avatar className="h-8 w-8 sm:hidden">
                 {currentUser.avatarUrl && <AvatarImage src={currentUser.avatarUrl} alt={currentUser.fullName} />}
-                <AvatarFallback className="bg-[#d7e7e2] text-[#28584e] text-xs">{getInitials(currentUser.fullName)}</AvatarFallback>
+                <AvatarFallback className="bg-primary/20 text-primary text-xs">{getInitials(currentUser.fullName)}</AvatarFallback>
               </Avatar>
             </div>
           </header>
 
-          <main className="min-w-0 flex-1">
-            <div className="mx-auto flex min-h-full max-w-360 flex-col px-3 py-5 sm:px-7 sm:py-7 lg:px-10">
-              <div className="min-w-0 flex-1">{children}</div>
-              <footer className="mt-12 border-t border-border/70 pt-5 pb-1">
+          <main className={cn("min-w-0 flex-1", isAssistant && "h-full min-h-0 overflow-hidden")}>
+            <div className={cn("mx-auto flex min-h-full max-w-360 flex-col px-3 py-5 sm:px-7 sm:py-7 lg:px-10", isAssistant && "h-full min-h-0 max-w-none p-0 sm:p-0 lg:p-0")}>
+              <div className={cn("min-w-0 flex-1", isAssistant && "min-h-0")}>{children}</div>
+              <footer className={cn("mt-12 border-t border-border/70 pt-5 pb-1", isAssistant && "hidden")}>
                 <div className="flex flex-col gap-3 text-[11px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="font-medium text-foreground/75">Automa-Platform</span>
+                    <span className="font-medium text-foreground/75">PulsoAI</span>
                     <span aria-hidden="true" className="text-border">·</span>
                     <span>Operado por ImpulsaTEC</span>
                     <span className="hidden font-mono text-[10px] text-muted-foreground/65 sm:inline">v0.1</span>
@@ -227,12 +258,29 @@ export function AppShell({
             </div>
           </main>
         </div>
-        <SheetContent side="left" className="w-[min(17rem,calc(100vw-1rem))] bg-sidebar p-3">
-          <SheetTitle className="sr-only">Navegación principal</SheetTitle>
-          <NavContent collapsed={false} onNavigate={() => setMobileOpen(false)} badges={navBadges} role={currentUser.role} />
+        <SheetContent side="bottom" className="flex max-h-[85dvh] flex-col overflow-hidden rounded-t-3xl p-0">
+          <div className="mx-auto mt-3 h-1.5 w-10 rounded-full bg-border" aria-hidden="true" />
+          <SheetTitle className="px-5">{isAssistant ? "Pulso" : "Plataforma"}</SheetTitle>
+          <div className="min-h-0 overflow-y-auto px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+            <div className="mb-5 flex items-center gap-3 border-b pb-4">
+              <Avatar className="h-10 w-10">
+                {currentUser.avatarUrl && <AvatarImage src={currentUser.avatarUrl} alt={currentUser.fullName} />}
+                <AvatarFallback className="bg-primary/20 text-primary">{getInitials(currentUser.fullName)}</AvatarFallback>
+              </Avatar>
+              <div className="min-w-0"><p className="truncate text-sm font-semibold">{currentUser.fullName}</p><p className="text-xs text-muted-foreground">{roleLabel(currentUser.role)}</p></div>
+            </div>
+            {isAssistant
+              ? <PulsoNav mobile onNavigate={() => setMobileOpen(false)} badges={navBadges} role={currentUser.role} showLogo={false} />
+              : <NavContent collapsed={false} onNavigate={() => setMobileOpen(false)} badges={navBadges} role={currentUser.role} showLogo={false} mobile />}
+            <button type="button" className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground" onClick={async () => { await createClient().auth.signOut(); setMobileOpen(false); router.push("/login"); router.refresh(); }}>
+              <LogOut className="h-4 w-4" />Cerrar sesión
+            </button>
+          </div>
         </SheetContent>
       </Sheet>
-    </div>
+  </div>
+  </MobileNavigationContext.Provider>
+  </AssistantNavProvider>
   </CurrentUserProvider>
   );
 }

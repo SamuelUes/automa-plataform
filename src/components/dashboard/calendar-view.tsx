@@ -112,7 +112,7 @@ export function CalendarView({
 
   return (
     <div className="space-y-4">
-      <div className="space-y-3 rounded-xl border bg-[linear-gradient(145deg,#eaf1f6,#c2d0dc)] p-3 shadow-sm dark:bg-[linear-gradient(145deg,#26313b,#1e2730)]">
+      <div className="space-y-3 rounded-xl border bg-[linear-gradient(145deg,#f6f0e8,#e7dbca)] p-3 shadow-sm dark:bg-[linear-gradient(145deg,#2c241d,#201a14)]">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1 rounded-lg bg-muted/50 p-1">
             <Button variant="ghost" size="icon" aria-label="Período anterior" onClick={() => shift(-1)} style={{ borderRadius: '0.5rem', backgroundColor: 'rgb(0 0 0 / 0.1)', padding: '0.25rem' }}><ChevronLeft /></Button>

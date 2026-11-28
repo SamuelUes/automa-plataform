@@ -16,10 +16,10 @@ export const demoFollowUps: FollowUp[] = [
 ];
 
 export const demoActivity: Activity[] = [
-  { id: "activity-1", event: "Aprobación solicitada", actor: "AI Agent", detail: "Caso #184 · Respuesta a propuesta comercial", time: "09:45", tone: "warning" },
+  { id: "activity-1", event: "Aprobación solicitada", actor: "Agente IA", detail: "Caso #184 · Respuesta a propuesta comercial", time: "09:45", tone: "warning" },
   { id: "activity-2", event: "Caso delegado a Operaciones", actor: "Daniela García", detail: "Caso #183 · Incidencia en entrega internacional", time: "09:31", tone: "info" },
-  { id: "activity-3", event: "Follow-up creado", actor: "Daniela García", detail: "Caso #184 · Validar respuesta con cliente", time: "09:20", tone: "info" },
-  { id: "activity-4", event: "PE03 envió email", actor: "Reply Orchestrator", detail: "Caso #177 · Confirmación de servicio", time: "08:54", tone: "success" },
+  { id: "activity-3", event: "Seguimiento creado", actor: "Daniela García", detail: "Caso #184 · Validar respuesta con cliente", time: "09:20", tone: "info" },
+  { id: "activity-4", event: "PE03 envió un correo", actor: "Orquestador de respuestas", detail: "Caso #177 · Confirmación de servicio", time: "08:54", tone: "success" },
   { id: "activity-5", event: "Cliente respondió", actor: "Mariana López", detail: "Caso #180 · Actualización de datos fiscales", time: "Ayer · 17:42", tone: "success" },
-  { id: "activity-6", event: "Workflow fallido", actor: "PE10 · Delivery Retry", detail: "Ejecución exec-9418 requiere revisión", time: "Ayer · 16:08", tone: "danger" },
+  { id: "activity-6", event: "Flujo fallido", actor: "PE10 · Reintento de entrega", detail: "Ejecución exec-9418 requiere revisión", time: "Ayer · 16:08", tone: "danger" },
 ];

@@ -47,6 +47,7 @@ const definitions: AssistantActionDefinition[] = [
     schema: z.object({
       title: text(240),
       instructions: text(12000),
+      case_id: uuid.optional(),
       format: z.enum(["pdf", "docx", "xlsx", "csv", "md"]).default("pdf"),
       creation_type: z.enum(["document", "spreadsheet"]).optional(),
       source_refs: z.array(z.record(z.unknown())).max(50).optional(),
@@ -75,9 +76,22 @@ const definitions: AssistantActionDefinition[] = [
     requires_confirmation: false,
     schema: z.object({
       analysis_ids: z.array(uuid).min(1).max(10),
+      case_id: uuid.optional(),
       question: text(4000).optional(),
     }).strict(),
     summary: () => "Analizar los archivos adjuntos",
+  }),
+  define({
+    action_type: "link_document_to_case",
+    target: DOMAIN_TARGET,
+    description_es: "Vincular al caso un adjunto de la conversación o un documento generado por el assistant.",
+    requires_confirmation: false,
+    schema: z.object({
+      case_id: uuid,
+      source_id: uuid,
+      source_type: z.enum(["document_analysis", "creation"]),
+    }).strict(),
+    summary: () => "Vincular el documento al caso",
   }),
   define({
     action_type: "analyze_case",
@@ -232,6 +246,7 @@ const definitions: AssistantActionDefinition[] = [
     requires_confirmation: true,
     schema: z.object({
       event_id: uuid,
+      case_id: uuid.optional(),
       title: text(500).optional(),
       start_at: isoDate.optional(),
       end_at: isoDate.optional(),
@@ -246,7 +261,7 @@ const definitions: AssistantActionDefinition[] = [
     target: DOMAIN_TARGET,
     description_es: "Cancelar una reunión existente.",
     requires_confirmation: true,
-    schema: z.object({ event_id: uuid, reason }).strict(),
+    schema: z.object({ event_id: uuid, case_id: uuid.optional(), reason }).strict(),
     summary: () => "Cancelar la reunión",
   }),
 ];
@@ -258,6 +273,23 @@ export const assistantActionAliases: Record<string, string> = {
 };
 
 export const assistantActions: Record<string, AssistantActionDefinition> = Object.fromEntries(definitions.map((definition) => [definition.action_type, definition]));
+
+export const caseAssistantActionTypes = new Set([
+  "analyze_case",
+  "delegate_case",
+  "schedule_follow_up",
+  "resolve_case",
+  "close_case",
+  "link_emails_to_case",
+  "link_document_to_case",
+  "create_email_draft",
+  "send_email",
+  "analyze_documents",
+  "create_document",
+  "schedule_meeting",
+  "update_meeting",
+  "cancel_meeting",
+]);
 
 /** Keys only the server may set; they are removed from any model-provided task input. */
 export const serverControlledInputKeys = new Set([

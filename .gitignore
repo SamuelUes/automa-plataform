@@ -16,6 +16,7 @@ supabase/.temp/
 .env
 .env.*
 !.env.example
+!supabase/functions/.env.demo.example
 
 # Logs
 *.log
@@ -82,10 +83,15 @@ flujos/
 # !supabase/migrations/*.sql
 
 superpowers/
-#docs/
+.superpowers/
+docs/
 flujos/PULSO-LIVE-analisis-y-migracion-supabase.md
 scripts/verify-n8n-sam-workflows.mjs
 .vercel
 docs/mmm.md
 docs/platform-product-implementation-plan.md
 docs/responsive-dashboard-implementation-plan.md
+MANISA.MD
+gerente-manisa.md
+GUIA_USUARIO.md
+AGENTS.md

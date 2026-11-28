@@ -144,7 +144,7 @@ export function DelegationsPanel() {
     <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div>
         <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">
-          Operations / Ownership
+          Operaciones / Responsabilidad
         </p>
         <h1 className="text-3xl font-semibold tracking-[-.04em]">
           Delegaciones
@@ -231,7 +231,7 @@ export function DelegationsPanel() {
                           </td>
                           <td className="px-3 py-4">
                             <div className="flex items-center gap-2 text-xs">
-                              <span className="h-6 w-6 rounded-full bg-[#d7e7e2] text-[#28584e] flex items-center justify-center text-[10px] font-semibold">
+                              <span className="h-6 w-6 rounded-full bg-primary/15 text-primary flex items-center justify-center text-[10px] font-semibold">
                                 {item.assignee.split(" ").map((part) => part[0]).join("").slice(0, 2)}
                               </span>
                               {item.assignee}

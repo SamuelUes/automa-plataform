@@ -316,7 +316,7 @@ export function ApprovalsPanel() {
     <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
       <div>
         <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">
-          Operations / Human loop
+          Operaciones / Decisión humana
         </p>
         <h1 className="text-3xl font-semibold tracking-[-.04em]">
           Aprobaciones pendientes
@@ -449,10 +449,10 @@ export function ApprovalsPanel() {
               </article>
             ))}
           </div>
-          <div className="mt-6 rounded-md border bg-[#d7e7e2]/35 p-3">
+          <div className="mt-6 rounded-md border bg-primary/10 p-3">
             <div className="flex gap-2">
-              <Sparkles className="h-4 w-4 text-[#28584e] shrink-0" />
-              <p className="text-xs leading-relaxed text-[#28584e]">
+              <Sparkles className="h-4 w-4 text-primary shrink-0" />
+              <p className="text-xs leading-relaxed text-primary">
                 La IA ha validado el tono, los datos del cliente y la intención de respuesta. No se muestra razonamiento interno.
               </p>
             </div>

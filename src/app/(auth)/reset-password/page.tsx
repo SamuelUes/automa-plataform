@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ArrowRight, CheckCircle2, Loader2 } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
+import { AuthBrandPanel } from "@/components/auth/auth-brand-panel";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
@@ -61,18 +62,25 @@ export default function ResetPasswordPage() {
     }
 
     setUpdated(true);
-    window.setTimeout(() => router.push("/dashboard"), 1600);
+    window.setTimeout(() => router.push("/assistant"), 1600);
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-background px-6 py-12">
+    <main className="min-h-dvh bg-background lg:flex">
+      <AuthBrandPanel
+        image="/images/manisa/parallax.jpg"
+        imageAlt="Nave industrial MANISA"
+        headline="La operación no se detiene."
+        description="Actualiza tu contraseña y vuelve a trabajar con seguridad."
+      />
+      <section className="flex min-h-dvh flex-1 items-center justify-center px-6 py-12">
       <div className="w-full max-w-md">
         <div className="flex items-center gap-3 mb-10">
-          <div className="h-9 w-9 rounded-lg bg-primary text-primary-foreground flex items-center justify-center">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-white">
             <Logo className="h-5 w-5" />
           </div>
           <span className="font-semibold tracking-tight">
-            Automa-Platform
+            PulsoAI
             {/* <span className="text-muted-foreground">AI</span> */}
           </span>
         </div>
@@ -81,7 +89,7 @@ export default function ResetPasswordPage() {
           <div className="space-y-4">
             <CheckCircle2 className="h-10 w-10 text-success" />
             <h1 className="text-3xl font-semibold tracking-tight">Contraseña actualizada</h1>
-            <p className="text-sm text-muted-foreground">Te estamos llevando al Command Center.</p>
+            <p className="text-sm text-muted-foreground">Te estamos llevando al centro de control.</p>
           </div>
         ) : checkingSession ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -98,7 +106,7 @@ export default function ResetPasswordPage() {
           </div>
         ) : (
           <>
-            <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">Account recovery</p>
+            <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">Recuperación de cuenta</p>
             <h1 className="text-3xl font-semibold tracking-tight">Crea una nueva contraseña</h1>
             <p className="text-sm text-muted-foreground mt-2 mb-8">Usa una contraseña de al menos 8 caracteres.</p>
 
@@ -120,6 +128,7 @@ export default function ResetPasswordPage() {
           </>
         )}
       </div>
+      </section>
     </main>
   );
 }

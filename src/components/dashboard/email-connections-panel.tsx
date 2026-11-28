@@ -145,8 +145,8 @@ export function EmailConnectionsPanel({
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-xs text-muted-foreground">
-            Se abrirá en una pestaña nueva la pantalla de autorización del proveedor para
-            conceder acceso a tu correo. Tu buzón personal permite leer y enviar; los buzones
+            Se abrirá una pestaña con la autorización del proveedor; al completarla se cierra
+            sola y esta página se actualiza. Tu buzón personal permite leer y enviar; los buzones
             de departamento solo se leen y enlazan a casos.
           </p>
           <div className="flex flex-wrap gap-2">
@@ -260,16 +260,28 @@ export function EmailConnectionsPanel({
                   </p>
                 </div>
                 <Badge variant={status.variant}>{status.label}</Badge>
-                {connection.status !== "paused" && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={disconnecting === connection.id}
-                    onClick={() => void disconnect(connection)}
-                  >
-                    <Unplug className="mr-1.5 h-3.5 w-3.5" />
-                    {disconnecting === connection.id ? "Pausando…" : "Desconectar"}
-                  </Button>
+                {(canManageDepartments || (connection.owner_type === "personal" && connection.user_id === currentUserId)) && (
+                  connection.status !== "paused" ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={disconnecting === connection.id}
+                      onClick={() => void disconnect(connection)}
+                    >
+                      <Unplug className="mr-1.5 h-3.5 w-3.5" />
+                      {disconnecting === connection.id ? "Pausando…" : "Desconectar"}
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={connecting !== null}
+                      onClick={() => void connect(connection.provider as "google" | "microsoft", connection.owner_type, connection.department_id || undefined)}
+                    >
+                      <Plug className="mr-1.5 h-3.5 w-3.5" />
+                      {connecting === connection.provider ? "Redirigiendo…" : "Reconectar"}
+                    </Button>
+                  )
                 )}
               </div>
             );

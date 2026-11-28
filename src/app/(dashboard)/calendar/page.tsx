@@ -295,7 +295,7 @@ export default function CalendarPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">
-            Command Center / Agenda
+            Centro de control / Calendario
           </p>
           <h1 className="text-3xl font-semibold tracking-[-.04em]">Calendario</h1>
           <p className="text-muted-foreground mt-1.5">

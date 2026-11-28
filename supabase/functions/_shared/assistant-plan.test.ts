@@ -2,6 +2,7 @@ import { DOMAIN_TARGET } from "./assistant-actions.ts";
 import {
   blockedTaskIds,
   buildAssistantPlan,
+  buildCaseAssistantPlan,
   dependencyContext,
   documentAnalysisSourceContent,
   ensureDocumentAnalysisCreationPlan,
@@ -57,6 +58,43 @@ Deno.test("buildAssistantPlan rejects invalid plans with task context", () => {
       { task_id: "b", action_type: "create_case", input_data: { title: "B caso" }, depends_on: ["a"] },
     ],
   }, "PLAN_DEPENDENCY_CYCLE");
+});
+
+Deno.test("PE13 plans bind every task to the current case and reject other actions or case ids", () => {
+  const plan = buildCaseAssistantPlan({
+    tasks: [{ task_id: "resolve", action_type: "resolve_case", input_data: {} }],
+  }, REQUEST, CASE);
+  if (plan.tasks[0].input_data.case_id !== CASE || !plan.tasks[0].requires_approval) throw new Error("case action must be scoped and confirmed");
+  expectCasePlanError({ tasks: [{ task_id: "other", action_type: "resolve_case", input_data: { case_id: EMAIL } }] }, "CASE_SCOPE_MISMATCH");
+  expectCasePlanError({ tasks: [{ task_id: "new", action_type: "create_case", input_data: { title: "Otro caso" } }] }, "CASE_ACTION_NOT_ALLOWED");
+  expectCasePlanError({ tasks: [{ task_id: "mail", action_type: "create_email_rule", input_data: { name: "Regla", match_conditions: {}, action_config: {} } }] }, "CASE_ACTION_NOT_ALLOWED");
+});
+
+function expectCasePlanError(raw: unknown, message: string) {
+  try {
+    buildCaseAssistantPlan(raw, REQUEST, CASE);
+  } catch (error) {
+    if (error instanceof Error && error.message === message) return;
+    throw new Error(`expected ${message}, got ${error instanceof Error ? error.message : error}`);
+  }
+  throw new Error(`expected ${message}`);
+}
+
+Deno.test("executive assistant plans retain a selected document-link case for server validation", () => {
+  const plan = buildAssistantPlan({
+    tasks: [{ task_id: "link", action_type: "link_document_to_case", input_data: { case_id: CASE, source_type: "creation", source_id: EMAIL } }],
+  }, REQUEST);
+  const task = plan.tasks[0];
+  if (task.input_data.case_id !== CASE || task.workflow_code !== DOMAIN_TARGET || task.requires_approval) throw new Error("executive document link target was not preserved");
+});
+
+Deno.test("case assistant binds document linking to the current case", () => {
+  const plan = buildCaseAssistantPlan({
+    tasks: [{ task_id: "link", action_type: "link_document_to_case", input_data: { source_type: "document_analysis", source_id: EMAIL } }],
+  }, REQUEST, CASE);
+  const task = plan.tasks[0];
+  if (task.input_data.case_id !== CASE || task.workflow_code !== DOMAIN_TARGET || task.requires_approval) throw new Error("document link must be scoped to the active case");
+  expectCasePlanError({ tasks: [{ task_id: "link", action_type: "link_document_to_case", input_data: { case_id: EMAIL, source_type: "creation", source_id: EMAIL } }] }, "CASE_SCOPE_MISMATCH");
 });
 
 Deno.test("planHash is stable across key order and dependency order", () => {

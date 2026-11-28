@@ -48,7 +48,7 @@ export function ActionCenter({
               disabled={action.disabled}
               onClick={action.onSelect}
               className={cn(
-                "group h-auto min-h-14 w-full justify-start gap-4 px-4 py-3 text-left transition-colors",
+                "group h-auto min-h-14 w-full justify-start gap-4 px-4 py-3 text-left whitespace-normal transition-colors",
                 action.tone === "warning" &&
                   "border-warning/30 hover:border-warning/50 hover:bg-warning/5",
                 action.tone === "danger" &&
@@ -66,7 +66,7 @@ export function ActionCenter({
               </span>
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium">{action.label}</span>
+                  <span className="text-sm font-medium break-words">{action.label}</span>
                   {action.workflow && (
                     <span className="inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                       {action.workflow}
@@ -78,7 +78,7 @@ export function ActionCenter({
                     </span>
                   )}
                 </span>
-                <span className="mt-0.5 block text-xs text-muted-foreground">
+                <span className="mt-0.5 block break-words text-xs text-muted-foreground">
                   {action.description}
                 </span>
               </span>

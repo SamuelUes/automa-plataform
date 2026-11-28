@@ -22,6 +22,10 @@ export function hasMinimumRole(role: string, minimum: typeof roleHierarchy[numbe
   return roleHierarchy.indexOf(role as typeof roleHierarchy[number]) >= roleHierarchy.indexOf(minimum);
 }
 
+export function shouldApplyActionRateLimit(internal: boolean) {
+  return !internal;
+}
+
 export function actionAllowedForRole(actionType: string, role: string) {
   return hasMinimumRole(role, managerActions.has(actionType) ? "manager" : "agent");
 }

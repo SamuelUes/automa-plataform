@@ -85,3 +85,35 @@ Deno.test("document analysis without a new-document request is not marked as com
   });
   if (envelope.input_data.intent_hint?.create_document_after_analysis !== false) throw new Error("analysis-only intent should remain analysis-only");
 });
+
+Deno.test("attached context refs reach the turn content and stay structured", () => {
+  const ref = {
+    type: "case" as const,
+    id: caseId,
+    case_id: caseId,
+    label: "Caso #184: Facturación pendiente",
+    detail: "cliente ABC Corporation · estado open",
+  };
+  const envelope = buildAssistantEnvelope({
+    content: "¿Qué pasa con esto?",
+    organizationId,
+    userId,
+    conversationId,
+    caseId,
+    requestId,
+    activity,
+    contextRefs: [ref],
+  });
+  if (typeof envelope.input_data.content !== "string" || !envelope.input_data.content.includes("ABC Corporation")) throw new Error("attached context block missing from content");
+  if (!envelope.input_data.content.startsWith("¿Qué pasa con esto?")) throw new Error("user text must stay first");
+  const refs = envelope.input_data.context_refs as Array<{ type: string; id: string }>;
+  if (!Array.isArray(refs) || refs[0]?.id !== caseId || refs[0]?.type !== "case") throw new Error("structured context refs were not propagated");
+  if (envelope.input_data.context_request.parameters.query_text !== "¿Qué pasa con esto?") throw new Error("query_text must keep the clean user text");
+});
+
+Deno.test("envelope without context refs keeps the bare user content", () => {
+  const envelope = buildAssistantEnvelope({ content: "Hola", organizationId, userId, conversationId, requestId, activity });
+  if (envelope.input_data.content !== "Hola") throw new Error("content was modified without refs");
+  const refs = envelope.input_data.context_refs as unknown[];
+  if (!Array.isArray(refs) || refs.length) throw new Error("unexpected context refs");
+});

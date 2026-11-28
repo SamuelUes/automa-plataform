@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { createAction, getOperationError } from "@/lib/actions";
+import { OAUTH_RESULT_MESSAGE_TYPE } from "@/lib/oauth-popup";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Logo } from "@/components/brand/logo";
+import { AuthBrandPanel } from "@/components/auth/auth-brand-panel";
 import {
   AlertCircle,
   ArrowLeft,
@@ -43,6 +45,22 @@ export default function AcceptInvitePage() {
       }
       setCheckingSession(false);
     })();
+  }, []);
+
+  // The provider OAuth popup lands on /settings and posts its result params
+  // back to this tab before closing itself.
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      if (event.origin !== window.location.origin) return;
+      const payload = event.data as { type?: string; params?: Record<string, string> } | null;
+      if (payload?.type !== OAUTH_RESULT_MESSAGE_TYPE || !payload.params) return;
+      if (payload.params.email === "connected") toast.success("Buzón conectado correctamente.");
+      else if (payload.params.email_error) toast.error(`No se pudo conectar el buzón (${payload.params.email_error}).`);
+      else if (payload.params.calendar === "connected") toast.success("Calendario conectado correctamente.");
+      else if (payload.params.calendar_error) toast.error(`No se pudo conectar el calendario (${payload.params.calendar_error}).`);
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
   }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -126,14 +144,29 @@ export default function AcceptInvitePage() {
 
   if (checkingSession) {
     return (
-      <main className="min-h-screen flex items-center justify-center bg-background px-6">
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      <main className="min-h-dvh bg-background lg:flex">
+        <AuthBrandPanel
+          image="/images/manisa/servicio-tecnico-manisa.jpg"
+          imageAlt="Servicio técnico MANISA en una bodega"
+          headline="Bienvenido al centro de control."
+          description="Activa tu cuenta para coordinar casos, correo y seguimiento en un solo espacio."
+        />
+        <section className="flex min-h-dvh flex-1 items-center justify-center px-6 py-12">
+          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        </section>
       </main>
     );
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-background px-6 py-12">
+    <main className="min-h-dvh bg-background lg:flex">
+      <AuthBrandPanel
+        image="/images/manisa/servicio-tecnico-manisa.jpg"
+        imageAlt="Servicio técnico MANISA en una bodega"
+        headline="Bienvenido al centro de control."
+        description="Activa tu cuenta para coordinar casos, correo y seguimiento en un solo espacio."
+      />
+      <section className="flex min-h-dvh flex-1 items-center justify-center px-6 py-12">
       <div className="w-full max-w-md">
         <Link
           href="/login"
@@ -144,11 +177,11 @@ export default function AcceptInvitePage() {
         </Link>
 
         <div className="flex items-center gap-3 mb-10">
-          <div className="h-9 w-9 rounded-lg bg-primary text-primary-foreground flex items-center justify-center">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-white">
             <Logo className="h-5 w-5" />
           </div>
           <span className="font-semibold tracking-tight">
-            Automa-Platform
+            PulsoAI
           </span>
         </div>
 
@@ -160,7 +193,7 @@ export default function AcceptInvitePage() {
                 <h1 className="text-3xl font-semibold tracking-tight">Cuenta lista</h1>
                 <p className="text-sm text-muted-foreground">
                   Tu contraseña se guardó correctamente. Conecta tu buzón para leer tu bandeja
-                  y enviar correo desde la plataforma, o continúa al Command Center.
+                  y enviar correo desde la plataforma, o continúa al centro de control.
                 </p>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
@@ -181,8 +214,8 @@ export default function AcceptInvitePage() {
                   {connecting === "google" ? "Redirigiendo…" : "Gmail"}
                 </Button>
               </div>
-              <Button className="w-full h-10" onClick={() => router.push("/dashboard")}>
-                Continuar al Command Center
+              <Button className="w-full h-10" onClick={() => router.push("/assistant")}>
+                Continuar al centro de control
                 <ArrowRight />
               </Button>
               <p className="text-xs text-muted-foreground">
@@ -201,12 +234,12 @@ export default function AcceptInvitePage() {
         ) : (
           <>
             <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">
-              Accept invitation
+             Aceptar Invitación
             </p>
             <h1 className="text-3xl font-semibold tracking-tight">Acepta tu invitación</h1>
             <p className="text-sm text-muted-foreground mt-2 mb-8">
               {sessionEmail
-                ? "Crea una contraseña para activar tu cuenta y acceder al Command Center."
+                ? "Crea una contraseña para activar tu cuenta y acceder al centro de control."
                 : "Ingresa el correo al que fuiste invitado y crea tu contraseña."}
             </p>
 
@@ -290,6 +323,7 @@ export default function AcceptInvitePage() {
           </>
         )}
       </div>
+      </section>
     </main>
   );
 }

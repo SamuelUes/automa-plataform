@@ -1,7 +1,9 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { ArrowUpRight, CalendarDays, ChevronRight, Clock3, FileCheck2, Inbox, MapPin, OctagonAlert, Sparkles, Workflow } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { type DemoCase } from "@/lib/demo-data";
+import { decodeTimeZoneParam, resolveTimeZone, startOfDayInTimeZone } from "@/lib/timezone";
 import { formatDate, formatRelativeTime, formatTime, getGreeting } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -15,6 +17,7 @@ type DashboardContext = {
   organizationId: string;
   role: string;
   userName: string;
+  timeZone: string;
 };
 
 type WorkflowSummary = { id: string; code: string; name: string; is_active: boolean };
@@ -36,17 +39,30 @@ async function getDashboardContext(): Promise<DashboardContext | null> {
 
   const { data: profile } = await (supabase as any)
     .from("users")
-    .select("full_name,organization_id,role")
+    .select("full_name,organization_id,role,settings")
     .eq("id", user.id)
     .maybeSingle();
 
   if (!profile?.organization_id) return null;
+
+  const [cookieStore, { data: organization }] = await Promise.all([
+    cookies(),
+    (supabase as any)
+      .from("organizations")
+      .select("settings")
+      .eq("id", profile.organization_id)
+      .maybeSingle(),
+  ]);
+
+  const userSettings = profile.settings && typeof profile.settings === "object" ? profile.settings as Record<string, unknown> : {};
+  const orgSettings = organization?.settings && typeof organization.settings === "object" ? organization.settings as Record<string, unknown> : {};
 
   return {
     userId: user.id,
     organizationId: profile.organization_id,
     role: profile.role || "viewer",
     userName: profile.full_name || user.user_metadata?.full_name || user.email?.split("@")[0] || "Usuario",
+    timeZone: resolveTimeZone(userSettings.timezone, decodeTimeZoneParam(cookieStore.get("tz")?.value), orgSettings.timezone),
   };
 }
 
@@ -70,8 +86,7 @@ async function getCases(context: DashboardContext): Promise<DemoCase[]> {
 
 async function getDashboardSummary(context: DashboardContext) {
   const supabase = await createClient();
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const todayIso = startOfDayInTimeZone(context.timeZone).toISOString();
   const scope = isIndividualRole(context.role) ? { userId: context.userId } : null;
 
   const [emails, activeCases, approvals, assignedCases] = await Promise.all([
@@ -79,7 +94,7 @@ async function getDashboardSummary(context: DashboardContext) {
       .from("emails")
       .select("id", { count: "exact", head: true })
       .eq("organization_id", context.organizationId)
-      .gte("created_at", today.toISOString()),
+      .gte("created_at", todayIso),
     (() => {
       let query = supabase
         .from("cases")
@@ -105,7 +120,7 @@ async function getDashboardSummary(context: DashboardContext) {
 
   let followUpQuery = supabase
     .from("follow_ups")
-    .select("id", { count: "exact", head: true })
+    .select("id,case_id,scheduled_for")
     .eq("organization_id", context.organizationId)
     .neq("status", "completed");
   if (scope) {
@@ -114,11 +129,26 @@ async function getDashboardSummary(context: DashboardContext) {
   }
   const followUps = await followUpQuery;
 
+  const openFollowUps = (followUps.data ?? []) as Array<{ id: string; case_id: string | null; scheduled_for: string | null }>;
+  const now = Date.now();
+  const overdueByCaseId = new Map<string, string>();
+  let overdueFollowUps = 0;
+  for (const followUp of openFollowUps) {
+    if (!followUp.scheduled_for || new Date(followUp.scheduled_for).getTime() >= now) continue;
+    overdueFollowUps += 1;
+    if (followUp.case_id) {
+      const current = overdueByCaseId.get(followUp.case_id);
+      if (!current || followUp.scheduled_for < current) overdueByCaseId.set(followUp.case_id, followUp.scheduled_for);
+    }
+  }
+
   return {
     emailsProcessed: emails.count ?? 0,
     activeCases: activeCases.count ?? 0,
     pendingApprovals: approvals.count ?? 0,
-    openFollowUps: followUps.count ?? 0,
+    openFollowUps: openFollowUps.length,
+    overdueFollowUps,
+    overdueByCaseId,
   };
 }
 
@@ -195,7 +225,7 @@ async function getRecentActivity(context: DashboardContext): Promise<RecentActiv
 
   return (data || []).map((event: { id: string; event_type: string; entity_type: string | null; created_at: string; case_id: string | null }) => ({
     id: event.id,
-    time: new Date(event.created_at).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }),
+    time: new Date(event.created_at).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", timeZone: context.timeZone }),
     title: event.event_type.replaceAll("_", " "),
     detail: event.case_id ? `Caso asociado` : event.entity_type || "Actividad operativa",
     tone: event.event_type.includes("approval") ? "warning" : event.event_type.includes("error") ? "danger" : "info",
@@ -220,12 +250,14 @@ export default async function DashboardPage() {
       : Promise.resolve([] as RecentActivity[]),
     getUpcomingCalendarEvents(context),
   ]);
-  const { userName } = context;
+  const { userName, timeZone } = context;
   const workflowSummaries = workflowSummary.workflows;
   const priorityOrder = { critical: 5, urgent: 4, high: 3, normal: 2, low: 1 } as const;
   const attention = cases
     .filter((item) => !["resolved", "closed", "cancelled"].includes(item.status))
     .sort((a, b) => {
+      const overdueDifference = Number(summary.overdueByCaseId.has(b.id)) - Number(summary.overdueByCaseId.has(a.id));
+      if (overdueDifference) return overdueDifference;
       const priorityDifference = (priorityOrder[b.priority as keyof typeof priorityOrder] ?? 0) - (priorityOrder[a.priority as keyof typeof priorityOrder] ?? 0);
       return priorityDifference || new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
     });
@@ -235,9 +267,9 @@ export default async function DashboardPage() {
     <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
         <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">
-          {new Date().toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
+          {new Date().toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone })}
         </p>
-        <h1 className="text-3xl sm:text-[34px] font-semibold tracking-[-.04em]">{getGreeting()}, {userName}</h1>
+        <h1 className="text-3xl sm:text-[34px] font-semibold tracking-[-.04em]">{getGreeting(timeZone)}, {userName}</h1>
         <p className="mt-1.5 text-muted-foreground">Esto es lo que requiere tu atención.</p>
       </div>
       <RefreshDashboardButton />
@@ -251,7 +283,7 @@ export default async function DashboardPage() {
       </Button>
       <Button asChild variant="outline" size="sm">
         <Link href="/follow-ups">
-          <Clock3 />Seguimientos <Badge variant="secondary" className="ml-1 tabular-nums">{summary.openFollowUps}</Badge>
+          <Clock3 />Seguimientos <Badge variant={summary.overdueFollowUps > 0 ? "danger" : "secondary"} className="ml-1 tabular-nums">{summary.openFollowUps}</Badge>
         </Link>
       </Button>
       <Button asChild variant="outline" size="sm">
@@ -274,11 +306,19 @@ export default async function DashboardPage() {
       </div>
 
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {priorityCases.map((item) => (
-          <Card key={item.id} className="group transition-colors hover:border-foreground/25">
+        {priorityCases.map((item) => {
+          const overdueFollowUp = summary.overdueByCaseId.get(item.id);
+          return (
+          <Card key={item.id} className={`group transition-colors hover:border-foreground/25${overdueFollowUp ? " border-destructive/40" : ""}`}>
             <CardContent className="p-4">
               <div className="flex items-start justify-between gap-3">
                 <PriorityBadge priority={item.priority as any} />
+                {overdueFollowUp ? (
+                  <Badge variant="danger" className="shrink-0">
+                    <Clock3 className="h-3 w-3 mr-1" />
+                    Vencido {formatRelativeTime(overdueFollowUp, timeZone)}
+                  </Badge>
+                ) : null}
               </div>
               <Link href={`/cases/${item.id}`} className="block mt-4">
                 <h3 className="font-medium text-sm leading-snug group-hover:underline underline-offset-4">{item.title}</h3>
@@ -290,13 +330,14 @@ export default async function DashboardPage() {
               <div className="mt-4 pt-3 border-t flex items-center justify-between">
                 <span className="text-[11px] text-muted-foreground flex items-center gap-1">
                   <Clock3 className="h-3 w-3" />
-                  {formatRelativeTime(item.updated_at)}
+                  {formatRelativeTime(item.updated_at, timeZone)}
                 </span>
                 <CaseStatusBadge status={item.status as any} />
               </div>
             </CardContent>
           </Card>
-        ))}
+          );
+        })}
         {attention.length === 0 ? <Card className="sm:col-span-2 xl:col-span-3"><EmptyState compact title="No hay casos pendientes de atención" description="Los casos activos aparecerán aquí cuando los haya." /></Card> : null}
       </div>
     </section>
@@ -328,9 +369,12 @@ export default async function DashboardPage() {
             <p className="mt-1 text-xs text-muted-foreground">Aprobaciones pendientes</p>
           </Link>
           <Link href="/follow-ups" aria-label={`Ver seguimientos abiertos: ${summary.openFollowUps}`} className="group min-w-0 rounded-lg pl-4 transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <Clock3 className="mb-3 h-4 w-4 text-muted-foreground transition-colors group-hover:text-primary" />
+            <Clock3 className={`mb-3 h-4 w-4 transition-colors group-hover:text-primary ${summary.overdueFollowUps > 0 ? "text-destructive" : "text-muted-foreground"}`} />
             <p className="text-2xl font-semibold tracking-tight tabular-nums">{summary.openFollowUps.toLocaleString("es-ES")}</p>
-            <p className="mt-1 text-xs text-muted-foreground">Seguimientos</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Seguimientos
+              {summary.overdueFollowUps > 0 ? <span className="text-destructive font-medium"> · {summary.overdueFollowUps} {summary.overdueFollowUps === 1 ? "vencido" : "vencidos"}</span> : null}
+            </p>
           </Link>
         </CardContent>
       </Card>
@@ -386,9 +430,9 @@ export default async function DashboardPage() {
                 className="group flex min-w-0 items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/30 focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-6"
               >
                 <div className="w-28 shrink-0">
-                  <p className="text-xs font-medium capitalize">{formatDate(event.start_at)}</p>
+                  <p className="text-xs font-medium capitalize">{formatDate(event.start_at, timeZone)}</p>
                   <p className="mt-1 font-mono text-[11px] text-muted-foreground">
-                    {event.all_day ? "Todo el día" : `${formatTime(event.start_at)}–${formatTime(event.end_at)}`}
+                    {event.all_day ? "Todo el día" : `${formatTime(event.start_at, timeZone)}–${formatTime(event.end_at, timeZone)}`}
                   </p>
                 </div>
                 <div className="min-w-0 flex-1">

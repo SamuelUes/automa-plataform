@@ -110,6 +110,19 @@ Deno.test("actionInputSchema accepts email inbox sync dispatches", () => {
   if (!parsed.success) throw new Error("sync_emails action was rejected");
 });
 
+Deno.test("actionInputSchema accepts case document linking dispatches", () => {
+  const parsed = actionInputSchema.safeParse({
+    action_type: "link_document_to_case",
+    case_id: "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+    input_data: {
+      source_id: "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+      source_type: "document_analysis",
+    },
+    idempotency_key: "document-link:case:test",
+  });
+  if (!parsed.success) throw new Error("link_document_to_case action was rejected");
+});
+
 Deno.test("actionInputSchema accepts document analysis dispatches", () => {
   const parsed = actionInputSchema.safeParse({
     action_type: "analyze_documents",

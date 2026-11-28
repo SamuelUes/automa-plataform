@@ -11,6 +11,15 @@ function inFilter(column: string, ids: string[]): QueryFilter {
   return ids.length ? [column, "in", ids] : NO_ROWS;
 }
 
+async function relatedCaseEmailIds(adapter: QueryAdapter, organizationId: string, caseId: string, limit = 200) {
+  const org: QueryFilter = ["organization_id", "eq", organizationId];
+  const [directEmails, linkedEmails] = await Promise.all([
+    query(adapter, "emails", { select: "id", filters: [org, ["case_id", "eq", caseId]], order: [["received_at", false]], limit }),
+    query(adapter, "email_case_links", { select: "email_id", filters: [org, ["case_id", "eq", caseId]], limit }),
+  ]);
+  return [...new Set([...directEmails.map((email) => String(email.id)), ...linkedEmails.map((link) => String(link.email_id))])].slice(0, limit);
+}
+
 export async function loadVisibleCase(adapter: QueryAdapter, scope: AccessScope, caseId: string) {
   const [caseRow] = await query(adapter, "cases", {
     select: CASE_SELECT,
@@ -39,56 +48,140 @@ export async function myConversationIds(adapter: QueryAdapter, scope: AccessScop
   return data.map((row) => String(row.id));
 }
 
-export async function getCaseBundle(adapter: QueryAdapter, scope: AccessScope, caseId: string) {
+export async function getCaseBundle(adapter: QueryAdapter, scope: AccessScope, caseId: string, conversationId?: string | null) {
   const caseRow = await loadVisibleCase(adapter, scope, caseId);
   const org: QueryFilter = ["organization_id", "eq", scope.organizationId];
   const byCase: QueryFilter = ["case_id", "eq", caseId];
   const bundle = await composite([
-    ["emails", query(adapter, "emails", { 
-      select: "id,thread_id,direction,sender,recipients,subject,body_text,evaluation,received_at,sent_at", 
-      filters: [org, byCase], 
-      order: [["received_at", false]], 
-      limit: 20 
-    }).then((data) => trimRows(data, { body_text: 800 }))],
-    ["email_drafts", query(adapter, "email_drafts", { 
-      select: "id,email_id,status,subject,body,to_address,created_at,updated_at", 
-      filters: [org, byCase], 
-      order: [["created_at", false]], 
-      limit: 10 
-    }).then((data) => trimRows(data, { body: 1200 }))],
-    ["delegations", query(adapter, "delegations", { 
-      select: "id,assigned_to,assigned_by,department_id,reason,status,created_at,completed_at", 
-      filters: [org, byCase], 
-      order: [["created_at", false]], 
-      limit: 10 
+    ["emails", (async () => {
+      const emailIds = await relatedCaseEmailIds(adapter, scope.organizationId, caseId);
+      const data = emailIds.length
+        ? await query(adapter, "emails", {
+          select: "id,thread_id,case_id,direction,sender,recipients,subject,body_text,evaluation,received_at,sent_at",
+          filters: [org, inFilter("id", emailIds)],
+          order: [["received_at", false]],
+          limit: 20,
+        })
+        : [];
+      return trimRows(data, { body_text: 800 });
+    })()],
+    ["email_drafts", (async () => {
+      const [caseDrafts, conversationDrafts] = await Promise.all([
+        query(adapter, "email_drafts", { select: "id,case_id,conversation_id,email_id,status,subject,body,to_address,created_at,updated_at", filters: [org, byCase], order: [["created_at", false]], limit: 10 }),
+        conversationId
+          ? query(adapter, "email_drafts", { select: "id,case_id,conversation_id,email_id,status,subject,body,to_address,created_at,updated_at", filters: [org, ["conversation_id", "eq", conversationId]], order: [["created_at", false]], limit: 10 })
+          : Promise.resolve([]),
+      ]);
+      const uniqueDrafts = [...caseDrafts, ...conversationDrafts]
+        .filter((draft, index, rows) => rows.findIndex((candidate) => candidate.id === draft.id) === index)
+        .sort((left, right) => String(right.created_at || "").localeCompare(String(left.created_at || "")));
+      return trimRows(uniqueDrafts.slice(0, 10), { body: 1200 });
+    })()],
+    ["delegations", query(adapter, "delegations", {
+      select: "id,assigned_to,assigned_by,department_id,reason,status,created_at,completed_at",
+      filters: [org, byCase],
+      order: [["created_at", false]],
+      limit: 10,
     })],
-    ["follow_ups", query(adapter, "follow_ups", { 
-      select: "id,scheduled_for,reason,status,attempt_count,completed_at", 
-      filters: [org, byCase], 
-      order: [["scheduled_for", true]], 
-      limit: 10 
+    ["follow_ups", query(adapter, "follow_ups", {
+      select: "id,scheduled_for,reason,status,attempt_count,completed_at",
+      filters: [org, byCase],
+      order: [["scheduled_for", true]],
+      limit: 10,
     })],
-    ["approvals", query(adapter, "approvals", { 
-      select: "id,status,requested_from,comment,decision,requested_at,responded_at", 
-      filters: [org, byCase], 
-      order: [["requested_at", false]], 
-      limit: 10 
+    ["approvals", query(adapter, "approvals", {
+      select: "id,status,requested_from,comment,decision,requested_at,responded_at",
+      filters: [org, byCase],
+      order: [["requested_at", false]],
+      limit: 10,
     }).then((data) => data.map((row) => ({ ...row, decision: trimJson(row.decision, 1200) })))],
-    ["evaluations", query(adapter, "evaluations", { 
-      select: "id,evaluation_type,decision,confidence,priority,requires_human,requires_approval,reasoning,created_at", 
-      filters: [org, byCase], 
-      order: [["created_at", false]], 
-      limit: 5 
+    ["evaluations", query(adapter, "evaluations", {
+      select: "id,evaluation_type,decision,confidence,priority,requires_human,requires_approval,reasoning,created_at",
+      filters: [org, byCase],
+      order: [["created_at", false]],
+      limit: 5,
     }).then((data) => trimRows(data, { reasoning: 1500 }))],
-    ["actions", query(adapter, "actions", { 
-      select: "id,action_type,status,created_at,completed_at", 
-      filters: [org, byCase], 
-      order: [["created_at", false]], 
-      limit: 20 
+    ["actions", query(adapter, "actions", {
+      select: "id,action_type,status,created_at,completed_at",
+      filters: [org, byCase],
+      order: [["created_at", false]],
+      limit: 20,
     })],
+    ["documents", query(adapter, "documents", {
+      select: "id,original_name,mime_type,byte_size,created_at",
+      filters: [org, byCase],
+      order: [["created_at", false]],
+      limit: 20,
+    })],
+    ["creations", query(adapter, "creations", {
+      select: "id,title,creation_type,status,mime_type,byte_size,conversation_id,created_at,completed_at",
+      filters: [org, byCase],
+      order: [["created_at", false]],
+      limit: 10,
+    })],
+    ["calendar_events", query(adapter, "calendar_events", {
+      select: "id,title,description,location,start_at,end_at,all_day,time_zone,status,organizer,attendees,meeting_url,recurrence,case_id,calendar_id,connection_id,event_type",
+      filters: [org, byCase, ["status", "neq", "cancelled"]],
+      order: [["start_at", true]],
+      limit: 20,
+    }).then((data) => trimRows(data, { description: 1000, attendees: 1000 }))],
     ["contact", caseRow.contact_id ? query(adapter, "contacts", { select: "id,name,email,phone,company", filters: [org, ["id", "eq", caseRow.contact_id]], limit: 1 }).then((data) => data[0] || null) : Promise.resolve(null)],
   ]);
-  return { ...bundle, data: { case: { ...caseRow, description: trimText(caseRow.description, 4000) }, ...bundle.data }, refs: [{ type: "case", id: caseId }] };
+  const emails = Array.isArray(bundle.data.emails) ? bundle.data.emails as Array<Record<string, unknown>> : [];
+  const emailIds = emails.map((email) => email.id).filter((id): id is string => typeof id === "string");
+  let draftsMissing = false;
+  try {
+    const relatedDrafts = emailIds.length
+      ? await query(adapter, "email_drafts", { select: "id,email_id,case_id,conversation_id,status,subject,body,to_address,created_at,updated_at", filters: [org, inFilter("email_id", emailIds)], order: [["created_at", false]], limit: 20 })
+      : [];
+    const existingDrafts = Array.isArray(bundle.data.email_drafts) ? bundle.data.email_drafts as Array<Record<string, unknown>> : [];
+    const mergedDrafts = [...existingDrafts, ...relatedDrafts]
+      .filter((draft, index, rows) => rows.findIndex((candidate) => candidate.id === draft.id) === index)
+      .sort((left, right) => String(right.created_at || "").localeCompare(String(left.created_at || "")));
+    bundle.data.email_drafts = trimRows(mergedDrafts.slice(0, 10), { body: 1200 });
+  } catch {
+    draftsMissing = true;
+  }
+  const documents = Array.isArray(bundle.data.documents) ? bundle.data.documents as Array<Record<string, unknown>> : [];
+  const documentIds = documents.map((document) => document.id).filter((id): id is string => typeof id === "string");
+  let documentAnalyses: Record<string, unknown>[] = [];
+  let analysesMissing = false;
+  try {
+    const [byDocument, byConversation] = await Promise.all([
+      documentIds.length
+        ? query(adapter, "document_analyses", { select: "id,document_id,conversation_id,original_name,mime_type,processing_status,analysis_request,extracted_metadata,analysis_result,created_at,completed_at", filters: [org, ["document_id", "in", documentIds]], order: [["created_at", false]], limit: 20 })
+        : Promise.resolve([]),
+      conversationId
+        ? query(adapter, "document_analyses", { select: "id,document_id,conversation_id,original_name,mime_type,processing_status,analysis_request,extracted_metadata,analysis_result,created_at,completed_at", filters: [org, ["conversation_id", "eq", conversationId], ["uploaded_by", "eq", scope.userId]], order: [["created_at", false]], limit: 20 })
+        : Promise.resolve([]),
+    ]);
+    documentAnalyses = [...byDocument, ...byConversation]
+      .filter((analysis, index, rows) => rows.findIndex((candidate) => candidate.id === analysis.id) === index)
+      .slice(0, 20)
+      .map((analysis) => ({
+        ...analysis,
+        analysis_request: trimText(analysis.analysis_request, 1200),
+        extracted_metadata: trimJson(analysis.extracted_metadata, 2000),
+        analysis_result: trimJson(analysis.analysis_result, 8000),
+      }));
+  } catch {
+    analysesMissing = true;
+  }
+  const coverage = bundle.coverage;
+  const missingSources = [...new Set([...coverage.missing_sources, ...(draftsMissing ? ["email_drafts"] : []), ...(analysesMissing ? ["document_analyses"] : [])])];
+  const loadedSources = [...new Set([...coverage.loaded_sources, ...(!analysesMissing ? ["document_analyses"] : [])])];
+  return {
+    ...bundle,
+    data: { case: { ...caseRow, description: trimText(caseRow.description, 4000) }, ...bundle.data, document_analyses: documentAnalyses },
+    refs: [{ type: "case", id: caseId }],
+    coverage: {
+      ...coverage,
+      status: missingSources.length || coverage.truncated ? "PARTIAL" : "COMPLETE",
+      sources: [...coverage.sources, "document_analyses"],
+      loaded_sources: loadedSources,
+      missing_sources: missingSources,
+    },
+  };
 }
 
 export async function searchCases(adapter: QueryAdapter, scope: AccessScope, p: Record<string, unknown>, limit: number) {
@@ -112,7 +205,7 @@ export async function searchEmails(adapter: QueryAdapter, scope: AccessScope, p:
   const filters: QueryFilter[] = [["organization_id", "eq", scope.organizationId]];
   if (caseId) {
     await loadVisibleCase(adapter, scope, caseId);
-    filters.push(["case_id", "eq", caseId]);
+    filters.push(inFilter("id", await relatedCaseEmailIds(adapter, scope.organizationId, caseId)));
   } else {
     filters.push(...emailVisibilityFilters(scope, (p.mailbox as "personal" | "department" | "all" | undefined) || "all"));
   }
@@ -133,23 +226,24 @@ export async function searchEmails(adapter: QueryAdapter, scope: AccessScope, p:
   return result(trimRows(data, { body_text: 600 }), data.length, limit, "emails");
 }
 
-export async function getEmailThread(adapter: QueryAdapter, scope: AccessScope, p: Record<string, unknown>, limit: number) {
+export async function getEmailThread(adapter: QueryAdapter, scope: AccessScope, p: Record<string, unknown>, limit: number, caseId: string | null = null) {
   const visibility = emailVisibilityFilters(scope, "all");
   const org: QueryFilter = ["organization_id", "eq", scope.organizationId];
+  const permittedCaseEmailIds = caseId ? await relatedCaseEmailIds(adapter, scope.organizationId, caseId) : null;
   let threadId = typeof p.thread_id === "string" ? p.thread_id : null;
   if (!threadId && typeof p.email_id === "string") {
-    const [target] = await query(adapter, "emails", { 
-      select: "id,thread_id,case_id,department_id,email_connection_id", 
-      filters: [org, ["id", "eq", p.email_id]], 
-      limit: 1 
+    const [target] = await query(adapter, "emails", {
+      select: "id,thread_id,case_id,department_id,email_connection_id",
+      filters: [org, ["id", "eq", p.email_id]],
+      limit: 1,
     });
-    if (!target) throw new BrokerError("EMAIL_NOT_FOUND", "emails", false);
+    if (!target || permittedCaseEmailIds && !permittedCaseEmailIds.includes(p.email_id)) throw new BrokerError("EMAIL_NOT_FOUND", "emails", false);
     threadId = typeof target.thread_id === "string" ? target.thread_id : null;
     if (!threadId) {
-      const single = await query(adapter, "emails", { 
-        select: "id,thread_id,case_id,direction,sender,recipients,subject,body_text,received_at,sent_at", 
-        filters: [org, ["id", "eq", p.email_id], ...visibility], 
-        limit: 1 
+      const single = await query(adapter, "emails", {
+        select: "id,thread_id,case_id,direction,sender,recipients,subject,body_text,received_at,sent_at",
+        filters: [org, ["id", "eq", p.email_id], ...(permittedCaseEmailIds ? [inFilter("id", permittedCaseEmailIds)] : visibility)],
+        limit: 1,
       });
       if (!single.length) throw new BrokerError("EMAIL_NOT_FOUND", "emails", false);
       return result(trimRows(single, { body_text: 6000 }), 1, limit, "emails");
@@ -158,7 +252,7 @@ export async function getEmailThread(adapter: QueryAdapter, scope: AccessScope, 
   if (!threadId) throw new BrokerError("EMAIL_NOT_FOUND", "emails", false);
   const data = await query(adapter, "emails", {
     select: "id,thread_id,case_id,direction,sender,recipients,subject,body_text,received_at,sent_at",
-    filters: [org, ["thread_id", "eq", threadId], ...visibility],
+    filters: [org, ["thread_id", "eq", threadId], ...(permittedCaseEmailIds ? [inFilter("id", permittedCaseEmailIds)] : visibility)],
     order: [["received_at", true], ["id", true]],
     limit,
   });

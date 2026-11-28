@@ -12,7 +12,8 @@ import { analyzeCaseDocuments, formatDocumentSize, type CaseDocument, uploadCase
 import { createClient } from "@/lib/supabase/client";
 import { useRealtimeTable } from "@/lib/supabase/realtime";
 import { formatDateTime } from "@/lib/utils";
-import { Download, Eye, FileText, LoaderCircle, Paperclip, Sparkles } from "lucide-react";
+import { Download, Eye, FileText, LoaderCircle, Paperclip, Sparkles, Upload } from "lucide-react";
+import type { DragEvent } from "react";
 
 const statusMeta: Record<string, { label: string; variant: "secondary" | "warning" | "success" | "destructive" }> = {
   uploaded: { label: "Subido", variant: "secondary" },
@@ -66,10 +67,12 @@ export function CaseDocuments({ caseId, contactId }: { caseId: string; contactId
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisPreview, setAnalysisPreview] = useState<CreationRecord | null>(null);
   const [analysisLoadingId, setAnalysisLoadingId] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
 
   const loadDocuments = useCallback(async () => {
     try {
@@ -131,6 +134,34 @@ export function CaseDocuments({ caseId, contactId }: { caseId: string; contactId
       setUploading(false);
       if (fileInput.current) fileInput.current.value = "";
     }
+  }
+
+  function handleDragEnter(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    if (uploading || !Array.from(event.dataTransfer.types).includes("Files")) return;
+    dragDepth.current += 1;
+    setDragActive(true);
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (!dragDepth.current) setDragActive(false);
+  }
+
+  function handleDragOver(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    if (!uploading && Array.from(event.dataTransfer.types).includes("Files")) {
+      event.dataTransfer.dropEffect = "copy";
+    }
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    dragDepth.current = 0;
+    setDragActive(false);
+    if (uploading) return;
+    void addFiles(Array.from(event.dataTransfer.files));
   }
 
   async function downloadDocument(document: CaseDocument) {
@@ -211,90 +242,117 @@ export function CaseDocuments({ caseId, contactId }: { caseId: string; contactId
             {uploading ? <LoaderCircle className="animate-spin" /> : <Paperclip />}
             {uploading ? "Subiendo…" : "Agregar documentos"}
           </Button>
-          <Button type="button" onClick={() => void analyzeSelected()} disabled={!selectedIds.length || analyzing || uploading} style={{ background: "linear-gradient(90deg, #2f589a 0%, #6748b0 80%)", color:selectedIds.length || analyzing || uploading ? "#f8f8f8" : "#0b0d12"}}>
+          <Button type="button" onClick={() => void analyzeSelected()} disabled={!selectedIds.length || analyzing || uploading} style={{ background: "linear-gradient(90deg, #d9620e 0%, #a84a08 80%)", color:selectedIds.length || analyzing || uploading ? "#f8f8f8" : "#0b0d12"}}>
             {analyzing ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
             {analyzing ? "Preparando…" : `Analizar seleccionados${selectedIds.length ? ` (${selectedIds.length})` : ""}`}
           </Button>
         </div>
       </CardHeader>
       <CardContent>
-        {loading ? 
-          <LoadingState label="Cargando documentos…" /> : 
-          loadError ? 
-            <ErrorState message="No se pudieron cargar los documentos del caso." onRetry={() => void loadDocuments()} /> : 
-            !documents.length ? (
-          <EmptyState title="Aún no hay documentos" description="Agrega archivos para conservarlos junto a este caso y analizarlos cuando sea necesario." />
-        ) : (
-          <ul className="grid gap-2">
-            {documents.map((document) => {
-              const selected = selectedIds.includes(document.id);
-              const status = document.analysis_status ? statusMeta[document.analysis_status] || { label: document.analysis_status, variant: "secondary" as const } : null;
-              const canViewAnalysis = document.analysis_available;
-              return (
-                <li key={document.id} className={`rounded-lg border p-3 transition-colors ${selected ? "border-primary/35 bg-primary/5" : "border-border bg-card hover:bg-muted/30"}`}>
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                    <label className="flex min-w-0 flex-1 items-center gap-3">
-                      <input
-                        type="checkbox"
-                        checked={selected}
-                        onChange={(event) => setSelectedIds((current) => event.target.checked
-                          ? [...current, document.id]
-                          : current.filter((id) => id !== document.id))}
-                        disabled={analyzing || uploading}
-                        aria-label={`Seleccionar ${document.original_name} para análisis`}
-                        className="h-4 w-4 shrink-0 accent-primary"
-                      />
-                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                        <FileText className="h-4 w-4" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium" title={document.original_name}>{document.original_name}</span>
-                        <span className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                          <span>{formatDocumentSize(document.byte_size)}</span>
-                          <span aria-hidden="true">·</span>
-                          <time dateTime={document.created_at}>{formatDateTime(document.created_at)}</time>
+        <div
+          onDragEnter={handleDragEnter}
+          onDragLeave={handleDragLeave}
+          onDragOver={handleDragOver}
+          onDrop={handleDrop}
+          role="region"
+          aria-label="Zona para agregar documentos al caso"
+          className={`rounded-xl border border-dashed p-4 transition-colors ${
+            dragActive ? "border-primary bg-primary/10" : "border-border bg-muted/20"
+          } ${uploading ? "pointer-events-none opacity-70" : ""}`}
+        >
+          <div className="mb-4 flex items-center gap-3 text-sm text-muted-foreground" aria-live="polite">
+            <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
+              dragActive ? "bg-primary/15 text-primary" : "bg-background text-muted-foreground"
+            }`}>
+              {uploading ? <LoaderCircle className="animate-spin" /> : <Upload />}
+            </span>
+            <span>
+              <span className="block font-medium text-foreground">
+                {uploading ? "Subiendo documentos…" : dragActive ? "Suelta los archivos para agregarlos" : "Arrastra archivos aquí"}
+              </span>
+              <span className="mt-0.5 block text-xs">
+                PDF, Word, Excel, CSV, TXT, JSON, XML o imágenes · máximo 50 MB por archivo
+              </span>
+            </span>
+          </div>
+          {loading ? (
+            <LoadingState label="Cargando documentos…" />
+          ) : loadError ? (
+            <ErrorState message="No se pudieron cargar los documentos del caso." onRetry={() => void loadDocuments()} />
+          ) : !documents.length ? (
+            <EmptyState title="Aún no hay documentos" description="Agrega archivos para conservarlos junto a este caso y analizarlos cuando sea necesario." />
+          ) : (
+            <ul className="grid gap-2">
+              {documents.map((document) => {
+                const selected = selectedIds.includes(document.id);
+                const status = document.analysis_status ? statusMeta[document.analysis_status] || { label: document.analysis_status, variant: "secondary" as const } : null;
+                const canViewAnalysis = document.analysis_available;
+                return (
+                  <li key={document.id} className={`rounded-lg border p-3 transition-colors ${selected ? "border-primary/35 bg-primary/5" : "border-border bg-card hover:bg-muted/30"}`}>
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                      <label className="flex min-w-0 flex-1 items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={(event) => setSelectedIds((current) => event.target.checked
+                            ? [...current, document.id]
+                            : current.filter((id) => id !== document.id))}
+                          disabled={analyzing || uploading}
+                          aria-label={`Seleccionar ${document.original_name} para análisis`}
+                          className="h-4 w-4 shrink-0 accent-primary"
+                        />
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                          <FileText className="h-4 w-4" />
                         </span>
-                      </span>
-                    </label>
-                    <div className="flex flex-wrap items-center gap-2 pl-11 sm:pl-0">
-                      {status ? <Badge variant={status.variant}>{status.label}</Badge> : <Badge variant="outline">Sin analizar</Badge>}
-                      {canViewAnalysis && <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="min-h-10"
-                        onClick={() => void viewDocumentAnalysis(document)}
-                        disabled={analysisLoadingId !== null}
-                        style={{ background: "linear-gradient(90deg, #e0e0e2 0%, #d4d4d4 80%)", border: "2px solid #bcbcbc", color: "#171717" }}
-                      >
-                        {analysisLoadingId === document.id ? <LoaderCircle className="animate-spin" /> : <Eye />}
-                        {analysisLoadingId === document.id ? "Abriendo…" : "Ver análisis"}
-                      </Button>}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="min-h-10 min-w-10"
-                        aria-label={`Descargar ${document.original_name}`}
-                        title={`Descargar ${document.original_name}`}
-                        onClick={() => void downloadDocument(document)}
-                      >
-                        <Download />
-                      </Button>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium" title={document.original_name}>{document.original_name}</span>
+                          <span className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                            <span>{formatDocumentSize(document.byte_size)}</span>
+                            <span aria-hidden="true">·</span>
+                            <time dateTime={document.created_at}>{formatDateTime(document.created_at)}</time>
+                          </span>
+                        </span>
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2 pl-11 sm:pl-0">
+                        {status ? <Badge variant={status.variant}>{status.label}</Badge> : <Badge variant="outline">Sin analizar</Badge>}
+                        {canViewAnalysis && <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="min-h-10"
+                          onClick={() => void viewDocumentAnalysis(document)}
+                          disabled={analysisLoadingId !== null}
+                          style={{ background: "linear-gradient(90deg, #e0e0e2 0%, #d4d4d4 80%)", border: "2px solid #bcbcbc", color: "#171717" }}
+                        >
+                          {analysisLoadingId === document.id ? <LoaderCircle className="animate-spin" /> : <Eye />}
+                          {analysisLoadingId === document.id ? "Abriendo…" : "Ver análisis"}
+                        </Button>}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="min-h-10 min-w-10"
+                          aria-label={`Descargar ${document.original_name}`}
+                          title={`Descargar ${document.original_name}`}
+                          onClick={() => void downloadDocument(document)}
+                        >
+                          <Download />
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {analysisPreview && <CreationCard
-          key={analysisPreview.id}
-          creation={analysisPreview}
-          openOnMount
-          modalOnly
-          onClose={() => setAnalysisPreview(null)}
-        />}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {analysisPreview && <CreationCard
+            key={analysisPreview.id}
+            creation={analysisPreview}
+            openOnMount
+            modalOnly
+            onClose={() => setAnalysisPreview(null)}
+          />}
+        </div>
       </CardContent>
     </Card>
   );

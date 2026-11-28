@@ -87,7 +87,9 @@ Deno.serve(async (req: Request) => {
     if (body.operation === "sync_status") {
       const { data: definitions, error } = await client
         .from("workflow_definitions")
-        .select("id,code,n8n_workflow_id")
+        .select("id,code,n8n_workflow_id,configuration")
+        .eq("organization_id", profile.data.organization_id)
+        .eq("is_active", true)
         .order("code");
       if (error) throw error;
       const runtimeStatusSynced = await syncRuntimeStatus(profile.data.organization_id, (definitions || []) as Array<Record<string, unknown>>);
@@ -98,6 +100,8 @@ Deno.serve(async (req: Request) => {
       const { data, error } = await client
         .from("workflow_definitions")
         .select("id,code,name,description,n8n_workflow_id,version,is_active,configuration,created_at,updated_at")
+        .eq("organization_id", profile.data.organization_id)
+        .eq("is_active", true)
         .order("code");
       if (error) throw error;
       const definitions = (data || []) as Array<Record<string, unknown>>;
@@ -121,36 +125,71 @@ Deno.serve(async (req: Request) => {
       const runtimeByWorkflow = new Map(runtimeRows.map((item: RuntimeStatusRow) => [item.workflow_id, item]));
       const statsByWorkflow = new Map((stats || []).map((item: Record<string, unknown>) => [String(item.workflow_id), item]));
       return Response.json({
-        data: definitions.map((definition) => ({
-          ...definition,
-          runtime_status: runtimeByWorkflow.get(String(definition.id)) || {
-            status: "unknown",
-            available: false,
-            last_synced_at: null,
-            last_changed_at: null,
-          },
-          stats: statsByWorkflow.get(String(definition.id)) || {
-            executions: 0,
-            errors: 0,
-            avg_duration_ms: null,
-            last_run: null,
-            last_status: null,
-            events: 0,
-          },
-        })),
+        data: definitions.map((definition) => {
+          const configuration = definition.configuration && typeof definition.configuration === "object"
+            ? definition.configuration as Record<string, unknown>
+            : {};
+          return {
+            ...definition,
+            catalog_key: typeof configuration.catalog_key === "string" ? configuration.catalog_key : definition.code,
+            webhook_path: typeof configuration.webhook_path === "string" ? configuration.webhook_path : null,
+            manual_execution: configuration.manual_execution !== false,
+            runtime_status: runtimeByWorkflow.get(String(definition.id)) || {
+              status: "unknown",
+              available: false,
+              last_synced_at: null,
+              last_changed_at: null,
+            },
+            stats: statsByWorkflow.get(String(definition.id)) || {
+              executions: 0,
+              errors: 0,
+              avg_duration_ms: null,
+              last_run: null,
+              last_status: null,
+              events: 0,
+            },
+          };
+        }),
         runtime_status_synced: runtimeStatusSynced,
       }, { headers: cors(req) });
     }
     if (body.execution_id) return Response.json({ data: await getWorkflowExecution(body.execution_id) }, { headers: cors(req) });
-    if (!body.workflow_code && !body.action_id) return Response.json({ error: "workflow_code o action_id requerido" }, 
+    if (!body.workflow_code && !body.workflow_id && !body.action_id) return Response.json({ error: "workflow_code, workflow_id o action_id requerido" },
       { status: 422, headers: cors(req) });
-    
+
+    let workflowCode = body.workflow_code as string | undefined;
+    let webhookPath: string | undefined;
+    const manualExecution = body.action_type === "execute_workflow";
+    if (manualExecution && !["PE09", "PE11"].includes(String(workflowCode || ""))) {
+      const definitionsQuery = client.from("workflow_definitions")
+        .select("id,code,configuration")
+        .eq("organization_id", profile.data.organization_id)
+        .eq("is_active", true);
+      const { data: definitions, error } = body.workflow_id
+        ? await definitionsQuery.eq("id", body.workflow_id).limit(1)
+        : await definitionsQuery.eq("code", workflowCode || "").limit(2);
+      if (error) throw error;
+      if (!definitions?.length) return Response.json({ error: "Workflow no disponible" }, { status: 404, headers: cors(req) });
+      if (!body.workflow_id && definitions.length > 1) return Response.json({ error: "workflow_id requerido para un código duplicado" }, { status: 409, headers: cors(req) });
+      const definition = definitions[0];
+      const configuration = definition.configuration && typeof definition.configuration === "object"
+        ? definition.configuration as Record<string, unknown>
+        : {};
+      if (configuration.manual_execution === false) return Response.json({ error: "Este workflow no admite ejecución manual" }, { status: 422, headers: cors(req) });
+      workflowCode = definition.code;
+      webhookPath = typeof configuration.webhook_path === "string" ? configuration.webhook_path : undefined;
+    }
+    if (!workflowCode && !body.action_id) return Response.json({ error: "workflow_code o workflow_id requerido" }, { status: 422, headers: cors(req) });
+
+    const requestId = typeof body.request_id === "string" ? body.request_id : crypto.randomUUID();
     const payload = { action_id: body.action_id, organization_id: profile.data.organization_id,
-      case_id: body.case_id || null, action_type: body.action_type || "execute_workflow", workflow_code: body.workflow_code, input_data: body.input_data || {} };
+      case_id: body.case_id || null, action_type: body.action_type || "execute_workflow", workflow_code: workflowCode,
+      request_id: requestId, correlation_id: typeof body.correlation_id === "string" ? body.correlation_id : body.case_id || requestId,
+      idempotency_key: typeof body.idempotency_key === "string" ? body.idempotency_key : `workflow:${workflowCode}:${requestId}`,
+      input_data: body.input_data || {} };
 
     if (["PE09", "PE11"].includes(body.workflow_code)) {
       const admin = adminClient();
-      const requestId = body.request_id || crypto.randomUUID();
       const idempotencyKey = body.idempotency_key || `${body.workflow_code}:${requestId}`;
       const executionId = await createExecution(admin, {
         event_type: body.workflow_code === "PE09" ? "case_correlation" : "coverage_observed",
@@ -181,7 +220,7 @@ Deno.serve(async (req: Request) => {
         { status: 202, headers: cors(req) });
     }
 
-    const result = await triggerWorkflow(payload);
+    const result = await triggerWorkflow(payload, { path: webhookPath });
     
     if (body.action_id) {
       await client.from("actions").update({ status: "queued", n8n_execution_id: result.execution_id || null }).eq("id", body.action_id);

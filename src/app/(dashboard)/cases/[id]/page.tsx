@@ -14,10 +14,11 @@ import { FollowUpForm, type FollowUpFormValues } from "@/components/dashboard/fo
 import { CalendarApprovalDialog, type CalendarApprovalRequest } from "@/components/dashboard/calendar-event-dialog";
 import { ActionCenter } from "@/components/dashboard/action-center";
 import { MarkdownMessage } from "@/components/format-message";
+import { SelectionForm, type AssistantSelectionForm } from "@/components/assistant/selection-form";
 import { OperationDialog, OperationDialogContent, OperationDialogDescription, OperationDialogHeader, OperationDialogTitle } from "@/components/dashboard/operation-dialog";
 import { toast } from "sonner";
 import { formatDate, formatDateTime, formatRelativeTime } from "@/lib/utils";
-import { findCaseConversation, getMessageText, loadConversationMessages, type ConversationMessage } from "@/lib/conversations";
+import { findCaseConversation, getAssistantForms, getMessageText, loadConversationMessages, type ConversationMessage } from "@/lib/conversations";
 import { useRealtimeTable } from "@/lib/supabase/realtime";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { CaseDocuments } from "@/components/cases/case-documents";
 import { CaseStatusBadge, PriorityBadge } from "@/components/cases/status-badge";
 import { ArrowLeft, Bot, CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, CircleCheck, FileText, LoaderCircle, Mail, MessageSquare, MoreHorizontal, Pencil, Send, ShieldCheck, Sparkles, UserRound, type LucideIcon } from "lucide-react";
+import { ACTION_LABELS, humanize } from "@/lib/action-labels";
 import type { CaseStatus, PriorityLevel } from "@/types/database";
 
 type CaseDetail = {
@@ -102,25 +104,6 @@ type CaseEvaluation = {
 
 const CASE_SELECT = "id,case_number,title,description,status,priority,updated_at,created_at,resolved_at,closed_at,requires_approval,requires_human,source,metadata,contact_id,department_id,assigned_to,contacts(name,company,email),departments(name),users!cases_assigned_to_fkey(full_name)";
 
-const ACTION_LABELS: Record<string, string> = {
-  approve_email: "Correo aprobado",
-  reject_approval: "Aprobación rechazada",
-  delegate_case: "Delegación del caso",
-  send_email: "Correo enviado",
-  create_email_draft: "Borrador de correo generado",
-  create_case: "Caso creado",
-  link_emails_to_case: "Correos vinculados al caso",
-  create_artifact: "Documento generado",
-  cancel_artifact: "Documento cancelado",
-  discard_email_draft: "Borrador descartado",
-  schedule_follow_up: "Seguimiento programado",
-  resolve_case: "Resolución del caso",
-  verify_case: "Verificación del caso",
-  close_case: "Cierre del caso",
-  analyze_case: "Análisis del caso",
-  execute_workflow: "Ejecución de workflow",
-};
-
 const ACTION_STATUS_LABELS: Record<string, string> = {
   pending: "pendiente",
   queued: "en cola",
@@ -165,11 +148,11 @@ function TimelineDescription({ text }: { text: string }) {
 
 const TIMELINE_STYLES: Record<TimelineKind, { icon: LucideIcon; className: string }> = {
   email: { icon: Mail, className: "bg-info/15 text-info" },
-  agent: { icon: Bot, className: "bg-[#d7e7e2] text-[#28584e]" },
+  agent: { icon: Bot, className: "bg-primary/10 text-primary" },
   approval: { icon: FileText, className: "bg-warning/15 text-warning" },
   follow_up: { icon: CalendarClock, className: "bg-primary/10 text-primary" },
   calendar: { icon: CalendarClock, className: "bg-info/15 text-info" },
-  action: { icon: Sparkles, className: "bg-[#d7e7e2] text-[#28584e]" },
+  action: { icon: Sparkles, className: "bg-primary/10 text-primary" },
   case: { icon: CircleCheck, className: "bg-success/15 text-success" },
 };
 
@@ -182,11 +165,6 @@ function asRecord(value: unknown): Record<string, unknown> {
     try { return JSON.parse(value) as Record<string, unknown>; } catch { return {}; }
   }
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-function humanize(value: string) {
-  const text = value.replace(/[._:/-]+/g, " ").trim();
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : "Evento";
 }
 
 function senderLabel(sender: unknown) {
@@ -409,6 +387,7 @@ export default function CaseDetailPage() {
   const [messageInput, setMessageInput] = useState("");
   const [sendingMessage, setSendingMessage] = useState(false);
   const [messageNotice, setMessageNotice] = useState<string | null>(null);
+  const [submittedForms, setSubmittedForms] = useState<Set<string>>(() => new Set());
   const [conversationStatus, setConversationStatus] = useState<"active" | "paused" | "closed">("active");
   const [dialog, setDialog] = useState<"delegation" | "follow-up" | "edit" | null>(null);
   const [timelineExpanded, setTimelineExpanded] = useState(false);
@@ -708,14 +687,40 @@ export default function CaseDetailPage() {
     })();
   }, [id]);
 
-  async function waitForCaseResponse(targetConversationId: string) {
+  async function waitForCaseResponse(targetConversationId: string, requestId: string) {
     for (let attempt = 0; attempt < 12; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
       const stored = await loadConversationMessages(targetConversationId);
       setMessages(stored);
-      if (stored.some((message) => message.sender_type === "ai" && message.content)) return true;
+      if (stored.some((message) => message.request_id === requestId && message.sender_type === "ai" && message.content)) return true;
     }
     return false;
+  }
+  async function submitCaseForm(form: AssistantSelectionForm, formId: string, decision: "confirm" | "reject", values: Record<string, string> = {}) {
+    if (!id || !conversationId || isDemoId(id) || submittedForms.has(formId)) return;
+    setMessageNotice(null);
+    const content = JSON.stringify({
+      type: "assistant_form_submission",
+      action: form.action.type,
+      input_data: { ...(form.action.input_data || {}), source_message_id: formId.slice(0, formId.lastIndexOf(":")), ...values },
+      decision,
+      confirmed: decision === "confirm",
+      rejected: decision === "reject",
+    });
+    try {
+      const { data, error } = await createClient().functions.invoke("case-messages", { body: { case_id: id, conversation_id: conversationId, content } });
+      if (error) throw error;
+      setSubmittedForms((current) => new Set(current).add(formId));
+      if (data?.request_id) {
+        const received = await waitForCaseResponse(conversationId, data.request_id);
+        setMessageNotice(received ? (decision === "confirm" ? "Confirmación recibida." : "Acción rechazada.") : "La decisión fue aceptada, pero el resultado está tardando más de lo esperado.");
+      } else {
+        await refreshConversation();
+        setMessageNotice("La decisión fue registrada.");
+      }
+    } catch {
+      setMessageNotice("No se pudo registrar la decisión. Inténtalo de nuevo.");
+    }
   }
   async function sendCaseMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -726,8 +731,8 @@ export default function CaseDetailPage() {
       const { data, error } = await createClient().functions.invoke("case-messages", { body: { case_id: id, conversation_id: conversationId, content } });
       if (error) throw error;
       if (data?.conversation_id) setConversationId(data.conversation_id);
-      if (data?.conversation_id && data?.status === "queued") {
-        const received = await waitForCaseResponse(data.conversation_id);
+      if (data?.conversation_id && data?.status === "queued" && typeof data.request_id === "string") {
+        const received = await waitForCaseResponse(data.conversation_id, data.request_id);
         setMessageNotice(received ? "Respuesta recibida." : "El mensaje fue aceptado, pero la respuesta está tardando más de lo esperado.");
       } else if (data?.conversation_id) {
         setMessages(await loadConversationMessages(data.conversation_id));
@@ -853,7 +858,7 @@ export default function CaseDetailPage() {
     open={actionCenterOpen}
     onOpenChange={setActionCenterOpen}
     title="Acciones del caso" 
-    description="Estas acciones se validan y procesan mediante el workflow correspondiente."
+    description="Estas acciones se validan y procesan mediante el flujo correspondiente."
     actions={[
       { id: "analyze", label: "Analizar", description: "Ejecuta un análisis del caso y registra el resultado en aprobaciones.", workflow: "PE02", icon: <Sparkles className="h-4 w-4" />,
         onSelect: () => void runCaseAction("analyze_case") },
@@ -1009,6 +1014,17 @@ export default function CaseDetailPage() {
                   <div className="text-xs leading-relaxed">
                     <MarkdownMessage content={getMessageText(message)} />
                   </div>
+                  {message.sender_type === "ai" ? getAssistantForms(message).map((form, index) => {
+                    const formId = `${message.id}:${index}`;
+                    const canReject = form.decision === "confirm" && form.action.requires_confirmation === true;
+                    return <SelectionForm
+                      key={formId}
+                      form={form}
+                      submitted={submittedForms.has(formId)}
+                      onSubmit={(values) => submitCaseForm(form, formId, "confirm", values)}
+                      onReject={canReject ? () => submitCaseForm(form, formId, "reject") : undefined}
+                    />;
+                  }) : null}
                   <p className="text-[10px] opacity-60 mt-2">
                     {message.sender_type === "ai" ? "Agente IA" : message.sender_type === "system" ? "Sistema" : "Usuario"} · {formatDateTime(message.created_at)}
                   </p>
@@ -1032,7 +1048,7 @@ export default function CaseDetailPage() {
               <p className="mt-1 text-xs text-muted-foreground">
                 No hubo actividad durante el tiempo establecido. Puedes reanudarla o finalizar el caso.</p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" onClick={() => void updateConversation("resume")}>
+                <Button size="sm" variant="outline" className="border-success/40 bg-success/10 text-gray-700 hover:bg-success/20 hover:text-gray-900" onClick={() => void updateConversation("resume")}>
                   <MessageSquare />Reanudar conversación
                 </Button>
                 <Button size="sm" variant="destructive" onClick={() => void updateConversation("close")}>
@@ -1112,7 +1128,7 @@ export default function CaseDetailPage() {
 
           <CardContent className="space-y-2">
             <Button variant="outline" className="w-full justify-start border-transparent text-white shadow-sm hover:brightness-110 disabled:grayscale"
-              onClick={() => void runCaseAction("analyze_case")} disabled={processing} style={{ background: "linear-gradient(145deg, #eaf1f6, #c2d0dc)", color: "#333333", border: "1px solid #7692b0" }}>
+              onClick={() => void runCaseAction("analyze_case")} disabled={processing} style={{ background: "linear-gradient(145deg, #d9620e, #a84a08)", color: "#ffffff", border: "1px solid #8a3c07" }}>
               <Sparkles />Analizar caso <ChevronRight className="ml-auto" />
             </Button>
             {pendingApproval ? (

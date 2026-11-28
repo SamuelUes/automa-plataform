@@ -11,7 +11,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { NotificationActionsMenu } from "@/components/layout/notification-actions-menu";
 import { loadNotifications, updateNotifications, type NotificationCursor, type NotificationOperation, type NotificationState } from "@/lib/notification-api";
 import { notificationDetailLines, notificationHref, notificationIcon, notificationIconClass, notificationTypeLabel } from "@/lib/notifications";
-import { formatDateTime, formatRelativeTime } from "@/lib/utils";
+import { formatDateTime, formatInlineTimestamps, formatRelativeTime } from "@/lib/utils";
 import { useRealtimeTable } from "@/lib/supabase/realtime";
 import { toast } from "sonner";
 import type { Notification, NotificationType } from "@/types/notifications";
@@ -207,7 +207,7 @@ export default function NotificationCenterPage() {
                 {notification.archived_at && <Badge variant="secondary">Archivada</Badge>}
               </div>
               {entityLabel && <p className="mt-1 text-sm font-medium text-foreground/85">{entityLabel}</p>}
-              {notification.body && <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-muted-foreground">{notification.body}</p>}
+              {notification.body && <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-muted-foreground">{formatInlineTimestamps(notification.body)}</p>}
               {details.length > 0 && <details className="mt-2 text-sm">
                 <summary className="w-fit cursor-pointer text-xs font-medium text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring">Más detalles</summary>
                 <ul className="mt-2 grid gap-1 border-l-2 border-border pl-3 text-xs text-muted-foreground">

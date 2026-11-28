@@ -1,7 +1,8 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,8 @@ import { Label } from "@/components/ui/label";
 import { SearchableCombobox } from "@/components/dashboard/searchable-combobox";
 import { CalendarConnectionsPanel } from "@/components/dashboard/calendar-connections-panel";
 import { EmailConnectionsPanel } from "@/components/dashboard/email-connections-panel";
+import { OAuthReturnHandler } from "@/components/dashboard/oauth-return-handler";
+import { OAUTH_RESULT_MESSAGE_TYPE } from "@/lib/oauth-popup";
 import { canAccessSettingsSection } from "@/lib/permissions";
 import { FunctionsHttpError } from "@supabase/supabase-js";
 import {
@@ -151,14 +154,16 @@ const sections: Array<{
   { id: "correos", label: "Correos conectados", icon: Inbox },
   { id: "notifications", label: "Notificaciones", icon: Mail },
   { id: "calendars", label: "Calendarios", icon: CalendarDays },
-  { id: "ai", label: "Configuración de IA", icon: Cpu },
+  // { id: "ai", label: "Configuración de IA", icon: Cpu },
   { id: "automation", label: "Automatizaciones", icon: Workflow },
   { id: "commands", label: "Comandos", icon: TerminalSquare },
   { id: "security", label: "Seguridad", icon: ShieldCheck },
 ];
 
 export default function SettingsPage() {
+  const router = useRouter();
   const [section, setSection] = useState<Section>("profile");
+  const [calendarRefreshKey, setCalendarRefreshKey] = useState(0);
   const [data, setData] = useState<SettingsData>(fallbackData);
   const [profileName, setProfileName] = useState(
     fallbackData.profile.full_name || ""
@@ -233,6 +238,28 @@ export default function SettingsPage() {
       }
     })();
   }, []);
+
+  const refreshSettingsData = useCallback(async () => {
+    const { data: response } = await createClient().functions.invoke("settings", { body: { operation: "get" } });
+    if (response?.profile) setData(response as SettingsData);
+  }, []);
+
+  // When a provider OAuth popup finishes it posts the result params here and
+  // closes itself: refresh the connections and reflect the params in the URL
+  // so the connection panels show their toasts and error banners.
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      if (event.origin !== window.location.origin) return;
+      const payload = event.data as { type?: string; params?: Record<string, string> } | null;
+      if (payload?.type !== OAUTH_RESULT_MESSAGE_TYPE || !payload.params) return;
+      if (Object.keys(payload.params).length === 0) return;
+      void refreshSettingsData();
+      setCalendarRefreshKey((key) => key + 1);
+      router.replace(`/settings?${new URLSearchParams(payload.params).toString()}`);
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [router, refreshSettingsData]);
 
   useEffect(() => {
     if (
@@ -504,9 +531,12 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-7">
+      <Suspense fallback={null}>
+        <OAuthReturnHandler />
+      </Suspense>
       <div>
         <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">
-          System / Control plane
+          Panel de Control
         </p>
         <h1 className="text-3xl font-semibold tracking-[-.04em]">
           Configuración
@@ -632,10 +662,7 @@ export default function SettingsPage() {
                   departments={data.departments}
                   currentUserId={data.profile.id}
                   role={data.profile.role || "viewer"}
-                  onRefresh={() => void (async () => {
-                    const { data: response } = await createClient().functions.invoke("settings", { body: { operation: "get" } });
-                    if (response?.profile) setData(response as SettingsData);
-                  })()}
+                  onRefresh={() => void refreshSettingsData()}
                 />
               </Suspense>
             </>
@@ -661,7 +688,7 @@ export default function SettingsPage() {
                 description="Conecta Google Calendar y Outlook para unificar tu agenda y agendar reuniones con aprobación."
               />
               <Suspense fallback={null}>
-                <CalendarConnectionsPanel />
+                <CalendarConnectionsPanel refreshKey={calendarRefreshKey} />
               </Suspense>
             </>
           )}
@@ -763,7 +790,7 @@ function ProfileSection({
                   className="h-14 w-14 rounded-full object-cover"
                 />
               ) : (
-                <div className="h-14 w-14 rounded-full bg-[#d7e7e2] text-[#28584e] flex items-center justify-center text-lg font-semibold">
+                <div className="h-14 w-14 rounded-full bg-primary/15 text-primary flex items-center justify-center text-lg font-semibold">
                   {initials}
                 </div>
               )}
@@ -850,7 +877,7 @@ function OrganizationSection({
   return (
     <>
       <SectionHeading
-        eyebrow="Workspace"
+        eyebrow="Espacio de trabajo"
         title="Organización"
         description="Define la identidad y el espacio de trabajo de tu equipo."
       />
@@ -943,7 +970,7 @@ function UsersSection({
   return (
     <>
       <SectionHeading
-        eyebrow="Access control"
+        eyebrow="Control de acceso"
         title="Usuarios y roles"
         description="Administra el acceso de los miembros de tu organización."
       />
@@ -1018,11 +1045,11 @@ function UsersSection({
                   }
                   className="h-9 w-full rounded-md border bg-background px-3 text-xs sm:w-auto"
                 >
-                  <option value="owner">Owner</option>
-                  <option value="admin">Admin</option>
-                  <option value="manager">Manager</option>
-                  <option value="agent">Agent</option>
-                  <option value="viewer">Viewer</option>
+                  <option value="owner">Propietario</option>
+                  <option value="admin">Administrador</option>
+                  <option value="manager">Supervisor</option>
+                  <option value="agent">Agente</option>
+                  <option value="viewer">Observador</option>
                 </select>
 
                 {isInvited ? (
@@ -1127,7 +1154,7 @@ function DepartmentsSection({
   return (
     <>
       <SectionHeading
-        eyebrow="Workspace"
+        eyebrow="Espacio de trabajo"
         title="Departamentos"
         description="Organiza los casos por equipos y responsabilidades. El correo del departamento recibe el correo entrante de clientes y otras áreas."
       />
@@ -1222,7 +1249,7 @@ function NotificationsSection({
     ],
     [
       "workflow_failed",
-      "Workflow fallido",
+      "Flujo fallido",
       "Cuando una automatización no puede completar su ejecución.",
     ],
     [
@@ -1235,7 +1262,7 @@ function NotificationsSection({
   return (
     <>
       <SectionHeading
-        eyebrow="Preferences"
+        eyebrow="Preferencias"
         title="Notificaciones"
         description="Controla qué eventos requieren tu atención inmediata."
       />
@@ -1277,7 +1304,7 @@ function AISection() {
   return (
     <>
       <SectionHeading
-        eyebrow="Intelligence layer"
+        eyebrow="Capa de inteligencia"
         title="Configuración de IA"
         description="La IA se ejecuta de forma segura a través de n8n y Edge Functions."
       />
@@ -1286,7 +1313,7 @@ function AISection() {
         <CardContent className="space-y-5 p-4 sm:p-6">
           <div className="flex items-center justify-between rounded-lg border p-4">
             <div className="flex items-center gap-3">
-              <div className="h-9 w-9 rounded-lg bg-[#d7e7e2] text-[#28584e] flex items-center justify-center">
+              <div className="h-9 w-9 rounded-lg bg-primary/15 text-primary flex items-center justify-center">
                 <Cpu className="h-4 w-4" />
               </div>
               <div>
@@ -1346,9 +1373,9 @@ function AutomationSection() {
   return (
     <>
       <SectionHeading
-        eyebrow="Orchestration"
+        eyebrow="Orquestación"
         title="Configuración de automatizaciones"
-        description="Controla cómo se comunican Supabase, n8n y tus workflows."
+        description="Controla cómo se comunican Supabase, n8n y tus flujos."
       />
 
       <Card>
@@ -1407,8 +1434,8 @@ function CommandsSection({
     .filter((item) => `${item.case_number} ${item.title} ${item.id}`.toLowerCase().includes(query.toLowerCase()))
     .map((item) => ({ value: item.id, label: `Caso #${item.case_number} · ${item.title}`, description: item.status }));
   const searchWorkflows = async (query: string) => [
-    ["PE01", "Outlook Intake"], ["PE03", "Reply Orchestrator"], ["PE05", "Sent Watcher"],
-    ["PE07", "Delivery"], ["PE08", "Assistant Commands"], ["PE10", "Delivery Receipt"], ["PE13", "Case Conversation"],
+    ["PE01", "Recepción de Outlook"], ["PE03", "Orquestador de respuestas"], ["PE05", "Monitor de enviados"],
+    ["PE07", "Entrega"], ["PE08", "Comandos del asistente"], ["PE10", "Acuse de entrega"], ["PE13", "Conversación de casos"],
   ].filter(([code, label]) => `${code} ${label}`.toLowerCase().includes(query.toLowerCase()))
     .map(([code, label]) => ({ value: code, label: `${code} · ${label}` }));
 
@@ -1430,7 +1457,7 @@ function CommandsSection({
 
   return (
     <>
-      <SectionHeading eyebrow="Execution control" title="Comandos" description="Crea órdenes autorizadas para ejecutar workflows desde n8n." />
+      <SectionHeading eyebrow="Control de ejecución" title="Comandos" description="Crea órdenes autorizadas para ejecutar flujos desde n8n." />
       <div className="flex gap-2 border-b">
         <Button type="button" variant={mode === "pe03" ? "default" : "ghost"} onClick={() => setMode("pe03")}>PE03 guiado</Button>
         <Button type="button" variant={mode === "advanced" ? "default" : "ghost"} onClick={() => setMode("advanced")}>Comando avanzado</Button>
@@ -1519,7 +1546,7 @@ function SecuritySection({ role }: { role: string }) {
   return (
     <>
       <SectionHeading
-        eyebrow="Protection"
+        eyebrow="Protección"
         title="Seguridad"
         description="Revisa las capas que protegen tu organización y tus datos."
       />

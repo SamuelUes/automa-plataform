@@ -26,11 +26,11 @@ export function LegalPage({ eyebrow, title, intro, effectiveDate, sections, othe
       <header className="border-b border-border/70 bg-background/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5 lg:px-10">
           <Link href="/login" className="flex items-center gap-3" aria-label="Volver a iniciar sesión">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-white">
               <Logo className="h-5 w-5" />
             </span>
             <span className="text-sm font-semibold tracking-tight">
-              Automa- <span className="font-normal text-muted-foreground">Platform</span>
+              Prologistica- <span className="font-normal text-muted-foreground">IA</span>
             </span>
           </Link>
           <Link href="/login" className="inline-flex items-center gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground">

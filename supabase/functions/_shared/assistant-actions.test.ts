@@ -57,6 +57,19 @@ Deno.test("create_document normalizes unsupported creation_type labels to a supp
   if (spreadsheet.input_data.creation_type !== "spreadsheet") throw new Error("spreadsheet formats should keep the spreadsheet route");
 });
 
+Deno.test("link_document_to_case requires a typed source and explicit case target", () => {
+  const action = resolveAssistantAction("link_document_to_case", {
+    case_id: CASE,
+    source_id: EMAIL,
+    source_type: "document_analysis",
+  });
+  if (action.target !== DOMAIN_TARGET || action.requires_confirmation) throw new Error("document linking must use the domain target without extra confirmation");
+  if (action.input_data.case_id !== CASE || action.input_data.source_id !== EMAIL) throw new Error("document link identifiers were lost");
+  expectError(() => resolveAssistantAction("link_document_to_case", { case_id: CASE, source_type: "creation" }), "ACTION_INPUT_INVALID:source_id");
+  expectError(() => resolveAssistantAction("link_document_to_case", { case_id: CASE, source_id: EMAIL, source_type: "email" }), "ACTION_INPUT_INVALID:source_type");
+  expectError(() => resolveAssistantAction("link_document_to_case", { source_id: EMAIL, source_type: "creation" }), "ACTION_INPUT_INVALID:case_id");
+});
+
 Deno.test("capability catalog lists deployed actions with required fields", () => {
   const catalog = buildCapabilityCatalog();
   const document = catalog.find((entry) => entry.action_type === "create_document");

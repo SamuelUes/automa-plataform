@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { LegalPage } from "@/components/legal/legal-page";
 
 export const metadata: Metadata = {
-  title: "Condiciones de servicio | Automa-Platform",
-  description: "Condiciones que regulan el acceso y uso de Automa-Platform, producto operado por ImpulsaTEC.",
+  title: "Condiciones de servicio | PulsoAI",
+  description: "Condiciones que regulan el acceso y uso de PulsoAI, producto operado por ImpulsaTEC.",
 };
 
 const sections = [
@@ -12,7 +12,7 @@ const sections = [
     title: "1. Quiénes celebran este acuerdo",
     content: (
       <>
-        <p>Estas Condiciones de servicio (&quot;Condiciones&quot;) regulan el acceso a Automa-Platform (el &quot;Servicio&quot;), una plataforma operada por ImpulsaTEC (&quot;ImpulsaTEC&quot;, &quot;nosotros&quot; o &quot;nuestro&quot;). La persona que acepta estas Condiciones en nombre de una empresa declara que tiene autorización para obligarla.</p>
+        <p>Estas Condiciones de servicio (&quot;Condiciones&quot;) regulan el acceso a PulsoAI (el &quot;Servicio&quot;), una plataforma operada por ImpulsaTEC (&quot;ImpulsaTEC&quot;, &quot;nosotros&quot; o &quot;nuestro&quot;). La persona que acepta estas Condiciones en nombre de una empresa declara que tiene autorización para obligarla.</p>
         <p>La empresa que contrata o habilita el Servicio es el &quot;Cliente&quot;. Las personas a las que el Cliente permite acceder son sus &quot;Usuarios autorizados&quot;. El Cliente es responsable de sus Usuarios autorizados, de la información que cargue y de las instrucciones que configure.</p>
       </>
     ),
@@ -69,7 +69,7 @@ const sections = [
     title: "6. Integraciones y funciones de IA",
     content: (
       <>
-        <p>Cuando el Cliente conecta un servicio externo, autoriza a Automa-Platform a intercambiar la información necesaria para ejecutar la función seleccionada. El uso de ese servicio externo también está sujeto a sus propios términos y políticas. El Cliente debe revisar permisos, límites y configuraciones antes de habilitar una integración.</p>
+        <p>Cuando el Cliente conecta un servicio externo, autoriza a PulsoAI a intercambiar la información necesaria para ejecutar la función seleccionada. El uso de ese servicio externo también está sujeto a sus propios términos y políticas. El Cliente debe revisar permisos, límites y configuraciones antes de habilitar una integración.</p>
         <p>Las funciones de IA generan resultados probabilísticos y pueden contener errores, omisiones o información incompleta. El Cliente debe revisar los resultados y establecer controles adecuados antes de usarlos para comunicarse con terceros o ejecutar procesos de negocio. ImpulsaTEC no garantiza que un resultado generado sea exacto, completo o apropiado para una finalidad específica.</p>
       </>
     ),
@@ -139,7 +139,7 @@ export default function TermsPage() {
     <LegalPage
       eyebrow="Servicio"
       title="Condiciones de servicio"
-      intro="Estas condiciones establecen las reglas para usar Automa-Platform como plataforma operativa multiempresa, incluyendo cuentas, integraciones, automatizaciones y funciones asistidas por IA."
+      intro="Estas condiciones establecen las reglas para usar PulsoAI como plataforma operativa multiempresa, incluyendo cuentas, integraciones, automatizaciones y funciones asistidas por IA."
       effectiveDate="23 de septiembre de 2026"
       sections={sections}
       otherDocument={{ href: "/privacy", label: "Ver política de privacidad" }}

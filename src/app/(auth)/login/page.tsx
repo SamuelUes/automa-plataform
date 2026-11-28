@@ -8,18 +8,24 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Logo } from "@/components/brand/logo";
-import { AlertCircle, ArrowRight, Command, Loader2, ShieldCheck } from "lucide-react";
+import { AuthBrandPanel } from "@/components/auth/auth-brand-panel";
+import { AlertCircle, ArrowRight, Command, Loader2 } from "lucide-react";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [redirectPath, setRedirectPath] = useState("/dashboard");
+  const [redirectPath, setRedirectPath] = useState("/assistant");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     const redirect = new URLSearchParams(window.location.search).get("redirect");
-    if (redirect) setRedirectPath(redirect);
+    if (redirect) {
+      try {
+        const target = new URL(redirect, window.location.origin);
+        if (target.origin === window.location.origin) setRedirectPath(`${target.pathname}${target.search}${target.hash}`);
+      } catch {}
+    }
   }, []);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -31,38 +37,23 @@ export default function LoginPage() {
   }
 
   return (
-  <main className="min-h-screen bg-background flex">
-    <section className="hidden lg:flex lg:w-[53%] bg-[#1b2028] text-white p-12 flex-col justify-between relative overflow-hidden">
-      <div className="absolute inset-0 opacity-30" style={{ backgroundImage: "linear-gradient(rgba(255,255,255,.06) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.06) 1px, transparent 1px)", backgroundSize: "48px 48px" }} />
-      <div className="relative flex items-center gap-3">
-        <div className="h-9 w-9 rounded-lg bg-white text-[#1b2028] flex items-center justify-center">
-          <Logo className="h-5 w-5" />
-        </div>
-        <span className="text-white/85 font-semibold tracking-tight">Automa-Platform</span>
-      </div>
-      
-      <div className="relative max-w-lg">
-        <p className="font-mono text-[11px] uppercase tracking-[.22em] text-white/45 mb-5">Executive operations / 01</p>
-        <h1 className="text-5xl font-semibold tracking-[-.045em] leading-[1.06]">La inteligencia <br /> que mantiene <br />
-        <span className="text-white/45">todo en movimiento.</span>
-        </h1>
-        <p className="mt-7 text-white/55 text-base leading-relaxed max-w-md">Un centro de control para convertir cada correo, decisión y seguimiento en operaciones claras.</p>
-      </div>
-      
-      <div className="relative flex items-center gap-2 text-xs text-white/45">
-        <ShieldCheck className="h-4 w-4" /> Entorno seguro · Datos protegidos por Supabase
-      </div>
-    </section>
+  <main className="flex min-h-dvh flex-col bg-background lg:flex-row">
+    <AuthBrandPanel
+      image="/images/manisa/montacargas-manisa.jpg"
+      imageAlt="Montacargas MANISA en una operación logística"
+      headline="La inteligencia que mantiene todo en movimiento."
+      description="Un centro de control para convertir cada correo, decisión y seguimiento en operaciones claras."
+    />
    
     <section className="flex-1 flex items-center justify-center p-6 sm:p-12">
       <div className="w-full max-w-95">
         <div className="lg:hidden flex items-center gap-3 mb-16">
-          <div className="h-9 w-9 rounded-lg bg-primary text-primary-foreground flex items-center justify-center">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-white">
             <Logo className="h-5 w-5" />
           </div>
-          <span className="font-semibold">Automa-Platform</span>
+          <span className="font-semibold">PulsoAI</span>
           </div>
-      <p className="font-mono text-[11px] uppercase tracking-[.2em] text-muted-foreground mb-4">Command Center
+      <p className="font-mono text-[11px] uppercase tracking-[.2em] text-muted-foreground mb-4">Centro de control
         </p>
         <h2 className="text-3xl font-semibold tracking-[-.035em]">Bienvenida de vuelta</h2>
         <p className="text-muted-foreground mt-2 mb-8">Accede a tu espacio de operaciones.</p>
@@ -83,7 +74,7 @@ export default function LoginPage() {
           {error}
         </div>}
         <Button type="submit" className="w-full h-10" disabled={loading}>
-          {loading ? <Loader2 className="animate-spin" /> : <>Entrar al Command Center <ArrowRight /></>}
+          {loading ? <Loader2 className="animate-spin" /> : <>Entrar al centro de control <ArrowRight /></>}
         </Button>
       </form>
       <div className="mt-8 space-y-4">

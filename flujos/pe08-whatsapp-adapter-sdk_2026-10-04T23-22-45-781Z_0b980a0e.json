@@ -1,0 +1,573 @@
+{
+  "id": "BuFaP3nCOrFNV0Wt",
+  "name": "PE08 · Whatsapp Assistant · Supabase",
+  "nodes": [
+    {
+      "id": "028d8a50-9394-4a46-b988-cee172c67f14",
+      "name": "PE08 Assistant Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        100,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "prologistica-pe08",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "3b45b69a-a5b7-40fd-9612-e528e1a7899d",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Pc04UURgPB7W4Fuf",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "id": "48a42d12-1b1a-490b-815a-f956cb0102d4",
+      "name": "Route WhatsApp send command?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        300,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.body.action_type }}",
+              "rightValue": "send_whatsapp",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "3a0627fa-7268-4088-9154-9a4d72f3f9af",
+      "name": "Twilio · Send WhatsApp response",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        500,
+        300
+      ],
+      "parameters": {
+        "resource": "sms",
+        "operation": "send",
+        "from": "+14155238886",
+        "to": "={{ String($('PE08 Assistant Webhook').first().json.body.input_data.to_number || '').replace(/^whatsapp:/i, '') }}",
+        "toWhatsapp": true,
+        "message": "={{ $('PE08 Assistant Webhook').first().json.body.input_data.message || '' }}",
+        "options": {}
+      },
+      "credentials": {
+        "twilioApi": {
+          "id": "IH4dnh4V8sn2r0bZ",
+          "name": "Twilio account"
+        }
+      }
+    },
+    {
+      "id": "05ec68d8-a00d-43e9-bfcc-6591a60eff52",
+      "name": "Respond PE08",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        700,
+        300
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ accepted: true, workflow_code: 'PE08' }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "70bbff1e-2da9-42ad-aa7a-8ebddd6d3594",
+      "name": "Forward PE08 v5 turn",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        500,
+        450
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://n8n.impulsatec.digital/webhook/prologistica-pe08-assistant",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('PE08 Assistant Webhook').first().json.body) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Pc04UURgPB7W4Fuf",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "id": "65d78da9-283d-44f4-88f7-9d0e200dfed5",
+      "name": "PE08 · Route inactivity timer",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        500,
+        600
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('PE08 Assistant Webhook').first().json.body.input_data.source_channel || $('PE08 Assistant Webhook').first().json.body.input_data.channel }}",
+              "rightValue": "whatsapp",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "2481ea24-4e9a-418a-91f3-7080ea197c20",
+      "name": "PE08 · WhatsApp inactivity timer",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        700,
+        600
+      ],
+      "parameters": {
+        "amount": 15,
+        "unit": "minutes"
+      }
+    },
+    {
+      "id": "ce89d45e-2dae-42ac-b40f-f49d81eb2a98",
+      "name": "PE08 · Pause if inactive",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        600
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://aqackcsunogyyyhclixh.supabase.co/functions/v1/conversation-control",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": []
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ operation: 'pause_if_inactive', conversation_id: $('PE08 Assistant Webhook').first().json.body.conversation_id, organization_id: $('PE08 Assistant Webhook').first().json.body.organization_id, timer_id: $('PE08 Assistant Webhook').first().json.body.input_data?.inactivity_timer_id, expected_generation: $('PE08 Assistant Webhook').first().json.body.input_data?.inactivity_generation, expected_last_activity_at: $('PE08 Assistant Webhook').first().json.body.input_data?.last_activity_at }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Pc04UURgPB7W4Fuf",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "id": "4a2cc89d-f577-4bec-a3dd-4fbb96c84719",
+      "name": "PE08 · Inactivity timer",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        700,
+        750
+      ],
+      "parameters": {
+        "amount": 15,
+        "unit": "minutes"
+      }
+    },
+    {
+      "id": "f88797e3-44e6-4771-9eea-6dce3069c5ff",
+      "name": "PE08 · WhatsApp paused?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        600
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('PE08 Assistant Webhook').first().json.body.input_data.source_channel || $('PE08 Assistant Webhook').first().json.body.input_data.channel }}",
+              "rightValue": "whatsapp",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "db225f4d-795f-47b0-862f-119339611c36",
+      "name": "PE08 · Send pause notice",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1300,
+        600
+      ],
+      "parameters": {
+        "from": "+14155238886",
+        "to": "={{ String($('PE08 Assistant Webhook').first().json.body.input_data.from_number || '').replace(/^whatsapp:/i, '') }}",
+        "toWhatsapp": true,
+        "message": "La conversación quedará en pausa hasta que envíes otro mensaje. Si no recibimos respuesta en 8 horas, se marcará como finalizada.",
+        "options": {}
+      },
+      "credentials": {
+        "twilioApi": {
+          "id": "IH4dnh4V8sn2r0bZ",
+          "name": "Twilio account"
+        }
+      }
+    },
+    {
+      "id": "8d8e1e00-971b-41c1-8223-de1cd6131b25",
+      "name": "PE08 · WhatsApp close timer",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1500,
+        600
+      ],
+      "parameters": {
+        "amount": 8,
+        "unit": "hours"
+      }
+    },
+    {
+      "id": "e03f697b-a724-4d04-a579-bf640b5f4870",
+      "name": "PE08 · Close if no reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1700,
+        600
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://aqackcsunogyyyhclixh.supabase.co/functions/v1/conversation-control",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ operation: 'close', conversation_id: $('PE08 Assistant Webhook').item.json.body.conversation_id, organization_id: $('PE08 Assistant Webhook').item.json.body.organization_id, expected_paused_at: $('PE08 · Pause if inactive').item.json.conversation?.paused_at || null }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Pc04UURgPB7W4Fuf",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "id": "f2bce29f-cb7c-49be-b929-864cedd4fd80",
+      "name": "PE08 · Closed by inactivity?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1900,
+        600
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.closed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "f751d750-9c79-4a6d-8895-4f5a6fecf031",
+      "name": "PE08 · Send final notice",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        2100,
+        600
+      ],
+      "parameters": {
+        "from": "+14155238886",
+        "to": "={{ String($('PE08 Assistant Webhook').first().json.body.input_data.from_number || '').replace(/^whatsapp:/i, '') }}",
+        "toWhatsapp": true,
+        "message": "La conversación se ha marcado como finalizada por falta de actividad. Puedes iniciar una nueva conversación cuando lo necesites.",
+        "options": {}
+      },
+      "credentials": {
+        "twilioApi": {
+          "id": "IH4dnh4V8sn2r0bZ",
+          "name": "Twilio account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "PE08 Assistant Webhook": {
+      "main": [
+        [
+          {
+            "node": "Route WhatsApp send command?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route WhatsApp send command?": {
+      "main": [
+        [
+          {
+            "node": "Twilio · Send WhatsApp response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Forward PE08 v5 turn",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "PE08 · Route inactivity timer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio · Send WhatsApp response": {
+      "main": [
+        [
+          {
+            "node": "Respond PE08",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Forward PE08 v5 turn": {
+      "main": [
+        [
+          {
+            "node": "Respond PE08",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PE08 · Route inactivity timer": {
+      "main": [
+        [
+          {
+            "node": "PE08 · WhatsApp inactivity timer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "PE08 · Inactivity timer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PE08 · WhatsApp inactivity timer": {
+      "main": [
+        [
+          {
+            "node": "PE08 · Pause if inactive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PE08 · Pause if inactive": {
+      "main": [
+        [
+          {
+            "node": "PE08 · WhatsApp paused?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PE08 · Inactivity timer": {
+      "main": [
+        [
+          {
+            "node": "PE08 · Pause if inactive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PE08 · WhatsApp paused?": {
+      "main": [
+        [
+          {
+            "node": "PE08 · Send pause notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PE08 · Send pause notice": {
+      "main": [
+        [
+          {
+            "node": "PE08 · WhatsApp close timer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PE08 · WhatsApp close timer": {
+      "main": [
+        [
+          {
+            "node": "PE08 · Close if no reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PE08 · Close if no reply": {
+      "main": [
+        [
+          {
+            "node": "PE08 · Closed by inactivity?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PE08 · Closed by inactivity?": {
+      "main": [
+        [
+          {
+            "node": "PE08 · Send final notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lrb5WaELPE9dmkqR"
+  },
+  "nodeGroups": [
+    {
+      "id": "7d34146b-884f-460d-9f7b-70b239a5d9ef",
+      "name": "Respuesta directa Twilio",
+      "nodeIds": [
+        "3a0627fa-7268-4088-9154-9a4d72f3f9af"
+      ],
+      "description": "Envía por Twilio las respuestas de entrega directa de WhatsApp."
+    },
+    {
+      "id": "b23a66d9-f666-4ebc-b6c6-28302a05e144",
+      "name": "Adaptador a PE08 v5",
+      "nodeIds": [
+        "70bbff1e-2da9-42ad-aa7a-8ebddd6d3594"
+      ],
+      "description": "Reenvía el turno de WhatsApp al runtime compartido de PE08 v5."
+    },
+    {
+      "id": "6c9365fe-108c-444c-aeac-27309e2f39e3",
+      "name": "Timers de inactividad y cierre",
+      "nodeIds": [
+        "65d78da9-283d-44f4-88f7-9d0e200dfed5",
+        "2481ea24-4e9a-418a-91f3-7080ea197c20",
+        "4a2cc89d-f577-4bec-a3dd-4fbb96c84719",
+        "ce89d45e-2dae-42ac-b40f-f49d81eb2a98",
+        "f88797e3-44e6-4771-9eea-6dce3069c5ff",
+        "db225f4d-795f-47b0-862f-119339611c36",
+        "8d8e1e00-971b-41c1-8223-de1cd6131b25",
+        "e03f697b-a724-4d04-a579-bf640b5f4870",
+        "f2bce29f-cb7c-49be-b929-864cedd4fd80",
+        "f751d750-9c79-4a6d-8895-4f5a6fecf031"
+      ],
+      "description": "Conserva la pausa tras 15 minutos y el cierre tras 8 horas sin respuesta."
+    }
+  ]
+}

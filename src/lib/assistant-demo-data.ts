@@ -5,6 +5,16 @@ export type AssistantAttachment = {
   mimeType?: string;
 };
 import type { AssistantSelectionForm } from "@/components/assistant/selection-form";
+import type { ContextTargetKind } from "@/lib/context-targets";
+
+export type AssistantContextRef = {
+  type: ContextTargetKind | string;
+  id: string;
+  label?: string;
+  detail?: string;
+  href?: string;
+  case_id?: string | null;
+};
 
 export type AssistantMessage = {
   id: string;
@@ -22,14 +32,15 @@ export type AssistantMessage = {
   };
   form?: AssistantSelectionForm;
   forms?: Array<AssistantSelectionForm & { task_id?: string }>;
-  taskResults?: Array<{ taskId: string; label?: string; status: string; summary?: string; analysis?: string; error?: string }>;
+  taskResults?: Array<{ taskId: string; label?: string; status: string; actionType?: string; creationId?: string; summary?: string; analysis?: string; error?: string }>;
   creationRefs?: Array<{ creation_id: string; task_id?: string }>;
+  contextRefs?: AssistantContextRef[];
   draft?: { subject?: string; recipients?: string[]; body?: string; caseId?: string; status?: string };
   attachments?: AssistantAttachment[];
 };
 
 export const initialAssistantMessages: AssistantMessage[] = [
-  { id: "msg-1", role: "assistant", content: "Buenos días. Soy tu Command Center. Puedo ayudarte a revisar casos, encontrar correos y preparar acciones sobre tu operación.", createdAt: "09:41" },
+  { id: "msg-1", role: "assistant", content: "Buenos días. Soy Pulso, tu asistente ejecutivo. Puedo ayudarte a revisar casos, encontrar correos y preparar acciones sobre tu operación.", createdAt: "09:41" },
   { id: "msg-2", role: "user", content: "¿Qué tengo pendiente?", createdAt: "09:42" },
   { id: "msg-3", role: "assistant", content: "Tienes 4 asuntos que requieren atención: una aprobación urgente del caso #184, un caso sin decisión en Operaciones, un seguimiento vencido y una respuesta pendiente de verificación.", createdAt: "09:42" },
 ];

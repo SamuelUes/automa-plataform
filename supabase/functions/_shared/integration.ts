@@ -78,6 +78,17 @@ export function conversationContextUrl() {
   return `${url.replace(/\/$/, "")}/functions/v1/conversation-context`;
 }
 
+export async function workflowDefinitionIdForCatalog(admin: ReturnType<typeof createClient>, organizationId: string, catalogKey: string) {
+  const { data, error } = await admin.from("workflow_definitions")
+    .select("id,configuration")
+    .eq("organization_id", organizationId)
+    .eq("is_active", true);
+  if (error) throw error;
+  const definition = ((data || []) as Array<{ id: string; configuration: Record<string, unknown> | null }>)
+    .find((item) => item.configuration?.catalog_key === catalogKey);
+  return definition?.id || null;
+}
+
 export async function createExecution(admin: ReturnType<typeof createClient>, payload: IntegrationEnvelope, workflowId?: string | null) {
   const { data, error } = await admin.from("workflow_executions").insert({
     workflow_id: workflowId || null,

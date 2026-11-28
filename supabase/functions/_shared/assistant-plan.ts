@@ -1,4 +1,4 @@
-import { canonicalActionType, resolveAssistantAction } from "./assistant-actions.ts";
+import { canonicalActionType, caseAssistantActionTypes, resolveAssistantAction } from "./assistant-actions.ts";
 
 export const ASSISTANT_PLAN_PREFIX = "assistant:";
 export const MAX_ASSISTANT_TASKS = 10;
@@ -70,6 +70,31 @@ function assertAcyclic(tasks: AssistantPlanTask[]) {
 }
 
 /** Validates a model-proposed plan. Workflow targets and approval requirements are decided here, never by the model. */
+export function buildCaseAssistantPlan(raw: unknown, requestId: string, caseId: string): AssistantPlan {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(caseId)) {
+    throw new PlanError("CASE_SCOPE_REQUIRED");
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new PlanError("PLAN_REQUIRED");
+  const candidate = raw as Record<string, unknown>;
+  if (!Array.isArray(candidate.tasks)) throw new PlanError("PLAN_TASK_LIMIT");
+  const tasks = candidate.tasks.map((value, index) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new PlanError(`PLAN_TASK_MALFORMED:${index + 1}`);
+    const task = value as Record<string, unknown>;
+    const canonical = canonicalActionType(task.action_type);
+    if (!canonical || !caseAssistantActionTypes.has(canonical)) {
+      throw new PlanError("CASE_ACTION_NOT_ALLOWED", typeof task.task_id === "string" ? task.task_id : null);
+    }
+    const input = task.input_data && typeof task.input_data === "object" && !Array.isArray(task.input_data)
+      ? task.input_data as Record<string, unknown>
+      : {};
+    if (input.case_id !== undefined && input.case_id !== caseId) {
+      throw new PlanError("CASE_SCOPE_MISMATCH", typeof task.task_id === "string" ? task.task_id : null);
+    }
+    return { ...task, action_type: canonical, input_data: { ...input, case_id: caseId } };
+  });
+  return buildAssistantPlan({ ...candidate, tasks }, requestId);
+}
+
 export function buildAssistantPlan(raw: unknown, requestId: string): AssistantPlan {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new PlanError("PLAN_REQUIRED");
   const candidate = raw as Record<string, unknown>;

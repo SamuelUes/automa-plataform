@@ -9,8 +9,8 @@ alter table public.approvals
     alter column decision type jsonb
     using case
         when decision is null then null
-        when left(btrim(decision), 1) in ('{', '[') then decision::jsonb
-        else to_jsonb(decision)
+        when left(btrim(decision::text), 1) in ('{', '[') then decision::jsonb
+        else to_jsonb(decision::text)
     end;
 
 create or replace function public.get_pending_approvals(

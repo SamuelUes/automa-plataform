@@ -1,4 +1,4 @@
-import { acknowledgementToReplace, buildAssistantContentJson, resolveAssistantRequestStatus, shouldInsertAiMessage, turnPhaseOf } from "./assistant-messages.ts";
+import { acknowledgementToReplace, buildAssistantContentJson, normalizeAssistantCreationRefs, resolveAssistantRequestStatus, shouldInsertAiMessage, turnPhaseOf } from "./assistant-messages.ts";
 
 declare const Deno: { test(name: string, fn: () => void | Promise<void>): void };
 
@@ -39,6 +39,15 @@ Deno.test("final narration reuses the existing acknowledgement row", () => {
   const ack = { id: "message-ack", sender_type: "ai", metadata: { turn_phase: "ack" } };
   if (acknowledgementToReplace([ack], "final")?.id !== "message-ack") throw new Error("final should replace the ack row");
   if (acknowledgementToReplace([ack], "ack") !== null) throw new Error("ack phase must not replace itself");
+});
+
+Deno.test("normalizes and deduplicates creation references from orchestration results", () => {
+  const refs = normalizeAssistantCreationRefs([
+    { creation_id: "123e4567-e89b-42d3-a456-426614174000", creation_type: "document" },
+    { creation_id: "123e4567-e89b-42d3-a456-426614174000", creation_type: "document" },
+    { creation_id: "not-a-uuid", creation_type: "document" },
+  ], { creation_id: "223e4567-e89b-42d3-a456-426614174000", creation_type: "spreadsheet" });
+  if (refs.length !== 2 || refs[1].creation_type !== "spreadsheet") throw new Error("creation references were not normalized");
 });
 
 Deno.test("request status follows the chat contract with safe fallbacks", () => {

@@ -19,7 +19,7 @@ const connectButtons: { provider: CalendarProvider; label: string }[] = [
   { provider: "microsoft", label: "Conectar Outlook (Microsoft 365)" },
 ];
 
-export function CalendarConnectionsPanel() {
+export function CalendarConnectionsPanel({ refreshKey = 0 }: { refreshKey?: number }) {
   const [connections, setConnections] = useState<CalendarConnection[]>([]);
   const [departments, setDepartments] = useState<Array<{ id: string; name: string }>>([]);
   const [currentUserId, setCurrentUserId] = useState("");
@@ -66,6 +66,10 @@ export function CalendarConnectionsPanel() {
   }, [loadConnections]);
 
   useRealtimeTable("calendar_connections", () => { void loadConnections().catch(() => {}); });
+
+  useEffect(() => {
+    if (refreshKey > 0) void loadConnections().catch(() => {});
+  }, [refreshKey, loadConnections]);
 
   async function connect(target: CalendarProvider, ownerType: "personal" | "department" = "personal", targetDepartmentId = departmentId) {
     if (connecting) return;
@@ -146,11 +150,23 @@ export function CalendarConnectionsPanel() {
           </p>
         </div>
         <Badge variant={status.variant}>{status.label}</Badge>
-        {connection.status !== "paused" && canDisconnect && (
-          <Button variant="ghost" size="sm" disabled={disconnecting === connection.id} onClick={() => void disconnect(connection)}>
-            <Unplug className="mr-1.5 h-3.5 w-3.5" />
-            {disconnecting === connection.id ? "Pausando…" : "Desconectar"}
-          </Button>
+        {canDisconnect && (
+          connection.status !== "paused" ? (
+            <Button variant="ghost" size="sm" disabled={disconnecting === connection.id} onClick={() => void disconnect(connection)}>
+              <Unplug className="mr-1.5 h-3.5 w-3.5" />
+              {disconnecting === connection.id ? "Pausando…" : "Desconectar"}
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={connecting !== null}
+              onClick={() => void connect(connection.provider, connection.owner_type, connection.department_id || "")}
+            >
+              <Plug className="mr-1.5 h-3.5 w-3.5" />
+              {connecting === connection.provider ? "Redirigiendo…" : "Reconectar"}
+            </Button>
+          )
         )}
       </div>
     );

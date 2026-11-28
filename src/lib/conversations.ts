@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
-import type { AssistantMessage } from "@/lib/assistant-demo-data";
+import type { AssistantContextRef, AssistantMessage } from "@/lib/assistant-demo-data";
 
 const MESSAGE_CACHE_TTL_MS = 72 * 60 * 60 * 1000;
 const MESSAGE_CACHE_PREFIX = "assistant-messages:v1";
@@ -149,7 +149,7 @@ function extractTaskAnalysis(value: unknown, depth = 0): string | undefined {
     const text = analyses.map((item) => item && typeof item === "object" && typeof (item as Record<string, unknown>).analysis === "string" ? ((item as Record<string, unknown>).analysis as string).trim() : "").filter(Boolean).join("\n\n");
     if (text) return text.slice(0, 30000);
   }
-  for (const key of ["analysis", "result"]) {
+  for (const key of ["analysis", "result", "result_data"]) {
     const text = extractTaskAnalysis(record[key], depth + 1);
     if (text) return text;
   }
@@ -160,15 +160,18 @@ export function getTaskResults(message: Pick<ConversationMessage, "content_json"
   const results = message.content_json?.task_results || (message.content_json?.orchestration && typeof message.content_json.orchestration === "object" ? (message.content_json.orchestration as Record<string, unknown>).task_results : []);
   if (!Array.isArray(results)) return [];
   return results.filter((result): result is Record<string, unknown> => Boolean(result && typeof result === "object" && !Array.isArray(result) && typeof (result as { task_id?: unknown }).task_id === "string" && typeof (result as { status?: unknown }).status === "string")).map((result) => {
-    const isAnalysis = result.action_type === "analyze_documents" || result.action_type === "document_analysis" || (result.task_id as string).includes("analyze");
+    const actionType = typeof result.action_type === "string" ? result.action_type : undefined;
+    const isAnalysis = actionType === "analyze_documents" || actionType === "document_analysis" || (result.task_id as string).includes("analyze");
     const status = result.status as string;
     return {
       taskId: result.task_id as string,
       label: typeof result.label === "string" ? result.label : undefined,
       status,
+      actionType,
+      creationId: extractCreationRef(result)?.creation_id,
       summary: typeof result.summary === "string" ? result.summary : typeof result.summary_es === "string" ? result.summary_es : undefined,
-      analysis: isAnalysis && (status === "completed" || status === "success") ? extractTaskAnalysis(result.result) : undefined,
-      error: formatTaskError(result.error),
+      analysis: isAnalysis && (status === "completed" || status === "success") ? extractTaskAnalysis(result.result) ?? extractTaskAnalysis(result.result_data) : undefined,
+      error: formatTaskError(result.error) || formatTaskError(result.error_data),
     };
   });
 }
@@ -210,6 +213,44 @@ export function getCreationRefs(message: Pick<ConversationMessage, "content_json
   return [...new Map(refs.map((ref) => [ref.creation_id, ref])).values()];
 }
 
+const contextRefHrefs: Record<string, (id: string) => string> = {
+  case: (id) => `/cases/${id}`,
+  follow_up: () => "/follow-ups",
+  approval: () => "/approvals",
+  conversation: (id) => `/assistant/${id}`,
+  email: () => "/emails",
+  document: () => "/assistant",
+};
+
+export function getContextRefs(message: Pick<ConversationMessage, "content_json" | "metadata">): AssistantContextRef[] {
+  const candidates = [
+    ...(Array.isArray(message.content_json?.context_refs) ? message.content_json.context_refs : []),
+    ...(Array.isArray(message.metadata?.context_refs) ? message.metadata.context_refs : []),
+  ];
+  const refs: AssistantContextRef[] = [];
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
+    const record = candidate as Record<string, unknown>;
+    const type = typeof record.type === "string" ? record.type : typeof record.kind === "string" ? record.kind : null;
+    const id = typeof record.id === "string" ? record.id : null;
+    if (!type || !id) continue;
+    const key = `${type}:${id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    refs.push({
+      type,
+      id,
+      label: typeof record.label === "string" ? record.label : typeof record.title === "string" ? record.title : undefined,
+      detail: typeof record.detail === "string" ? record.detail : typeof record.source === "string" ? record.source : undefined,
+      href: typeof record.href === "string" ? record.href : contextRefHrefs[type]?.(id),
+      case_id: typeof record.case_id === "string" ? record.case_id : null,
+    });
+    if (refs.length >= 10) break;
+  }
+  return refs;
+}
+
 export function getAssistantDraft(message: Pick<ConversationMessage, "content_json">) {
   const candidate = message.content_json?.draft || message.content_json?.email_draft;
   if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return undefined;
@@ -236,11 +277,21 @@ export async function loadConversationCreations(conversationId: string) {
 export async function loadConversationMessages(conversationId: string) {
   const { data, error } = await createClient().from("messages").select("id,conversation_id,user_id,sender_type,role,channel,content,content_json,metadata,created_at,request_id").eq("conversation_id", conversationId).order("created_at", { ascending: true }).order("id", { ascending: true });
   if (error) throw error;
-  return (data || []) as ConversationMessage[];
+  return ((data || []) as ConversationMessage[]).sort((left, right) => {
+    const leftRequest = left.request_id || left.metadata?.request_id;
+    const rightRequest = right.request_id || right.metadata?.request_id;
+    if (typeof leftRequest === "string" && leftRequest === rightRequest && left.sender_type !== right.sender_type) {
+      return left.sender_type === "human" ? -1 : 1;
+    }
+    return left.created_at.localeCompare(right.created_at) || left.id.localeCompare(right.id);
+  });
 }
 
 export async function findCaseConversation(caseId: string): Promise<{ id: string; title: string | null; updated_at: string } | null> {
-  const { data, error } = await createClient().from("conversations").select("id,title,updated_at").eq("case_id", caseId).eq("conversation_type", "case").order("updated_at", { ascending: false }).limit(1).maybeSingle();
+  const client = createClient();
+  const { data: { user } } = await client.auth.getUser();
+  if (!user) return null;
+  const { data, error } = await client.from("conversations").select("id,title,updated_at").eq("case_id", caseId).eq("conversation_type", "case").eq("user_id", user.id).order("updated_at", { ascending: false }).limit(1).maybeSingle();
   if (error) throw error;
   return data as { id: string; title: string | null; updated_at: string } | null;
 }

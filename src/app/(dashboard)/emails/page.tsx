@@ -748,7 +748,7 @@ export default function EmailsPage() {
           className="border-transparent text-white shadow-sm hover:brightness-110 disabled:grayscale"
           onClick={() => analyzeBulk(Date.now())}
           disabled={analyzing}
-          style={{ background: "linear-gradient(90deg, #2f589a 0%, #6748b0 80%)", color: "#f8fafc" }}
+          style={{ background: "linear-gradient(90deg, #d9620e 0%, #a84a08 80%)", color: "#f8fafc" }}
         >
           {analyzing ? <Loader2 className="animate-spin" /> : <Sparkles />}
           {analyzing ? "Enviando…" : "Analizar correos"}
@@ -790,7 +790,7 @@ export default function EmailsPage() {
   <div className="space-y-7">
     <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div>
-        <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">Operations / Inbox</p>
+        <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">Centro de control / Correos</p>
         <h1 className="text-3xl font-semibold tracking-[-.04em]">Correos
           </h1>
            <p className="text-muted-foreground mt-1.5">Revisa, responde y convierte cada mensaje en una acción clara.</p>
@@ -809,7 +809,7 @@ export default function EmailsPage() {
           className="border-transparent text-white shadow-sm hover:brightness-110 disabled:grayscale"
           onClick={() => { setAnalyzeScope(mailboxScope); setAnalyzeOpen(true); }}
           disabled={analyzing}
-          style={{ background: "linear-gradient(90deg, #2f589a 0%, #6748b0 80%)", color: "#f8fafc" }}
+          style={{ background: "linear-gradient(90deg, #d9620e 0%, #a84a08 80%)", color: "#f8fafc" }}
         >
           <Sparkles />{analyzing ? "Analizando…" : "Analizar"}
         </Button>
@@ -912,7 +912,7 @@ export default function EmailsPage() {
                         className="ml-auto shrink-0 rounded-full px-2 py-0.5 text-[9px]"
                         style={
                           mailboxKindById.get(email.emailConnectionId) === "department"
-                            ? { background: "linear-gradient(90deg, #2f589a 0%, #6748b0 80%)", color: "#f8fafc", border: "1px solid #2caa9b" }
+                            ? { background: "linear-gradient(90deg, #d9620e 0%, #a84a08 80%)", color: "#f8fafc", border: "1px solid #a84a08" }
                             : { background: "linear-gradient(90deg, #ffffff 20%, #c6c6c6 60%)", color: "#3f3f46", border: "1px solid #bcbcbc" }
                         }
                       >
@@ -921,7 +921,7 @@ export default function EmailsPage() {
                     ) : (
                       <span
                         className="ml-auto shrink-0 rounded-full px-2 py-0.5 text-[9px]"
-                        style={{ background: "linear-gradient(90deg, #22c55e 0%, #facc15 80%)", color: "#171717" }}
+                        style={{ background: "linear-gradient(90deg, #3d3d3d 0%, #1f1f1f 80%)", color: "#f5f5f5" }}
                       >
                         Compartida
                       </span>
@@ -1040,7 +1040,7 @@ export default function EmailsPage() {
                         className="border-transparent text-white shadow-sm hover:brightness-110 disabled:grayscale"
                         onClick={() => analyzeSelected()}
                         disabled={analyzing}
-                        style={{ background: "linear-gradient(90deg, #2f589a 0%, #6748b0 80%)", color: "#f8fafc" }}
+                        style={{ background: "linear-gradient(90deg, #d9620e 0%, #a84a08 80%)", color: "#f8fafc" }}
                       >
                         <Sparkles />{analyzing ? "Analizando…" : "Analizar"}
                       </Button>

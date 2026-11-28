@@ -1,0 +1,120 @@
+import { createClient } from "@/lib/supabase/client";
+import { statusLabels } from "@/components/cases/status-badge";
+import { ACTION_LABELS, humanize } from "@/lib/action-labels";
+import type { CaseStatus } from "@/types/database";
+
+export type ContextTargetKind = "case" | "follow_up" | "approval" | "conversation" | "document";
+
+export type ContextTarget = {
+  kind: ContextTargetKind;
+  id: string;
+  title: string;
+  detail?: string;
+  caseId?: string | null;
+  href: string;
+};
+
+export type ContextTargetGroups = Record<ContextTargetKind, ContextTarget[]>;
+
+export const CONTEXT_TARGET_LABELS: Record<ContextTargetKind, string> = {
+  case: "Caso",
+  follow_up: "Seguimiento",
+  approval: "Aprobación",
+  conversation: "Chat",
+  document: "Documento",
+};
+
+function first<T>(value: T | T[] | null | undefined): T | null {
+  return Array.isArray(value) ? value[0] ?? null : value ?? null;
+}
+
+function shortDate(value: string | null | undefined) {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : new Date(parsed).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
+}
+
+export function contextTargetKey(target: Pick<ContextTarget, "kind" | "id">) {
+  return `${target.kind}:${target.id}`;
+}
+
+export async function loadContextTargets(currentConversationId: string | null): Promise<ContextTargetGroups> {
+  const client = createClient() as any;
+  const [casesResult, followUpsResult, approvalsResult, conversationsResult] = await Promise.all([
+    client.from("cases")
+      .select("id,case_number,title,status,priority,updated_at,contacts(name,company)")
+      .order("updated_at", { ascending: false })
+      .limit(8),
+    client.from("follow_ups")
+      .select("id,case_id,reason,scheduled_for,status,cases(case_number,title,contacts(company))")
+      .eq("status", "pending")
+      .order("scheduled_for", { ascending: true })
+      .limit(8),
+    client.from("approvals")
+      .select("id,case_id,comment,requested_at,decision,cases(case_number,title,contacts(company))")
+      .eq("status", "pending")
+      .order("requested_at", { ascending: true })
+      .limit(8),
+    client.from("conversations")
+      .select("id,title,conversation_type,case_id,updated_at")
+      .eq("is_show", true)
+      .in("conversation_type", ["case", "assistant"])
+      .order("updated_at", { ascending: false })
+      .limit(10),
+  ]);
+
+  const cases: ContextTarget[] = (casesResult.data || []).map((row: any) => {
+    const contact = first(row.contacts);
+    return {
+      kind: "case",
+      id: row.id,
+      title: row.case_number ? `Caso #${row.case_number} · ${row.title || "Sin título"}` : row.title || "Caso sin título",
+      detail: [contact?.company || contact?.name, row.status ? statusLabels[row.status as CaseStatus] || humanize(row.status) : null].filter(Boolean).join(" · ") || undefined,
+      caseId: row.id,
+      href: `/cases/${row.id}`,
+    };
+  });
+
+  const followUps: ContextTarget[] = (followUpsResult.data || []).map((row: any) => {
+    const relatedCase = first(row.cases);
+    const contact = first(relatedCase?.contacts);
+    const when = shortDate(row.scheduled_for);
+    return {
+      kind: "follow_up",
+      id: row.id,
+      title: row.reason || "Seguimiento pendiente",
+      detail: [relatedCase?.case_number ? `Caso #${relatedCase.case_number}` : relatedCase?.title, contact?.company || contact?.name, when ? `vence ${when}` : null].filter(Boolean).join(" · ") || undefined,
+      caseId: row.case_id || null,
+      href: "/follow-ups",
+    };
+  });
+
+  const approvals: ContextTarget[] = (approvalsResult.data || []).map((row: any) => {
+    const relatedCase = first(row.cases);
+    const contact = first(relatedCase?.contacts);
+    const decision = row.decision && typeof row.decision === "object" ? row.decision : {};
+    const actionType = typeof decision.action_type === "string" ? ACTION_LABELS[decision.action_type] || humanize(decision.action_type) : null;
+    return {
+      kind: "approval",
+      id: row.id,
+      title: decision.title || relatedCase?.title || "Aprobación pendiente",
+      detail: [actionType, relatedCase?.case_number ? `Caso #${relatedCase.case_number}` : null, contact?.company || contact?.name].filter(Boolean).join(" · ") || row.comment || undefined,
+      caseId: row.case_id || null,
+      href: "/approvals",
+    };
+  });
+
+  const conversations: ContextTarget[] = (conversationsResult.data || [])
+    .filter((row: any) => row.id !== currentConversationId)
+    .slice(0, 8)
+    .map((row: any) => ({
+      kind: "conversation",
+      id: row.id,
+      title: row.title || "Conversación sin título",
+      detail: [row.conversation_type === "case" ? "Chat de caso" : "Chat del asistente", shortDate(row.updated_at)].filter(Boolean).join(" · ") || undefined,
+      caseId: row.case_id || null,
+      href: row.conversation_type === "case" && row.case_id ? `/cases/${row.case_id}` : `/assistant/${row.id}`,
+    }));
+
+  return { case: cases, follow_up: followUps, approval: approvals, conversation: conversations, document: [] };
+}

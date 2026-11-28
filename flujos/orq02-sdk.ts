@@ -4,9 +4,13 @@
 import { workflow, node, trigger, newCredential } from '@n8n/workflow-sdk';
 
 const validateCode = `const body = $input.first().json.body || {};
-if (body.parent_workflow_code !== 'PE08') throw new Error('ORQ02_PARENT_MUST_BE_PE08');
+const parentCode = body.parent_workflow_code;
+if (!['PE08', 'PE13'].includes(parentCode)) throw new Error('ORQ02_PARENT_NOT_ALLOWED');
 if (body.source_channel && body.source_channel !== 'dashboard') throw new Error('ORQ02_DASHBOARD_ONLY');
 if (!body.organization_id || !body.conversation_id || !body.parent_workflow_execution_id || !body.request_id || !body.user_id) throw new Error('ORQ02_INVALID_ENVELOPE');
+const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+if (parentCode === 'PE13' && !uuidRe.test(String(body.case_id || ''))) throw new Error('ORQ02_CASE_REQUIRED');
+const caseActions = new Set(['analyze_case', 'delegate_case', 'schedule_follow_up', 'resolve_case', 'close_case', 'link_emails_to_case', 'create_email_draft', 'send_email', 'analyze_documents', 'create_document', 'schedule_meeting', 'update_meeting', 'cancel_meeting']);
 const plan = body.plan && typeof body.plan === 'object' ? body.plan : {};
 const tasks = Array.isArray(plan.tasks) ? plan.tasks : [];
 if (!tasks.length || tasks.length > 10) throw new Error('ORQ02_PLAN_TASK_LIMIT');
@@ -18,6 +22,11 @@ for (let index = 0; index < tasks.length; index += 1) {
   const inputData = task.input_data && typeof task.input_data === 'object' ? task.input_data : {};
   if ('workflow_code' in inputData) throw new Error('ORQ02_WORKFLOW_CODE_NOT_ALLOWED_' + (index + 1));
   if ('confirmed' in inputData || 'explicit_order' in inputData || 'confirmation_challenge' in inputData) throw new Error('ORQ02_AUTHORITY_FLAGS_NOT_ALLOWED_' + (index + 1));
+  if (parentCode === 'PE13') {
+    if (!caseActions.has(task.action_type)) throw new Error('ORQ02_CASE_ACTION_NOT_ALLOWED_' + (index + 1));
+    if (inputData.case_id && inputData.case_id !== body.case_id) throw new Error('ORQ02_CASE_SCOPE_MISMATCH_' + (index + 1));
+    task.input_data = { ...inputData, case_id: body.case_id };
+  }
 }
 const normalizedTasks = tasks.map((task, index) => ({
   task_id: typeof task.task_id === 'string' && task.task_id ? task.task_id : 't' + (index + 1),

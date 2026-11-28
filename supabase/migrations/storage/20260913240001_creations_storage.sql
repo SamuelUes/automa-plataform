@@ -24,7 +24,7 @@ set
     file_size_limit = excluded.file_size_limit,
     allowed_mime_types = excluded.allowed_mime_types;
 
-alter table storage.objects enable row level security;
+-- Supabase manages storage.objects and enables RLS on it by default.
 
 drop policy if exists creations_storage_select on storage.objects;
 create policy creations_storage_select
@@ -67,4 +67,3 @@ using (
     and (storage.foldername(name))[1] = public.current_user_organization_id()::text
     and public.is_org_admin()
 );
-

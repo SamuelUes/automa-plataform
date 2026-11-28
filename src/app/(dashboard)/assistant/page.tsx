@@ -1,26 +1,78 @@
 "use client";
 
-import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { createAction } from "@/lib/actions";
-import { getAssistantDraft, getAssistantForm, getAssistantForms, getCreationRefs, getMessageText, getTaskResults, loadCachedConversationMessages, loadConversationCreations, loadConversationMessages, saveCachedConversationMessages, type ConversationMessage, type CreationRecord } from "@/lib/conversations";
+import { getAssistantDraft, getAssistantForm, getAssistantForms, getContextRefs, getCreationRefs, getMessageText, getTaskResults, loadCachedConversationMessages, loadConversationCreations, loadConversationMessages, saveCachedConversationMessages, type ConversationMessage, type CreationRecord } from "@/lib/conversations";
 import { useRealtimeTable } from "@/lib/supabase/realtime";
-import { type AssistantAttachment, type AssistantMessage } from "@/lib/assistant-demo-data";
+import { type AssistantAttachment, type AssistantContextRef, type AssistantMessage } from "@/lib/assistant-demo-data";
 import { MarkdownMessage } from "@/components/format-message";
 import { CreationCard } from "@/components/assistant/creation-card";
+import { ContextPickerPanel, ContextRefCard, ContextRefChip } from "@/components/assistant/context-picker";
+import { contextTargetKey, type ContextTargetKind } from "@/lib/context-targets";
 import { SelectionForm } from "@/components/assistant/selection-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Bot, Check, CheckCircle2, CircleAlert, CircleDashed, Clock3, Command, Expand, FileCheck2, FileText, Loader2, MessageSquare, Minimize2, Paperclip, PanelRight, Plus, Send, ShieldCheck, Sparkles, Trash2, UserRound, X } from "lucide-react";
+import { AtSign, Bot, Check, CheckCircle2, ChevronDown, CircleAlert, CircleDashed, Clock3, Command, Expand, Loader2, MessageSquare, Minimize2, Moon, Paperclip, Plus, Send, ShieldCheck, Sparkles, Sun, UserRound, X } from "lucide-react";
 import { useCurrentUser } from "@/components/providers/current-user-context";
+import { useAssistantNav } from "@/components/providers/assistant-nav-context";
+import { useMobileNavigation } from "@/components/layout/app-shell";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { MobileBriefing } from "@/components/assistant/mobile-briefing";
+import { motion, useReducedMotion } from "framer-motion";
+import { useTheme } from "next-themes";
+import { Camera, Mic, Square } from "lucide-react";
 
-const welcomeMessages: AssistantMessage[] = [{ id: "welcome", role: "assistant", content: "Hola!, Soy Pulso 👋.\n\nPuedo ayudarte a consultar la operación y preparar acciones. Las acciones sensibles siempre requieren tu confirmación.", createdAt: "ahora" }];
-const quickCommands = ["¿Qué requiere mi atención?", "Muéstrame los seguimientos vencidos", "Resume los casos urgentes"];
+type SpeechRecognitionInstance = {
+  lang: string;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+};
+type SpeechRecognitionWindow = Window & { SpeechRecognition?: new () => SpeechRecognitionInstance; webkitSpeechRecognition?: new () => SpeechRecognitionInstance };
 
-type ConversationSummary = { id: string; title: string | null; updated_at: string };
+function useIsDesktop() {
+  const [desktop, setDesktop] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const update = () => setDesktop(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+  return desktop;
+}
+
+function buildWelcomeMessages(firstName: string | null): AssistantMessage[] {
+  return [{ id: "welcome", role: "assistant", content: `¡Hola${firstName ? `, ${firstName}` : ""}! Soy Pulso, tu asistente ejecutivo 👋.\n\nPuedo ayudarte a consultar la operación y preparar acciones. Las acciones sensibles siempre requieren tu confirmación.`, createdAt: "ahora" }];
+}
+
+const draftStatusLabels: Record<string, string> = { draft: "Borrador", pending_review: "Pendiente de revisión", approved: "Aprobado", rejected: "Rechazado", sent: "Enviado", discarded: "Descartado" };
+const quickCommands = [
+  { label: "¿Qué requiere mi atención?", command: "¿Qué requiere mi atención?", icon: true },
+  { label: "Seguimientos vencidos", command: "Muéstrame los seguimientos vencidos" },
+  { label: "Casos urgentes", command: "Resume los casos urgentes" },
+  { label: "Reporte semanal", command: "Prepara un reporte de la semana" },
+  { label: "Correos sin leer", command: "¿Qué correos llegaron sin leer?" },
+];
+
+function timelineDayLabel(timestamp: number) {
+  if (!timestamp) return "Hoy";
+  const date = new Date(timestamp);
+  const now = new Date();
+  const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diff = Math.round((dayStart(now) - dayStart(date)) / 86400000);
+  if (diff <= 0) return "Hoy";
+  if (diff === 1) return "Ayer";
+  return date.toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" });
+}
+
+const ATTACHABLE_REF_TYPES = new Set(["case", "follow_up", "approval", "conversation", "chat", "document", "document_analysis"]);
+
 type ProgressState = { status: string; label: string } | null;
 type PlanState = { id: string; created_at: string; status: string; intent_kind: string; current_step: string | null; tasks: Array<{ task_id: string; workflow_code: string; action_type?: string; status: string }> };
 type ChatTimelineItem = { type: "message"; timestamp: number; message: AssistantMessage } | { type: "plan"; timestamp: number; plan: PlanState };
@@ -60,7 +112,8 @@ function ExecutionPlanCard({ plan }: { plan: PlanState }) {
   const completedTasks = plan.tasks.filter((task) => ["completed", "success"].includes(task.status)).length;
   const PlanIcon = planMeta.Icon;
   return (
-    <div className="mx-auto mb-4 w-full max-w-[650px] overflow-hidden rounded-2xl border border-border/80 bg-card shadow-sm" aria-label="Plan de ejecución">
+    <details open={plan.status !== "completed"} className="group mx-auto mb-4 w-full max-w-[650px] overflow-hidden rounded-2xl border border-border/80 bg-card shadow-sm" aria-label="Plan de ejecución">
+      <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
       <div className="border-b border-border/70 bg-muted/20 px-4 py-3 sm:px-5">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
@@ -76,16 +129,19 @@ function ExecutionPlanCard({ plan }: { plan: PlanState }) {
             <PlanIcon className={`h-3.5 w-3.5 ${plan.status === "running" ? "animate-spin" : ""}`} />
             {planMeta.label}
           </div>
+          <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
         </div>
         <div className="mt-3 h-1 overflow-hidden rounded-full bg-border/60"><div className={`h-full rounded-full transition-[width] duration-300 ${plan.status === "failed" ? "bg-red-500" : plan.status === "completed" ? "bg-emerald-500" : "bg-primary"}`} style={{ width: `${Math.round((completedTasks / plan.tasks.length) * 100)}%` }} /></div>
       </div>
+      </summary>
       <div className="divide-y divide-border/60 px-4 sm:px-5">
         {plan.tasks.map((task, index) => {
           const taskMeta = taskStatusMeta(task.status);
           const TaskIcon = taskMeta.Icon;
           return <div key={task.task_id} className="flex items-center gap-3 py-3">
             <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted/20 ${taskMeta.tone}`}><TaskIcon className={`h-3.5 w-3.5 ${task.status === "running" ? "animate-spin" : ""}`} /></div>
-            <div className="min-w-0 flex-1"><div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
               <span className="truncate text-xs font-medium text-foreground">{taskLabel({ task_id: task.action_type || task.task_id, workflow_code: task.workflow_code })}</span>
               <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[9px] font-medium tracking-wide text-muted-foreground">{task.workflow_code}</span>
             </div>
@@ -94,15 +150,17 @@ function ExecutionPlanCard({ plan }: { plan: PlanState }) {
           </div>;
         })}
       </div>
-    </div>
+    </details>
   );
 }
 
-function analysisPreviewRecord(messageId: string, taskId: string, conversationId: string | null, analysis: string): CreationRecord {
+type AssistantTaskResult = NonNullable<AssistantMessage["taskResults"]>[number];
+
+function taskAnalysisPreviewRecord(messageId: string, task: AssistantTaskResult, conversationId: string | null): CreationRecord {
   const now = new Date().toISOString();
-  const title = "Análisis del documento";
+  const title = task.label || "Análisis del documento";
   return {
-    id: `analysis-preview-${crypto.randomUUID()}`,
+    id: `analysis-preview-${messageId}-${task.taskId}`,
     organization_id: "",
     case_id: null,
     conversation_id: conversationId,
@@ -111,15 +169,42 @@ function analysisPreviewRecord(messageId: string, taskId: string, conversationId
     status: "completed",
     title,
     prompt: null,
-    output_json: { kind: "markdown", markdown: analysis, title, suggested_filename: "analisis-del-documento" },
+    output_json: { kind: "markdown", markdown: task.analysis || "", title, suggested_filename: "analisis-del-documento" },
     storage_path: null,
     mime_type: "text/markdown",
     byte_size: null,
-    metadata: { temporary_preview: true, task_id: taskId },
+    metadata: { temporary_preview: true, task_id: task.taskId },
     created_at: now,
     updated_at: now,
     completed_at: now,
   };
+}
+
+/** Compact status row for tasks that did not produce a creation card. */
+function TaskResultRow({ task }: { task: AssistantTaskResult }) {
+  const meta = taskStatusMeta(task.status);
+  const Icon = meta.Icon;
+  const done = task.status === "completed" || task.status === "success";
+  const failed = task.status === "failed";
+  const running = task.status === "running";
+  const label = task.label || taskLabel({ task_id: task.actionType || task.taskId, workflow_code: task.actionType || "" });
+  return (
+    <div className={`flex w-full min-w-0 items-center gap-2.5 rounded-[15px] border px-[11px] py-2.5 text-left ${failed ? "border-destructive/30 bg-card" : "border-border/60 bg-card"}`}>
+      <span className={`flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[11px] ${failed ? "bg-destructive/10 text-destructive" : done ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}>
+        <Icon className={`h-[17px] w-[17px] ${running ? "animate-spin" : ""}`} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[12.5px] font-bold">{label}</span>
+        {task.error ? <span className="block text-[10.5px] text-destructive">{task.error}</span>
+          : task.summary ? <span className="block text-[10.5px] text-muted-foreground">{task.summary}</span>
+          : <span className="block text-[10.5px] text-muted-foreground">{meta.label}</span>}
+      </span>
+      {done ? <span className="shrink-0 rounded-full bg-success/10 px-2 py-0.5 text-[10px] font-bold text-success">{meta.label}</span>
+        : failed ? <span className="shrink-0 rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-bold text-destructive">{meta.label}</span>
+        : running ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+        : <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold text-muted-foreground">{meta.label}</span>}
+    </div>
+  );
 }
 
 function noticeIsError(message: string) {
@@ -150,6 +235,7 @@ function toAssistantMessage(message: ConversationMessage): AssistantMessage {
     forms: getAssistantForms(message),
     taskResults: getTaskResults(message),
     creationRefs: getCreationRefs(message),
+    contextRefs: getContextRefs(message),
     draft: getAssistantDraft(message),
     attachments: Array.isArray(message.metadata?.document_attachments)
       ? message.metadata.document_attachments.filter((attachment): attachment is AssistantAttachment => Boolean(attachment && typeof attachment === "object" && typeof (attachment as { id?: unknown }).id === "string" && typeof (attachment as { name?: unknown }).name === "string"))
@@ -159,47 +245,159 @@ function toAssistantMessage(message: ConversationMessage): AssistantMessage {
 
 export default function AssistantPage() {
   const currentUser = useCurrentUser();
+  const openMobileNavigation = useMobileNavigation();
+  const firstName = currentUser?.fullName?.trim().split(/\s+/)[0] || null;
   const pathname = usePathname();
   const router = useRouter();
   const routeConversationId = pathname.match(/^\/assistant\/([^/]+)$/)?.[1] || null;
-  const [messages, setMessages] = useState<AssistantMessage[]>(welcomeMessages);
+  const [messages, setMessages] = useState<AssistantMessage[]>(() => buildWelcomeMessages(firstName));
   const [creations, setCreations] = useState<CreationRecord[]>([]);
-  const [analysisPreview, setAnalysisPreview] = useState<CreationRecord | null>(null);
+  const [linkedCreationId, setLinkedCreationId] = useState<string | null>(null);
+  const [refPreview, setRefPreview] = useState<CreationRecord | null>(null);
+  const {
+    conversations: recentConversations,
+    refreshConversations: loadRecentConversations,
+    newConversationSignal,
+    composerFocusSignal,
+    contextTargets,
+    addContextTarget,
+    removeContextTarget,
+    clearContextTargets,
+    contextGroups,
+    contextLoading,
+    loadTargets,
+    notice,
+    setNotice,
+  } = useAssistantNav();
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<File[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
-  const [recentConversations, setRecentConversations] = useState<ConversationSummary[]>([]);
   const [sending, setSending] = useState(false);
   const [progress, setProgress] = useState<ProgressState>(null);
   const [plans, setPlans] = useState<PlanState[]>([]);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [resolvedActions, setResolvedActions] = useState<Map<string, "confirmed" | "rejected">>(new Map());
   const [submittedForms, setSubmittedForms] = useState<Set<string>>(() => new Set());
   const [conversationUpdating, setConversationUpdating] = useState<"resume" | "close" | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [conversationStatus, setConversationStatus] = useState<"active" | "paused" | "closed">("active");
-  const [conversationsOpen, setConversationsOpen] = useState(false);
   const [chatExpanded, setChatExpanded] = useState(false);
+  const [contextPickerOpen, setContextPickerOpen] = useState(false);
+  const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
+  const [speechSupported, setSpeechSupported] = useState(false);
+  const [listening, setListening] = useState(false);
+  const speechRef = useRef<SpeechRecognitionInstance | null>(null);
+  const reducedMotion = useReducedMotion();
+  const isDesktop = useIsDesktop();
+  const [briefingPending, setBriefingPending] = useState<number | null>(null);
   const pendingMessagesRef = useRef(new Map<string, AssistantMessage>());
   const inFlightRequestsRef = useRef(0);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+  const { theme, setTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+    const browser = window as SpeechRecognitionWindow;
+    setSpeechSupported(Boolean(browser.SpeechRecognition || browser.webkitSpeechRecognition));
+    return () => { speechRef.current?.stop(); };
+  }, []);
+  function toggleDictation() {
+    if (listening) { speechRef.current?.stop(); return; }
+    const browser = window as SpeechRecognitionWindow;
+    const Recognition = browser.SpeechRecognition || browser.webkitSpeechRecognition;
+    if (!Recognition) return;
+    const recognition = new Recognition();
+    recognition.lang = "es";
+    recognition.onresult = (event) => {
+      const text = event.results[0]?.[0]?.transcript;
+      if (text) setInput((current) => [current.trim(), text].filter(Boolean).join(" "));
+    };
+    recognition.onerror = () => setNotice("No se pudo usar el micrófono. Revisa los permisos del navegador.");
+    recognition.onend = () => { setListening(false); speechRef.current = null; };
+    speechRef.current = recognition;
+    try { recognition.start(); setListening(true); }
+    catch { speechRef.current = null; setNotice("No se pudo iniciar el dictado."); }
+  }
+  useEffect(() => { void loadTargets(conversationId); }, [loadTargets, conversationId]);
+  useEffect(() => {
+    if (!contextPickerOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setContextPickerOpen(false); };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [contextPickerOpen]);
+  function attachContextRef(ref: AssistantContextRef) {
+    const kind = ref.type === "chat" ? "conversation" : ref.type === "document_analysis" ? "document" : ref.type;
+    if (!ATTACHABLE_REF_TYPES.has(kind)) {
+      setNotice("Esa referencia todavía no se puede adjuntar como contexto.");
+      return;
+    }
+    addContextTarget({
+      kind: kind as ContextTargetKind,
+      id: ref.id,
+      title: ref.label || ref.type,
+      detail: ref.detail,
+      caseId: ref.case_id || (ref.type === "case" ? ref.id : null),
+      href: ref.href || "",
+    });
+    setContextPickerOpen(false);
+    textareaRef.current?.focus();
+  }
+  async function openContextRef(ref: AssistantContextRef) {
+    if (ref.type === "document" || ref.type === "document_analysis") {
+      const existing = creations.find((item) => item.id === ref.id);
+      if (existing) { setLinkedCreationId(existing.id); return; }
+      const client = createClient() as any;
+      const { data: creationRow } = await client.from("creations").select("*").eq("id", ref.id).maybeSingle();
+      if (creationRow) { setRefPreview(creationRow as CreationRecord); return; }
+      const { data: analysis } = await client.from("document_analyses")
+        .select("id,original_name,mime_type,storage_path,processing_status,analysis_result,conversation_id,case_id,created_at,completed_at")
+        .eq("id", ref.id).maybeSingle();
+      if (analysis) {
+        const now = new Date().toISOString();
+        const title = analysis.original_name || ref.label || "Análisis del documento";
+        const result = analysis.analysis_result as unknown;
+        const record = result && typeof result === "object" ? result as Record<string, unknown> : null;
+        const markdown = typeof result === "string" && result.trim() ? result
+          : typeof record?.analysis === "string" ? record.analysis
+          : typeof record?.response === "string" ? record.response
+          : result ? "```json\n" + JSON.stringify(result, null, 2) + "\n```"
+          : "El análisis todavía no tiene contenido disponible.";
+        setRefPreview({
+          id: `analysis-preview-${analysis.id}`,
+          organization_id: "",
+          case_id: analysis.case_id || null,
+          conversation_id: analysis.conversation_id || conversationId,
+          source_message_id: null,
+          creation_type: "document",
+          status: "completed",
+          title,
+          prompt: null,
+          output_json: { kind: "markdown", markdown, title, suggested_filename: title },
+          storage_path: analysis.storage_path || null,
+          mime_type: analysis.mime_type || "text/markdown",
+          byte_size: null,
+          metadata: { temporary_preview: true },
+          created_at: analysis.created_at || now,
+          updated_at: analysis.completed_at || analysis.created_at || now,
+          completed_at: analysis.completed_at || now,
+        });
+        return;
+      }
+    }
+    if (ref.href) { router.push(ref.href); return; }
+    setNotice("No puedo abrir esta referencia desde aquí.");
+  }
+  useEffect(() => {
+    if (messages.length === 1 && messages[0].id === "welcome") return;
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [messages]);
   useEffect(() => {
     if (conversationId && messages.length) void saveCachedConversationMessages(conversationId, messages);
   }, [conversationId, messages]);
   useEffect(() => {
-    if (!conversationsOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setConversationsOpen(false);
-    };
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [conversationsOpen]);
+    if (!composerFocusSignal) return;
+    textareaRef.current?.focus();
+  }, [composerFocusSignal]);
   function beginAssistantRequest() {
     inFlightRequestsRef.current += 1;
     setSending(true);
@@ -265,7 +463,7 @@ export default function AssistantPage() {
       setNotice("No se pudo actualizar la conversación.");
       return null;
     }
-  }, [conversationId]);
+  }, [conversationId, setNotice]);
   useRealtimeTable("messages", () => { void refreshMessages(); }, conversationId ? { column: "conversation_id", value: conversationId } : undefined);
   useRealtimeTable("assistant_request_progress", () => { void refreshMessages(); }, conversationId ? { column: "conversation_id", value: conversationId } : undefined);
   useRealtimeTable("creations", () => { void refreshMessages(); }, conversationId ? { column: "conversation_id", value: conversationId } : undefined);
@@ -274,45 +472,51 @@ export default function AssistantPage() {
   useEffect(() => {
     if (conversationId) void refreshMessages(conversationId);
   }, [conversationId, refreshMessages]);
-  const loadConversation = useCallback(async (id: string) => {
+  const loadConversation = useCallback(async (id: string, requestedCreationId: string | null = null) => {
+    const client = createClient() as any;
+    const { data: { user } } = await client.auth.getUser();
+    if (!user) throw new Error("Sesión no disponible.");
+    const { data: conversation, error: conversationError } = await client.from("conversations")
+      .select("status,is_show")
+      .eq("id", id)
+      .eq("user_id", user.id)
+      .eq("conversation_type", "assistant")
+      .eq("is_show", true)
+      .maybeSingle();
+    if (conversationError) throw conversationError;
+    if (!conversation) throw new Error("Conversación no disponible.");
     const cached = await loadCachedConversationMessages(id);
     if (cached?.length) setMessages(cached);
     const [stored, storedCreations] = await Promise.all([loadConversationMessages(id), loadConversationCreations(id)]);
     setCreations(storedCreations);
+    setLinkedCreationId(requestedCreationId && storedCreations.some((creation) => creation.id === requestedCreationId) ? requestedCreationId : null);
     setConversationId(id);
-    setConversationsOpen(false);
-    const { data: conversation } = await (createClient() as any).from("conversations").select("status,is_show").eq("id", id).eq("is_show", true).maybeSingle();
-    if (!conversation) throw new Error("Conversación no disponible.");
-    setConversationStatus(conversation?.status === "paused"
-      || conversation?.status === "closed" ? conversation.status : "active");
+    setConversationStatus(conversation.status === "paused" || conversation.status === "closed" ? conversation.status : "active");
     pendingMessagesRef.current.clear();
     const storedMessages = orderAssistantMessages(stored).map(toAssistantMessage);
     setMessages(storedMessages);
     await saveCachedConversationMessages(id, storedMessages);
-  }, []);
-  const loadRecentConversations = useCallback(async () => {
-    const { data, error } = await createClient().from("conversations").select("id,title,updated_at").eq("conversation_type", "assistant").eq("is_show", true).order("updated_at", { ascending: false }).limit(12);
-    if (error) throw error;
-    setRecentConversations((data || []) as ConversationSummary[]);
   }, []);
   useEffect(() => {
     (async () => {
       try {
         await loadRecentConversations();
         if (routeConversationId) {
-          await loadConversation(routeConversationId);
+          const requestedCreationId = new URLSearchParams(window.location.search).get("creation");
+          await loadConversation(routeConversationId, requestedCreationId);
           return;
         }
         pendingMessagesRef.current.clear();
         setConversationId(null);
-        setMessages(welcomeMessages);
+        setLinkedCreationId(null);
+        setMessages(buildWelcomeMessages(firstName));
         setCreations([]);
         setProgress(null);
         setPlans([]);
         setConversationStatus("active");
       } catch { setNotice("No se pudieron cargar tus conversaciones."); }
     })();
-  }, [loadConversation, loadRecentConversations, routeConversationId]);
+  }, [loadConversation, loadRecentConversations, routeConversationId, firstName, setNotice]);
   async function waitForAssistantResponse(id: string, requestId: string) {
     for (let attempt = 0; attempt < 12; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -448,17 +652,23 @@ export default function AssistantPage() {
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) { event.preventDefault();
     const content = input.trim();
-    if (!content && !attachments.length) return;
+    if (!content && !attachments.length && !contextTargets.length) return;
     setInput("");
     const filesToUpload = attachments;
     setAttachments([]);
+    const attachedTargets = contextTargets;
+    clearContextTargets();
+    setContextPickerOpen(false);
     setNotice(null);
+    const contextRefsPayload = attachedTargets.map((target) => ({ type: target.kind, id: target.id, label: target.title.slice(0, 240) }));
+    const attachedCaseId = attachedTargets.filter((target) => target.kind !== "conversation").map((target) => target.caseId).find(Boolean) || null;
     const optimisticMessage = { id: crypto.randomUUID(),
       role: "user" as const,
-      content: `${content || "Analiza estos archivos"}${filesToUpload.length ? "" : ""}`,
+      content: `${content || (attachedTargets.length ? "Hablemos de esto" : "Analiza estos archivos")}${filesToUpload.length ? "" : ""}`,
       // content: `${content || "Analiza estos archivos"}${filesToUpload.length ? `\n\nArchivos: ${filesToUpload.map((file) => file.name).join(", ")}` : ""}`,
       createdAt: "ahora",
       createdAtIso: new Date().toISOString(),
+      contextRefs: attachedTargets.map((target) => ({ type: target.kind, id: target.id, label: target.title, detail: target.detail, href: target.href, case_id: target.caseId })),
       attachments: filesToUpload.map((file, index) => ({ id: `pending-${index}`, name: file.name, size: file.size, mimeType: file.type }))
     };
     pendingMessagesRef.current.set(optimisticMessage.id, optimisticMessage);
@@ -469,7 +679,7 @@ export default function AssistantPage() {
       const analysisFiles = filesToUpload.flatMap((file, index) => analysisIds[index]
         ? [{ id: analysisIds[index], name: file.name, size: file.size, mime_type: file.type || undefined }]
         : []);
-      const { data, error } = await createClient().functions.invoke("assistant", { body: { content: content || "Analiza estos archivos", conversation_id: conversationId, analysis_ids: analysisIds, analysis_files: analysisFiles } });
+      const { data, error } = await createClient().functions.invoke("assistant", { body: { content: content || (attachedTargets.length ? "Hablemos de esto" : "Analiza estos archivos"), conversation_id: conversationId, case_id: attachedCaseId, context_refs: contextRefsPayload, analysis_ids: analysisIds, analysis_files: analysisFiles } });
       if (data?.conversation_id && analysisIds.length) await (createClient() as any).from("document_analyses").update({ conversation_id: data.conversation_id, request_id: data.request_id || null }).in("id", analysisIds);
       if (error) throw error;
       if (data?.conversation_id) {
@@ -507,7 +717,7 @@ export default function AssistantPage() {
       setMessages((current) => [...current.filter((message) => message.id !== optimisticMessage.id), {
         id: crypto.randomUUID(),
         role: "assistant",
-        content: "Error en el flujo o la solicitud. No pude conectar con el Command Center. Inténtalo de nuevo en unos segundos.",
+        content: "Error en el flujo o la solicitud. No pude conectar con el centro de control. Inténtalo de nuevo en unos segundos.",
         createdAt: "ahora",
         createdAtIso: new Date().toISOString()
       }]);
@@ -534,6 +744,7 @@ export default function AssistantPage() {
       };
       await createAction((actionTypeMap[message.action.intent] || message.action.intent) as any,
         { case_id: message.action.caseId, conversation_id: conversationId, input_data: { source: "assistant_confirmation" } });
+      setResolvedActions((current) => new Map(current).set(message.id, "confirmed"));
       setNotice("Confirmación registrada. La acción quedó enviada al flujo de aprobación.");
     } catch {
       setNotice("No se pudo crear la acción. No se realizó ningún cambio.");
@@ -549,32 +760,14 @@ export default function AssistantPage() {
         idempotency_key: `creation-retry:${creation.id}:${Date.now()}`,
         input_data: {
           creation_type: creation.creation_type,
-          title: creation.title || "Artifact",
-          instructions: creation.prompt || "Regenera el artifact con el mismo contenido y contexto.",
+          title: creation.title || "Documento",
+          instructions: creation.prompt || "Regenera el documento con el mismo contenido y contexto.",
           context_snapshot: creation.output_json,
         },
       });
       setNotice("La solicitud se reintentó.");
       await refreshMessages();
     } catch { setNotice("No se pudo reintentar la creación."); }
-  }
-
-  async function hideConversation(id: string) {
-    const { data, error } = await (createClient() as any).from("conversations").update({ is_show: false }).eq("id", id).eq("is_show", true).select("id,is_show").maybeSingle();
-    if (error || !data || data.is_show !== false) {
-      setNotice("No se pudo borrar la conversación. Verifica que la migración esté aplicada.");
-      return;
-    }
-    setRecentConversations((current) => current.filter((conversation) => conversation.id !== id));
-    if (conversationId === id) {
-      router.push("/assistant");
-      pendingMessagesRef.current.clear();
-      setConversationId(null);
-      setPlans([]);
-      setMessages(welcomeMessages);
-      setConversationStatus("active");
-    }
-    setNotice("Conversación borrada.");
   }
 
   async function cancelCreation(creation: CreationRecord) {
@@ -589,104 +782,155 @@ export default function AssistantPage() {
     } catch { setNotice("No se pudo cancelar la solicitud."); }
   }
 
+  const resetConversationState = useCallback(() => {
+    pendingMessagesRef.current.clear();
+    setMessages(buildWelcomeMessages(firstName));
+    setConversationId(null);
+    setLinkedCreationId(null);
+    setCreations([]);
+    setPlans([]);
+    setConversationStatus("active");
+    setNotice(null);
+  }, [firstName, setNotice]);
+
+  const startNewConversation = useCallback(() => {
+    router.push("/assistant");
+    resetConversationState();
+  }, [router, resetConversationState]);
+
+  useEffect(() => {
+    if (newConversationSignal) resetConversationState();
+  }, [newConversationSignal, resetConversationState]);
+  const activeConversationTitle = recentConversations.find((conversation) => conversation.id === conversationId)?.title || null;
+
+  const handleBriefingPending = useCallback((count: number) => setBriefingPending(count), []);
   const timelineItems: ChatTimelineItem[] = [
     ...messages.map((message): ChatTimelineItem => ({ type: "message", timestamp: Date.parse(message.createdAtIso || "") || 0, message })),
     ...plans.filter((plan) => plan.tasks.length > 0).map((plan): ChatTimelineItem => ({ type: "plan", timestamp: Date.parse(plan.created_at) || 0, plan })),
   ].sort((left, right) => left.timestamp - right.timestamp
     || (left.type === "message" && left.message.role === "user" ? -1 : left.type === "plan" ? 0 : 1)
       - (right.type === "message" && right.message.role === "user" ? -1 : right.type === "plan" ? 0 : 1));
+  const linkedCreation = creations.find((creation) => creation.id === linkedCreationId);
+  const linkedCreationInTimeline = messages.some((message) =>
+    message.creationRefs?.some((ref) => ref.creation_id === linkedCreationId)
+    || message.taskResults?.some((task) => task.creationId === linkedCreationId));
 
   return (
-  <div className="h-[calc(100vh-9.5rem)] min-h-155 flex flex-col">
-    <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between mb-6">
-      <div>
-        <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">
-          Command Center / AI
-        </p>
-        <h1 className="text-3xl font-semibold tracking-[-.04em]">
-          Chat AI
-        </h1>
-        <p className="text-muted-foreground mt-1.5">
-          Tu contexto operativo, disponible para conversar y actuar.
-        </p>
-      </div>
-      <Button variant="outline" onClick={() => { router.push("/assistant"); pendingMessagesRef.current.clear(); setMessages(welcomeMessages); setConversationId(null); setPlans([]); setConversationStatus("active"); setNotice(null); setConversationsOpen(false); }}>
-        <Plus />Nueva conversación
-      </Button>
-    </div>
-    <Card className={`relative flex-1 min-h-0 overflow-visible grid grid-rows-[minmax(0,1fr)] md:grid-cols-[1fr_240px] lg:grid-cols-[1fr_280px] ${chatExpanded ? "fixed inset-3 z-[60] h-[calc(100vh-1.5rem)] w-[calc(100vw-1.5rem)] shadow-2xl" : ""}`}>
+  <div className="flex h-full min-h-0 flex-col overflow-hidden">
+    <Card className={`relative grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden rounded-none border-0 shadow-none ${chatExpanded ? "fixed inset-3 z-[60] h-[calc(100vh-1.5rem)] w-[calc(100vw-1.5rem)] shadow-2xl" : ""}`}>
       <div className="flex min-h-0 min-w-0 flex-col">
-        <div className="h-14 px-4 sm:px-5 border-b flex items-center gap-3">
-          <Button type="button" variant="ghost" size="icon" className="order-last shrink-0 md:hidden" aria-label="Abrir conversaciones" style={{ position: 'absolute', right: '1rem' }} onClick={() => setConversationsOpen(true)}>
-            <PanelRight />
-          </Button>
-          <div className="h-7 w-7 rounded-md bg-primary text-primary-foreground flex items-center justify-center">
-            <Command className="h-3.5 w-3.5" />
-          </div>
-          <div>
-            <p className="text-xs font-semibold">
-              Asistente ejecutivo
-            </p>
-            <p className="text-[10px] text-success flex items-center gap-1">
-              <span className="h-1.5 w-1.5 rounded-full bg-success" />
-              Contexto conectado
-            </p>
-          </div>
-          <Badge variant="secondary" className="ml-auto hidden sm:flex">
+        <div className="flex h-16 shrink-0 items-center gap-2 border-b px-3 sm:px-5 lg:h-[72px] lg:gap-[11px] lg:bg-card lg:px-8">
+          <button type="button" onClick={openMobileNavigation} className="flex min-w-0 flex-1 items-center gap-2 rounded-xl p-1 text-left hover:bg-muted lg:pointer-events-none lg:flex-none" aria-label="Abrir navegación de la plataforma">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground lg:h-[38px] lg:w-[38px]">
+              <Bot className="h-4 w-4 shrink-0 text-white" />
+            </span>
+            <span className="min-w-0">
+              <span className="flex items-center gap-1 text-sm font-bold">Pulso <ChevronDown className="h-3.5 w-3.5 lg:hidden" /></span>
+              <span className="flex items-center gap-1.5 whitespace-nowrap text-[11px] text-success lg:text-muted-foreground">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" />Conectado
+                {/* <span className="hidden lg:inline">· Asistente ejecutivo</span> */}
+                {briefingPending ? <span className="rounded-full bg-warning/15 px-2 py-0.5 text-[10px] font-semibold text-warning">{briefingPending} pendiente{briefingPending === 1 ? "" : "s"}</span> : null}
+              </span>
+            </span>
+          </button>
+          <span className="mx-2 hidden h-7 w-px shrink-0 bg-border lg:block" aria-hidden="true" />
+          <span className="hidden min-w-0 shrink lg:block">
+            <span className="block truncate text-xs font-semibold">{activeConversationTitle || "Pulso está listo"}</span>
+            <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">{conversationId ? "Conversación en curso" : "Inicia una conversación cuando quieras"}</span>
+          </span>
+          <span className="hidden min-w-4 flex-1 lg:block" aria-hidden="true" />
+          <Button type="button" variant="ghost" size="icon" className="lg:hidden" aria-label="Nueva conversación" onClick={startNewConversation}><Plus /></Button>
+          {/* <Button type="button" variant="ghost" size="icon" className="shrink-0 lg:hidden" aria-label="Abrir conversaciones" onClick={openMobileNavigation}>
+            <MessagesSquare />
+          </Button> */}
+          <Badge variant="secondary" className="ml-auto hidden sm:flex lg:ml-0">
             <ShieldCheck className="h-3 w-3 mr-1" />
-            Human-in-the-loop
+            Confirmación humana
           </Badge>
-          <Button type="button" variant="ghost" size="icon" className="inline-flex" aria-label={chatExpanded ? "Restaurar tamaño del chat" : "Expandir chat"} title={chatExpanded ? "Restaurar tamaño" : "Expandir chat"} onClick={() => setChatExpanded((expanded) => !expanded)}>
+          <Button type="button" variant="ghost" size="icon" className="hidden lg:inline-flex" aria-label="Cambiar tema" title="Cambiar tema" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+            {mounted ? (theme === "dark" ? <Sun /> : <Moon />) : <Sun className="opacity-0" />}
+          </Button>
+          <Button type="button" variant="ghost" size="icon" className="hidden lg:inline-flex" aria-label={chatExpanded ? "Restaurar tamaño del chat" : "Expandir chat"} title={chatExpanded ? "Restaurar tamaño" : "Expandir chat"} onClick={() => setChatExpanded((expanded) => !expanded)}>
             {chatExpanded ? <Minimize2 /> : <Expand />}
           </Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-6 scrollbar-thin">{timelineItems.map((item) => {
-          if (item.type === "plan") return <ExecutionPlanCard key={item.plan.id} plan={item.plan} />;
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-background p-4 scrollbar-thin sm:p-6 lg:assistant-timeline lg:p-8">
+          <div className="mx-auto w-full space-y-5 lg:max-w-[760px] lg:space-y-6">
+          {!conversationId && <MobileBriefing firstName={firstName} onChoose={(command) => { setInput(command); textareaRef.current?.focus(); }} onPending={handleBriefingPending} />}
+          {timelineItems.map((item, index) => {
+          const dayLabel = timelineDayLabel(item.timestamp);
+          const divider = (index === 0 || timelineDayLabel(timelineItems[index - 1].timestamp) !== dayLabel) ? (
+            <div className="flex items-center gap-3" aria-hidden="true">
+              <span className="h-px flex-1 bg-border/70 lg:hidden" />
+              <span className="text-[10px] font-medium uppercase tracking-[.15em] text-muted-foreground">{dayLabel}</span>
+              <span className="h-px flex-1 bg-border/70" />
+            </div>
+          ) : null;
+          if (item.type === "plan") return <Fragment key={item.plan.id}>{divider}<ExecutionPlanCard plan={item.plan} /></Fragment>;
           const message = item.message;
-          return <div key={message.id} className={`flex gap-3 ${message.role === "user" ? "justify-end" : ""}`}>{message.role === "assistant" &&
+          const creationRefs = message.creationRefs || [];
+          const renderedCreationIds = new Set<string>();
+          const artifactCreations: CreationRecord[] = [];
+          const statusTasks: AssistantTaskResult[] = [];
+          for (const task of message.taskResults || []) {
+            const linkedId = task.creationId || creationRefs.find((ref) => ref.task_id === task.taskId)?.creation_id;
+            const creation = linkedId ? creations.find((entry) => entry.id === linkedId) : undefined;
+            if (creation && !renderedCreationIds.has(creation.id)) { renderedCreationIds.add(creation.id); artifactCreations.push(creation); continue; }
+            if (task.analysis) { artifactCreations.push(taskAnalysisPreviewRecord(message.id, task, conversationId)); continue; }
+            statusTasks.push(task);
+          }
+          for (const ref of creationRefs) {
+            if (renderedCreationIds.has(ref.creation_id)) continue;
+            const creation = creations.find((entry) => entry.id === ref.creation_id);
+            if (creation) { renderedCreationIds.add(creation.id); artifactCreations.push(creation); }
+          }
+          const visibleContextRefs = (message.contextRefs || []).flatMap((ref) => {
+            if (renderedCreationIds.has(ref.id)) return [];
+            const creation = ref.type === "document" || ref.type === "document_analysis"
+              ? creations.find((entry) => entry.id === ref.id)
+              : undefined;
+            if (creation) renderedCreationIds.add(creation.id);
+            return [{ ref, creation }];
+          });
+          const renderCreationCard = (creation: CreationRecord) => <CreationCard
+            key={creation.id}
+            creation={creation}
+            onRetry={creation.metadata?.temporary_preview ? undefined : retryCreation}
+            onCancel={creation.metadata?.temporary_preview ? undefined : cancelCreation}
+            onUseAsContext={creation.metadata?.temporary_preview ? undefined : (entry) => addContextTarget({ kind: "document", id: entry.id, title: entry.title || "Documento", caseId: entry.case_id, href: "" })}
+            openOnMount={linkedCreationId === creation.id}
+            onClose={() => setLinkedCreationId((current) => current === creation.id ? null : current)}
+          />;
+          return <Fragment key={message.id}>{divider}<motion.div initial={reducedMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }} className={`flex gap-3 ${message.role === "user" ? "justify-end" : ""}`}>{message.role === "assistant" &&
             <div className="h-8 w-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shrink-0">
               <Bot className="h-4 w-4" />
             </div>}
-            <div className={`max-w-[min(650px,85%)] ${message.role === "user" ? "items-end" : ""}`}>
-              <div className={`rounded-xl px-4 py-3 text-sm leading-relaxed ${message.role === "user" ? "bg-[#106353] text-primary-foreground" : "bg-muted/50"}`}>
+            <div className={`min-w-0 max-w-[min(650px,85%)] lg:max-w-[670px] ${message.role === "user" ? "items-end" : ""}`}>
+              <div className={`mb-1.5 hidden items-center gap-2 text-[10px] text-muted-foreground lg:flex ${message.role === "user" ? "justify-end" : ""}`}>
+                <span className="text-[11px] font-semibold text-foreground">{message.role === "user" ? "Tú" : "Pulso"}</span>
+                <span>{message.createdAt}</span>
+              </div>
+              <div className={`rounded-xl px-4 py-3 text-sm leading-relaxed lg:px-[18px] lg:py-4 ${message.role === "user" ? "bg-primary text-primary-foreground lg:rounded-[15px_15px_4px_15px]" : "bg-muted/90 lg:rounded-[4px_15px_15px_15px] lg:border lg:border-border/70 lg:bg-card lg:shadow-sm"}`}>
                 {message.content ? <MarkdownMessage content={message.content} className={message.role === "user" ? "!text-primary-foreground [&_*]:!text-primary-foreground" : undefined} /> : null}
                 {message.form ? <SelectionForm form={message.form} submitted={submittedForms.has(message.id)} onSubmit={(values) => submitAssistantForm(message.form!, message.id, values)} /> : null}
                 {message.forms?.map((form, index) => <SelectionForm key={`${message.id}-form-${index}`} form={form} submitted={submittedForms.has(`${message.id}:${index}`)} onSubmit={(values) => submitAssistantForm(form, `${message.id}:${index}`, values)} />)}
-                {message.taskResults?.length ? <div className="mt-3 grid gap-2" aria-label="Resultados de la solicitud">
-                  {message.taskResults.map((task) => <div key={task.taskId} className="rounded-lg border bg-background/50 px-3 py-2 text-xs">
-                    <div className="flex items-center justify-between gap-2"><span className="font-medium">{task.label || task.taskId}</span><span className="text-[10px] uppercase text-muted-foreground">{task.status}</span></div>
-                    {task.summary ? <p className="mt-1 text-muted-foreground">{task.summary}</p> : null}
-                    {task.analysis ? <details open className="mt-2 rounded-md border bg-muted/20 p-2">
-                      <summary className="cursor-pointer font-medium text-primary">
-                        Análisis completo
-                      </summary>
-                      <div className="mt-2 flex justify-end">
-                        <Button type="button" size="sm" variant="outline" onClick={() => setAnalysisPreview(analysisPreviewRecord(message.id, task.taskId, conversationId, task.analysis!))}>
-                          <FileText />
-                          Abrir
-                        </Button>
-                      </div>
-                      <div className="mt-2 max-h-[60vh] overflow-auto">
-                        <MarkdownMessage content={task.analysis} />
-                      </div>
-                    </details> : null}
-                    {analysisPreview?.source_message_id === message.id && analysisPreview.metadata.task_id === task.taskId ? <CreationCard key={analysisPreview.id} creation={analysisPreview} openOnMount /> : null}
-                    {task.error ? <p className="mt-1 text-destructive">{task.error}</p> : null}
-                  </div>)}
+                {statusTasks.length ?
+                <div className="mt-3 grid gap-2" aria-label="Resultados de la solicitud">
+                  {statusTasks.map((task) => <TaskResultRow key={task.taskId} task={task} />)}
                 </div> : null}
-                {message.draft ? <div className="mt-3 rounded-lg border bg-background/70 p-3 text-xs" aria-label="Borrador de correo">
+                {message.draft ? <div className="mt-3 rounded-[15px] border border-border/60 bg-card px-[14px] py-3 text-xs" aria-label="Borrador de correo">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">
+                    <span className="text-[12.5px] font-bold">
                       Borrador para validar
                     </span>
-                    <Badge variant="secondary">{message.draft.status || "pending_review"}</Badge>
+                    <Badge variant="secondary">{draftStatusLabels[message.draft.status || "pending_review"] || message.draft.status}</Badge>
                   </div>
-                  {message.draft.subject ? 
-                    <p className="mt-2 font-medium">{message.draft.subject}</p> : null}
-                  {message.draft.recipients?.length ? 
-                    <p className="mt-1 text-muted-foreground">Para: {message.draft.recipients.join(", ")}</p> : null}
-                  {message.draft.body ? 
-                    <pre className="mt-2 whitespace-pre-wrap font-sans leading-relaxed text-foreground">{message.draft.body}</pre> : null}
+                  {message.draft.recipients?.length ?
+                    <p className="mt-2 text-muted-foreground"><b className="font-semibold text-foreground">Para:</b> {message.draft.recipients.join(", ")}</p> : null}
+                  {message.draft.subject ?
+                    <p className="mt-1 text-muted-foreground"><b className="font-semibold text-foreground">Asunto:</b> {message.draft.subject}</p> : null}
+                  {message.draft.body ?
+                    <pre className="mt-2 overflow-x-auto whitespace-pre-wrap font-sans leading-relaxed text-muted-foreground">{message.draft.body}</pre> : null}
                 </div> : null}
                 {message.attachments?.length ? <div className="mt-3 grid gap-2 sm:grid-cols-2" aria-label="Archivos del mensaje">
                   {message.attachments.map((attachment) => <div key={attachment.id} className="flex min-w-0 items-center gap-2 rounded-lg border border-white/15 bg-background/20 px-3 py-2 text-xs shadow-sm">
@@ -694,45 +938,85 @@ export default function AssistantPage() {
                     <span className="min-w-0"><span className="block truncate font-medium">{attachment.name}</span><span className="text-[10px] opacity-70">{attachment.size ? `${Math.ceil(attachment.size / 1024)} KB` : "Archivo adjunto"}</span></span>
                   </div>)}
                 </div> : null}
-                {message.role === "assistant" && message.creationRefs?.map((ref) => {
-                  const creation = creations.find((item) => item.id === ref.creation_id);
-                  return creation ? <CreationCard key={creation.id} creation={creation} onRetry={retryCreation} onCancel={cancelCreation} /> : null;
-                })}
+                {message.role === "assistant" && artifactCreations.map(renderCreationCard)}
+                {message.contextRefs?.length ? (message.role === "assistant" ? (
+                  visibleContextRefs.length ? <div className="mt-2.5 grid gap-1.5" aria-label="Mencionado en esta respuesta">
+                    {visibleContextRefs.map(({ ref, creation }) => creation ? renderCreationCard(creation) : <ContextRefCard
+                      key={`${ref.type}:${ref.id}`}
+                      contextRef={ref}
+                      onUseAsContext={ATTACHABLE_REF_TYPES.has(ref.type) ? attachContextRef : undefined}
+                      onOpen={openContextRef}
+                    />)}
+                  </div> : null
+                ) : (
+                  <div className="mt-2 grid gap-1.5" aria-label="Contexto adjunto">
+                    <p className="text-[9px] font-medium uppercase tracking-[.14em] text-primary-foreground/60">Contexto adjunto</p>
+                    {message.contextRefs.map((ref) => <ContextRefCard
+                      key={`${ref.type}:${ref.id}`}
+                      contextRef={ref}
+                      tone="onAccent"
+                      onOpen={openContextRef}
+                    />)}
+                  </div>
+                )) : null}
               </div>
-              <p className={`mt-1.5 text-[10px] text-muted-foreground ${message.role === "user" ? "text-right" : ""}`}>
+              <p className={`mt-1.5 text-[10px] text-muted-foreground lg:hidden ${message.role === "user" ? "text-right" : ""}`}>
                 {message.createdAt}
               </p>
-              {message.action?.requiresConfirmation && <div className="mt-3 rounded-lg border border-warning/40 bg-warning/8 p-3"><div className="flex items-start gap-2">
-                <FileCheck2 className="h-4 w-4 text-warning mt-0.5 shrink-0" />
-                <div className="flex-1">
-                  <p className="text-xs font-semibold">
-                    Confirmación requerida
-                  </p>
-                  <p className="text-[11px] text-muted-foreground mt-1">
-                    {message.action.label}
-                  </p>
-                  <div className="flex gap-2 mt-3">
-                    <Button size="sm" onClick={() => confirmAction(message)} disabled={confirming === message.id}>
-                      <Check />
-                      {confirming === message.id ? "Creando acción..." : "Confirmar acción"}
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setNotice("Acción cancelada. No se realizó ningún cambio.")}>
-                      <X />
-                      Cancelar
-                    </Button>
+              {message.action?.requiresConfirmation && (() => {
+                const resolved = resolvedActions.get(message.id);
+                return <section className={`mt-3 rounded-[18px] border p-3.5 ${resolved === "confirmed" ? "border-success/40 bg-success/10" : "border-warning/40 bg-warning/10"}`} aria-label="Confirmación requerida">
+                  <div className="flex items-start gap-2.5">
+                    <span className={`flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[9px] ${resolved === "confirmed" ? "bg-success/15 text-success" : "bg-warning/15 text-warning"}`}>
+                      <ShieldCheck className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-bold">Confirmación requerida</p>
+                      <p className="mt-0.5 text-[11.5px] leading-[1.4] text-muted-foreground">{message.action.label}</p>
+                    </div>
                   </div>
-                </div>
-              </div>
-            </div>}
+                  <div className="mt-2.5 rounded-[10px] border border-border/60 bg-background px-3 py-2.5 text-[11.5px] leading-[1.45] text-muted-foreground">
+                    <b className="font-semibold text-foreground">Acción:</b> {message.action.intent.replace(/_/g, " ")}{message.action.caseId ? " · vinculada a un caso" : ""}
+                  </div>
+                  {resolved ? (
+                    <p className={`mt-3 flex items-center gap-2 text-[12.5px] font-bold ${resolved === "confirmed" ? "text-success" : "text-muted-foreground"}`}>
+                      {resolved === "confirmed" ? <><Check className="h-4 w-4" />Acción confirmada y enviada al flujo</> : <><X className="h-4 w-4" />Acción rechazada</>}
+                    </p>
+                  ) : (
+                    <div className="mt-3 grid gap-2">
+                      <Button className="h-[46px] w-full rounded-xl" onClick={() => confirmAction(message)} disabled={confirming === message.id}>
+                        {confirming === message.id ? <Loader2 className="animate-spin" /> : <Check />}
+                        {confirming === message.id ? "Creando acción..." : "Confirmar acción"}
+                      </Button>
+                      <Button className="h-[46px] w-full rounded-xl" variant="outline" onClick={() => { setResolvedActions((current) => new Map(current).set(message.id, "rejected")); setNotice("Acción rechazada. No se realizó ningún cambio."); }} disabled={confirming === message.id}>
+                        Rechazar
+                      </Button>
+                    </div>
+                  )}
+                </section>;
+              })()}
           </div>
           {message.role === "user" &&
-          <div className="h-8 w-8 rounded-full bg-[#d7e7e2] text-[#28584e] flex items-center justify-center shrink-0 overflow-hidden">
+          <div className="h-8 w-8 rounded-full bg-primary/20 text-primary flex items-center justify-center shrink-0 overflow-hidden">
             {currentUser?.avatarUrl
               ? <img src={currentUser.avatarUrl} alt={currentUser.fullName} className="h-full w-full object-cover" />
               : <UserRound className="h-4 w-4" />}
           </div>}
-        </div>;
+        </motion.div></Fragment>;
         })}
+      {linkedCreation && !linkedCreationInTimeline && <CreationCard
+        creation={linkedCreation}
+        onRetry={retryCreation}
+        onCancel={cancelCreation}
+        openOnMount
+        onClose={() => setLinkedCreationId(null)}
+      />}
+      {refPreview && <CreationCard
+        key={refPreview.id}
+        creation={refPreview}
+        openOnMount
+        onClose={() => setRefPreview(null)}
+      />}
       {notice && <div role="status" className={`mx-auto mb-3 flex w-full max-w-[650px] items-center gap-2 rounded-lg border px-3 py-2 text-xs ${noticeIsError(notice) ? "border-destructive/30 bg-destructive/10 text-destructive" : "border-success/30 bg-success/10 text-success"}`}>
         {noticeIsError(notice) ? <CircleAlert className="h-3.5 w-3.5 shrink-0" /> : <Check className="h-3.5 w-3.5 shrink-0" />}
         <span>
@@ -776,11 +1060,34 @@ export default function AssistantPage() {
         </div>
       </div>}
       <div ref={bottomRef} />
+          </div>
     </div>
-    <div className="shrink-0 border-t p-4 sm:px-8">
-      <div className="mb-3 flex gap-2 overflow-x-auto pb-1">
-        {quickCommands.map((command) => <Button key={command} type="button" variant="outline" size="sm" className="shrink-0" onClick={() => setInput(command)}>{command}</Button>)}
+    <div className="relative shrink-0 border-t bg-background px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-8 lg:assistant-composer lg:border-0 lg:px-8 lg:pt-[15px] lg:pb-5">
+      <div className="lg:relative lg:mx-auto lg:w-full lg:max-w-[760px]">
+      <div className="mb-2.5 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:mb-3 lg:gap-1.5" aria-label="Comandos rápidos">
+        {quickCommands.map((item) => <button key={item.label} type="button" className="inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-full border bg-card px-3.5 text-xs font-semibold transition-colors hover:border-primary hover:bg-primary/5 lg:h-8 lg:px-3 lg:text-[10px]" onClick={() => setInput(item.command)}>{item.icon && <Sparkles className="h-3 w-3 text-primary" />}{item.label}</button>)}
       </div>
+      {contextTargets.length > 0 && <div className="mb-2 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Contexto adjunto">
+        {contextTargets.map((target) => <ContextRefChip key={contextTargetKey(target)} target={target} onRemove={() => removeContextTarget(target)} />)}
+      </div>}
+      {!isDesktop && <Sheet open={contextPickerOpen} onOpenChange={setContextPickerOpen}>
+        <SheetContent side="bottom" className="max-h-[80dvh] rounded-t-3xl px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2">
+          <div className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-border" aria-hidden="true" />
+          <SheetTitle>Adjuntar contexto</SheetTitle>
+          <p className="mt-1 mb-3 text-xs text-muted-foreground">Elige un caso, seguimiento, aprobación o conversación.</p>
+          <ContextPickerPanel groups={contextGroups} loading={contextLoading} selectedKeys={new Set(contextTargets.map((target) => contextTargetKey(target)))} onSelect={(target) => { addContextTarget(target); setContextPickerOpen(false); textareaRef.current?.focus(); }} />
+        </SheetContent>
+      </Sheet>}
+      {isDesktop && contextPickerOpen && <>
+        <button type="button" aria-label="Cerrar selector de contexto" className="fixed inset-0 z-40 cursor-default" onClick={() => setContextPickerOpen(false)} />
+        <div className="absolute bottom-full left-0 z-50 mb-2 flex max-h-[min(520px,65vh)] w-[min(420px,95%)] flex-col rounded-[14px] border bg-popover p-3.5 shadow-xl" role="dialog" aria-label="Adjuntar contexto">
+          <div className="mb-2 flex shrink-0 items-center justify-between">
+            <p className="text-xs font-bold">Adjuntar contexto</p>
+            <button type="button" aria-label="Cerrar selector de contexto" className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" onClick={() => setContextPickerOpen(false)}><X className="h-3.5 w-3.5" /></button>
+          </div>
+          <ContextPickerPanel compact groups={contextGroups} loading={contextLoading} selectedKeys={new Set(contextTargets.map((target) => contextTargetKey(target)))} onSelect={(target) => { addContextTarget(target); setContextPickerOpen(false); textareaRef.current?.focus(); }} />
+        </div>
+      </>}
       {attachments.length > 0 && <div className="mb-3 rounded-xl border border-primary/25 bg-primary/[0.06] p-3 shadow-sm" aria-label="Archivos adjuntos">
         <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-foreground">
           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground"><Paperclip className="h-3.5 w-3.5" /></span>
@@ -791,87 +1098,90 @@ export default function AssistantPage() {
           {attachments.map((file, index) => 
           <button key={`${file.name}-${index}`} type="button" className="group flex min-w-0 items-center gap-2 rounded-lg border border-border/70 bg-background/80 px-2.5 py-2 text-left transition-colors hover:border-primary/50 hover:bg-background" onClick={() => setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))}>
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><Paperclip className="h-3.5 w-3.5" /></span>
-            <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium">{file.name}</span><span className="text-[10px] text-muted-foreground">{Math.ceil(file.size / 1024)} KB · haz clic para quitar</span></span>
+            <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium">{file.name}</span>
+            <span className="text-[10px] text-muted-foreground">{Math.ceil(file.size / 1024)} KB · haz clic para quitar</span></span>
             <X className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-destructive" />
           </button>)}
         </div>
       </div>}
-      <form onSubmit={sendMessage} className="flex items-end gap-2">
-        <label className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border hover:bg-muted" aria-label="Adjuntar archivos">
-          <Paperclip className="h-4 w-4" />
-          <input type="file" multiple className="sr-only" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.json,.xml,.png,.jpg,.jpeg,.webp" onChange={handleAttachments} />
-        </label>
-        <textarea
-          ref={textareaRef}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              e.currentTarget.form?.requestSubmit();
-            }
-          }}
-          rows={1}
-          aria-label="Escribe una instrucción"
-          placeholder="Escribe una instrucción..."
-          className="min-h-10 max-h-28 flex-1 resize-none overflow-y-auto rounded-lg border bg-background px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-ring"
-        />
-        <Button type="submit" size="icon" aria-label="Enviar mensaje" disabled={sending || (!input.trim() && !attachments.length)}>
-          <Send />
-        </Button>
+      <form onSubmit={sendMessage} className="flex items-end gap-[7px]">
+        <button type="button" aria-label="Agregar al mensaje" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden" onClick={() => setAttachmentMenuOpen(true)}><Plus className="h-5 w-5" /></button>
+        <div className="flex min-w-0 flex-1 items-end gap-[3px] rounded-[15px] border bg-muted/40 transition-colors focus-within:border-primary focus-within:ring-[3px] focus-within:ring-primary/15 lg:bg-card lg:p-2 lg:shadow-[0_6px_24px_rgba(51,37,27,0.05)]">
+          <button type="button" aria-label="Adjuntar contexto" aria-expanded={contextPickerOpen} title="Adjuntar un caso, seguimiento, aprobación o chat como contexto" className={`hidden h-11 w-10 shrink-0 items-center justify-center rounded-l-[15px] transition-colors hover:bg-muted lg:flex lg:h-9 lg:w-9 lg:rounded-[9px] ${contextPickerOpen || contextTargets.length ? "text-primary" : "text-muted-foreground"}`} onClick={() => { setContextPickerOpen((open) => !open); if (!contextGroups) void loadTargets(conversationId); }}>
+            <AtSign className="h-4 w-4" />
+          </button>
+          <label className="hidden h-11 w-10 shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-muted lg:flex lg:h-9 lg:w-9 lg:rounded-[9px]" aria-label="Adjuntar archivos">
+            <Paperclip className="h-4 w-4" />
+            <input type="file" multiple className="sr-only" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.json,.xml,.png,.jpg,.jpeg,.webp" onChange={handleAttachments} />
+          </label>
+          <textarea
+            ref={textareaRef}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
+            rows={1}
+            aria-label="Escribe una instrucción"
+            placeholder={speechSupported ? "Escribe o dicta una instrucción…" : "Escribe una instrucción..."}
+            className="min-h-11 max-h-28 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-3 text-[15px] leading-[1.4] outline-none lg:min-h-9 lg:px-2 lg:py-[9px] lg:text-[13px]"
+          />
+          {speechSupported && !input.trim() && !attachments.length && !contextTargets.length ? (
+            <Button type="button" size="icon" className={`m-1 hidden h-9 w-9 shrink-0 rounded-[11px] lg:m-0 lg:inline-flex lg:rounded-[9px] ${listening ? "bg-destructive text-destructive-foreground animate-pulse hover:bg-destructive" : ""}`} aria-label={listening ? "Detener dictado" : "Dictar mensaje"} aria-pressed={listening} onClick={toggleDictation}>
+              {listening ? <Square /> : <Mic />}
+            </Button>
+          ) : (
+            <Button type="submit" size="icon" className="m-1 hidden h-9 w-9 shrink-0 rounded-[11px] lg:m-0 lg:inline-flex lg:h-10 lg:w-10 lg:rounded-[9px]" aria-label="Enviar mensaje" disabled={sending || (!input.trim() && !attachments.length && !contextTargets.length)}>
+              <Send />
+            </Button>
+          )}
+        </div>
+        {speechSupported && !input.trim() && !attachments.length && !contextTargets.length ? (
+          <Button type="button" size="icon" className={`h-11 w-11 rounded-[14px] shadow-[inset_0_-2px_0_rgba(0,0,0,0.15)] lg:hidden ${listening ? "bg-destructive text-destructive-foreground animate-pulse hover:bg-destructive" : ""}`} aria-label={listening ? "Detener dictado" : "Dictar mensaje"} aria-pressed={listening} onClick={toggleDictation}>
+            {listening ? <Square /> : <Mic />}
+          </Button>
+        ) : (
+          <Button type="submit" size="icon" className="h-11 w-11 rounded-[14px] shadow-[inset_0_-2px_0_rgba(0,0,0,0.15)] lg:hidden" aria-label="Enviar mensaje" disabled={sending || (!input.trim() && !attachments.length && !contextTargets.length)}>
+            <Send />
+          </Button>
+        )}
       </form>
-      <p className="text-[10px] text-muted-foreground mt-2 flex items-center gap-1">
+      <Sheet open={attachmentMenuOpen} onOpenChange={setAttachmentMenuOpen}>
+        <SheetContent side="bottom" className="rounded-t-3xl px-4 pb-[max(1rem,env(safe-area-inset-bottom))] lg:hidden">
+          <SheetTitle>Agregar al mensaje</SheetTitle>
+          <div className="mt-4 grid gap-2">
+            <button type="button" className="flex min-h-14 items-center gap-3 rounded-xl p-2 text-left hover:bg-muted" onClick={() => { setAttachmentMenuOpen(false); setContextPickerOpen(true); if (!contextGroups) void loadTargets(conversationId); }}>
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary"><AtSign className="h-5 w-5" /></span>
+              <span><span className="block text-sm font-semibold">Adjuntar contexto</span><span className="text-xs text-muted-foreground">Casos, seguimientos, aprobaciones y chats</span></span>
+            </button>
+            <label className="flex min-h-14 cursor-pointer items-center gap-3 rounded-xl p-2 text-left hover:bg-muted">
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary"><Paperclip className="h-5 w-5" /></span>
+              <span><span className="block text-sm font-semibold">Archivo o fotografía</span><span className="text-xs text-muted-foreground">Selecciona documentos o imágenes para analizar</span></span>
+              <input type="file" multiple className="sr-only" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.json,.xml,.png,.jpg,.jpeg,.webp" onChange={(event) => { handleAttachments(event); setAttachmentMenuOpen(false); }} />
+            </label>
+            <label className="flex min-h-14 cursor-pointer items-center gap-3 rounded-xl p-2 text-left hover:bg-muted">
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-success/10 text-success"><Camera className="h-5 w-5" /></span>
+              <span><span className="block text-sm font-semibold">Foto o escaneo</span><span className="text-xs text-muted-foreground">Captura una guía, etiqueta o documento</span></span>
+              <input type="file" className="sr-only" accept="image/*" capture="environment" onChange={(event) => { handleAttachments(event); setAttachmentMenuOpen(false); }} />
+            </label>
+            <button type="button" className="flex min-h-14 items-center gap-3 rounded-xl p-2 text-left hover:bg-muted" onClick={() => { setAttachmentMenuOpen(false); setContextPickerOpen(true); if (!contextGroups) void loadTargets(conversationId); }}>
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-warning/10 text-warning"><Clock3 className="h-5 w-5" /></span>
+              <span><span className="block text-sm font-semibold">Seguimientos</span><span className="text-xs text-muted-foreground">Adjunta un seguimiento como contexto</span></span>
+            </button>
+          </div>
+        </SheetContent>
+      </Sheet>
+      <p className="text-[10px] text-muted-foreground mt-2 flex items-center gap-1 lg:px-1 lg:text-[9px]">
         <ShieldCheck className="h-3 w-3" />
         Las acciones sensibles siempre requieren confirmación humana.
+        <span className="ml-auto hidden lg:inline">Enter para enviar · Shift + Enter para nueva línea</span>
       </p>
-    </div>
-  </div>
-  {conversationsOpen && <button type="button" aria-label="Cerrar conversaciones" className="fixed inset-0 z-40 bg-foreground/20 backdrop-blur-[1px] md:hidden" onClick={() => setConversationsOpen(false)} />}
-  <aside className={`fixed inset-y-0 right-0 z-50 flex w-[min(88vw,360px)] flex-col border-l bg-background p-4 shadow-xl transition-transform duration-200 ease-out md:static md:z-auto md:w-auto md:translate-x-0 md:border-l md:bg-muted/15 md:p-4 md:shadow-none ${conversationsOpen ? "translate-x-0 pointer-events-auto" : "translate-x-full pointer-events-none md:translate-x-0 md:pointer-events-auto"}`}>
-    <div className="mb-3 flex items-center justify-between">
-      <p className="text-[10px] uppercase tracking-[.15em] text-muted-foreground">Chats recientes</p>
-      <div className="flex items-center gap-1">
-        <span className="text-[10px] text-muted-foreground">{recentConversations.length}</span>
-        <Button type="button" variant="ghost" size="icon" className="-mr-2 md:hidden" aria-label="Cerrar conversaciones" onClick={() => setConversationsOpen(false)}>
-          <X />
-        </Button>
       </div>
     </div>
-    <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto scrollbar-thin">
-      <section>
-        <div className="space-y-1.5">
-          {recentConversations.length ? recentConversations.map((conversation) => (
-            <div key={conversation.id} className={`group flex items-center gap-1 rounded-lg border px-2 py-1.5 transition-colors hover:bg-muted/50 ${conversation.id === conversationId ? "border-primary/40 bg-primary/5" : "border-transparent bg-background/70"}`}>
-              <button type="button" onClick={() => { router.push(`/assistant/${conversation.id}`); void loadConversation(conversation.id); }} className="min-w-0 flex-1 px-1 text-left">
-                <p className="truncate text-xs font-medium">{conversation.title || "Conversación sin título"}</p>
-                <p className="mt-1 text-[10px] text-muted-foreground">{new Date(conversation.updated_at).toLocaleDateString("es-ES", { day: "numeric", month: "short" })}</p>
-              </button>
-              <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0 text-muted-foreground opacity-60 hover:text-destructive group-hover:opacity-100" aria-label="Borrar conversación" onClick={() => void hideConversation(conversation.id)}>
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          )) : <p className="rounded-lg border border-dashed p-3 text-[11px] text-muted-foreground">Tus conversaciones aparecerán aquí.</p>}
-        </div>
-      </section>
-      <section>
-        <p className="mb-3 text-[10px] uppercase tracking-[.15em] text-muted-foreground">Accesos rápidos</p>
-        <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-1">
-          {[
-            ["Casos", "/cases", MessageSquare],
-            ["Aprobaciones", "/approvals", FileCheck2],
-            ["Seguimientos", "/follow-ups", Clock3],
-            ["Automatizaciones", "/automations", Sparkles]
-          ].map(([label, href, Icon]) => (
-            <Link key={label as string} href={href as string} className="flex min-h-11 items-center gap-2 rounded-lg border bg-background p-3 transition-colors hover:bg-muted/40">
-              <span className="flex h-6 w-6 items-center justify-center rounded-md bg-muted"><Icon className="h-3.5 w-3.5 text-muted-foreground" /></span>
-              <span className="text-xs font-medium">{label as string}</span>
-              <span className="ml-auto text-[10px] text-muted-foreground">Abrir</span>
-            </Link>
-          ))}
-        </div>
-      </section>
-    </div>
-  </aside>
+  </div>
 </Card>
 </div>
 );

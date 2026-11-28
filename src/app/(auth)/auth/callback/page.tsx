@@ -16,7 +16,7 @@ export default function AuthCallbackPage() {
     const requestedNext = params.get("next");
     const next = requestedNext === "/reset-password" || requestedNext === "/accept-invite"
       ? requestedNext
-      : "/dashboard";
+      : "/assistant";
     const hashParams = new URLSearchParams(window.location.hash.slice(1));
     const authError = params.get("error_code") || params.get("error")
       || hashParams.get("error_code") || hashParams.get("error");

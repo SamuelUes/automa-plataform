@@ -5,6 +5,8 @@ import {
 } from "./index.ts";
 import type { ContextBrokerRequest } from "../_shared/context-broker.ts";
 
+declare const Deno: { test(name: string, fn: () => void | Promise<void>): void };
+
 const ORG = "00000000-0000-4000-8000-000000000001";
 const CONVERSATION = "00000000-0000-4000-8000-000000000002";
 const CASE_A = "00000000-0000-4000-8000-000000000003";
@@ -57,7 +59,8 @@ Deno.test("get_context_snapshot excludes organization-wide emails when no case i
 
 Deno.test("get_context_snapshot returns partial coverage when an optional source fails", async () => {
   const result = await executeContextBroker(fakeAdapter({ fail: "email_drafts" }), request("get_context_snapshot"));
-  if (result.coverage.status !== "PARTIAL" || !result.coverage.missing_sources.includes("email_drafts")) throw new Error("expected missing email draft coverage");
+  const coverage = result.coverage as { status: string; missing_sources: string[] };
+  if (coverage.status !== "PARTIAL" || !coverage.missing_sources.includes("email_drafts")) throw new Error("expected missing email draft coverage");
 });
 
 Deno.test("get_context_snapshot exposes related emails and source values directly", async () => {
@@ -74,7 +77,8 @@ Deno.test("get_context_snapshot exposes related emails and source values directl
   const snapshot = result.data as { emails: Array<{ id: string }>; email_drafts: unknown[] };
   if (snapshot.emails[0]?.id !== "email-1") throw new Error("expected related email in snapshot");
   if (!Array.isArray(snapshot.email_drafts)) throw new Error("expected direct email_drafts source value");
-  if (!result.coverage.loaded_sources.includes("emails")) throw new Error("expected emails in loaded coverage");
+  const loadedSources = (result.coverage as { loaded_sources?: string[] }).loaded_sources || [];
+  if (!loadedSources.includes("emails")) throw new Error("expected emails in loaded coverage");
   const emailQuery = queried.find((item) => item.source === "emails");
   const filters = emailQuery?.filters as Array<[string, string, unknown]> | undefined;
   if (!filters?.some(([column, operator, value]) => column === "organization_id" && operator === "eq" && value === ORG) || !filters.some(([column, operator, value]) => column === "case_id" && operator === "eq" && value === CASE_A)) {
@@ -98,16 +102,28 @@ const DEPT = "00000000-0000-4000-8000-000000000007";
 
 type Recorded = { source: string; filters: Array<[string, string, unknown]> };
 
-function scopedAdapter(options: { role?: string; conversationUserId?: string | null; caseRow?: Record<string, unknown>; fail?: string } = {}) {
+function scopedAdapter(options: { role?: string; conversationUserId?: string | null; conversationCaseId?: string | null; caseRow?: Record<string, unknown>; documents?: Record<string, unknown>[]; emailDrafts?: Record<string, unknown>[]; calendarEvents?: Record<string, unknown>[]; documentAnalyses?: Record<string, unknown>[]; creations?: Record<string, unknown>[]; emails?: Record<string, unknown>[]; emailCaseLinks?: Record<string, unknown>[]; fail?: string } = {}) {
   const recorded: Recorded[] = [];
   const adapter: QueryAdapter = {
     async query(source, spec) {
       recorded.push({ source, filters: (spec.filters || []) as Array<[string, string, unknown]> });
       if (source === options.fail) return { data: null, error: new Error("down") };
-      if (source === "conversations" && spec.select.includes("conversation_type")) return { data: [{ id: CONVERSATION, organization_id: ORG, user_id: options.conversationUserId === undefined ? USER : options.conversationUserId, case_id: null }] };
+      if (source === "conversations" && spec.select.includes("conversation_type")) return { data: [{ id: CONVERSATION, organization_id: ORG, user_id: options.conversationUserId === undefined ? USER : options.conversationUserId, case_id: options.conversationCaseId || null, conversation_type: options.conversationCaseId ? "case" : "assistant", last_activity_at: "2026-10-04T19:30:00.000Z" }] };
       if (source === "users") return { data: [{ id: USER, organization_id: ORG, role: options.role || "agent", department_id: DEPT, is_active: true, full_name: "Ana" }] };
       if (source === "email_connections") return { data: [] };
       if (source === "cases" && options.caseRow) return { data: [options.caseRow] };
+      if (source === "documents") return { data: options.documents || [] };
+      if (source === "emails") return { data: options.emails || [] };
+      if (source === "email_case_links") return { data: options.emailCaseLinks || [] };
+      if (source === "calendar_events") return { data: options.calendarEvents || [] };
+      if (source === "document_analyses") return { data: options.documentAnalyses || [] };
+      if (source === "creations") return { data: options.creations || [] };
+      if (source === "email_drafts") {
+        const caseId = (spec.filters || []).find(([column, operator]) => column === "case_id" && operator === "eq")?.[2];
+        const conversationId = (spec.filters || []).find(([column, operator]) => column === "conversation_id" && operator === "eq")?.[2];
+        const emailIds = (spec.filters || []).find(([column, operator]) => column === "email_id" && operator === "in")?.[2];
+        return { data: (options.emailDrafts || []).filter((draft) => caseId ? draft.case_id === caseId : conversationId ? draft.conversation_id === conversationId : Array.isArray(emailIds) ? emailIds.includes(draft.email_id) : false) };
+      }
       return { data: [] };
     },
     async rpc() {
@@ -143,6 +159,22 @@ Deno.test("v3 search_cases applies the department visibility filter for agents",
   if (!filters.some(([, operator, value]) => operator === "or" && value === `department_id.eq.${DEPT},assigned_to.eq.${USER}`)) throw new Error("missing visibility filter");
 });
 
+Deno.test("v3 email search is constrained to the case conversation", async () => {
+  const { adapter, recorded } = scopedAdapter({
+    conversationCaseId: CASE_A,
+    caseRow: { id: CASE_A, organization_id: ORG, department_id: DEPT, assigned_to: null },
+    emails: [{ id: "email-case-1", case_id: CASE_A }],
+    emailCaseLinks: [{ email_id: "email-linked-1", case_id: CASE_A }],
+  });
+  await executeContextBroker(adapter, scopedRequest("search_emails", { query: "factura" }));
+  const emailQuery = recorded.filter((item) => item.source === "emails").at(-1);
+  const filters = emailQuery?.filters || [];
+  const emailIds = filters.find(([column, operator]) => column === "id" && operator === "in")?.[2];
+  if (!Array.isArray(emailIds) || !emailIds.includes("email-case-1") || !emailIds.includes("email-linked-1")) {
+    throw new Error("case conversation email search must include direct and linked case emails only");
+  }
+});
+
 Deno.test("v3 search_cases for admins is organization wide", async () => {
   const { adapter, recorded } = scopedAdapter({ role: "admin" });
   await executeContextBroker(adapter, scopedRequest("search_cases", {}));
@@ -155,16 +187,55 @@ Deno.test("v3 get_case_bundle hides cases outside the caller scope", async () =>
   await expectBrokerError(() => executeContextBroker(adapter, scopedRequest("get_case_bundle", { case_id: CASE_A })), "CASE_NOT_FOUND");
 });
 
+Deno.test("v3 case conversations cannot request another case bundle", async () => {
+  const { adapter } = scopedAdapter({
+    conversationCaseId: CASE_A,
+    caseRow: { id: CASE_A, organization_id: ORG, department_id: DEPT, assigned_to: null, contact_id: null },
+  });
+  await expectBrokerError(() => executeContextBroker(adapter, scopedRequest("get_case_bundle", { case_id: CASE_B })), "CONVERSATION_CASE_MISMATCH");
+});
+
 Deno.test("v3 get_case_bundle returns related sources for visible cases", async () => {
   const { adapter } = scopedAdapter({ caseRow: { id: CASE_A, organization_id: ORG, department_id: DEPT, assigned_to: null, contact_id: null } });
   const bundle = await executeContextBroker(adapter, scopedRequest("get_case_bundle", { case_id: CASE_A })) as { data: Record<string, unknown> };
-  for (const key of ["case", "emails", "email_drafts", "follow_ups", "approvals", "evaluations"]) if (!(key in bundle.data)) throw new Error(`missing ${key}`);
+  for (const key of ["case", "emails", "email_drafts", "follow_ups", "approvals", "evaluations", "documents", "document_analyses", "creations", "calendar_events"]) if (!(key in bundle.data)) throw new Error(`missing ${key}`);
+});
+
+Deno.test("v3 case snapshot includes case documents, analyses, drafts and calendar events", async () => {
+  const documentId = "document-case-1";
+  const { adapter } = scopedAdapter({
+    conversationCaseId: CASE_A,
+    caseRow: { id: CASE_A, organization_id: ORG, department_id: DEPT, assigned_to: null, contact_id: null },
+    documents: [{ id: documentId, case_id: CASE_A, original_name: "Contrato.pdf" }],
+    creations: [{ id: "creation-case", case_id: CASE_A, title: "Informe del caso", status: "completed" }],
+    emails: [
+      { id: "email-case", case_id: CASE_A, subject: "Correo del caso" },
+      { id: "email-linked", case_id: null, subject: "Correo vinculado" },
+    ],
+    emailCaseLinks: [{ email_id: "email-linked", case_id: CASE_A }],
+    emailDrafts: [
+      { id: "draft-case", case_id: CASE_A, conversation_id: null, subject: "Borrador del caso" },
+      { id: "draft-conversation", case_id: null, conversation_id: CONVERSATION, subject: "Borrador de la conversación" },
+      { id: "draft-email", case_id: null, conversation_id: null, email_id: "email-linked", subject: "Borrador del correo vinculado" },
+    ],
+    calendarEvents: [{ id: "event-case", case_id: CASE_A, title: "Revisión del caso", status: "confirmed" }],
+    documentAnalyses: [{ id: "analysis-case", document_id: documentId, conversation_id: CONVERSATION, uploaded_by: USER, analysis_result: { summary: "Acuerdo de pago" } }],
+  });
+  const snapshot = await executeContextBroker(adapter, scopedRequest("get_context_snapshot")) as { data: Record<string, unknown>; coverage: { missing_sources: string[] } };
+  if ((snapshot.data.documents as Array<{ id: string }>)[0]?.id !== documentId) throw new Error("case snapshot must include documents");
+  if ((snapshot.data.creations as Array<{ id: string }>)[0]?.id !== "creation-case") throw new Error("case snapshot must include generated documents");
+  if ((snapshot.data.document_analyses as Array<{ id: string }>)[0]?.id !== "analysis-case") throw new Error("case snapshot must include document analysis");
+  if (!(snapshot.data.emails as Array<{ id: string }>).some((email) => email.id === "email-linked")) throw new Error("case snapshot must include email_case_links records");
+  if ((snapshot.data.email_drafts as Array<{ id: string }>).length !== 3) throw new Error("case snapshot must include drafts linked by case, conversation, and email");
+  if ((snapshot.data.calendar_events as Array<{ id: string }>)[0]?.id !== "event-case") throw new Error("case snapshot must include case calendar events");
+  if (snapshot.coverage.missing_sources.some((source) => ["documents", "email_drafts", "calendar_events", "document_analyses"].includes(source))) throw new Error("case resource coverage should be complete");
 });
 
 Deno.test("v3 snapshot adds profile, memories and capability catalog and degrades on failures", async () => {
   const { adapter } = scopedAdapter({ fail: "assistant_orchestration_tasks" });
   const snapshot = await executeContextBroker(adapter, scopedRequest("get_context_snapshot", { query_text: "hazme el reporte" })) as { data: Record<string, unknown>; coverage: { status: string; missing_sources: string[] } };
   if ((snapshot.data.user_profile as { role?: string }).role !== "agent") throw new Error("missing user profile");
+  if ((snapshot.data.conversation as { last_activity_at?: string }).last_activity_at !== "2026-10-04T19:30:00.000Z") throw new Error("snapshot must expose the latest conversation activity");
   if (!Array.isArray(snapshot.data.memories) || (snapshot.data.memories as unknown[]).length !== 1) throw new Error("missing memories");
   if (!Array.isArray(snapshot.data.capability_catalog) || !(snapshot.data.capability_catalog as unknown[]).length) throw new Error("missing catalog");
   if (snapshot.coverage.status !== "PARTIAL" || !snapshot.coverage.missing_sources.includes("active_tasks")) throw new Error("expected partial coverage");

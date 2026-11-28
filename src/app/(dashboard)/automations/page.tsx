@@ -36,6 +36,9 @@ export default function AutomationsPage() {
         ...item,
         id: String(item.id),
         code: String(item.code),
+        catalogKey: String(item.catalog_key || item.code),
+        webhookPath: typeof item.webhook_path === "string" ? item.webhook_path : null,
+        manualExecution: item.manual_execution !== false,
         name: String(item.name),
         description: String(item.description || ""),
         status: runtimeStatus === "active" ? "active" : runtimeStatus,
@@ -75,7 +78,7 @@ export default function AutomationsPage() {
     <div className="space-y-7">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="mb-3 font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground">Operations / Orchestration</p>
+          <p className="mb-3 font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground">Centro de control / Automatizaciones</p>
           <h1 className="text-3xl font-semibold tracking-[-.04em]">Automatizaciones</h1>
           <p className="mt-1.5 text-muted-foreground">Observa el motor operativo que conecta agentes, n8n y Supabase.</p>
         </div>
@@ -86,7 +89,7 @@ export default function AutomationsPage() {
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <Stat icon={<Server />} value={<>{operational}<span className="text-sm font-normal text-muted-foreground">/{workflows.length}</span></>} label="Workflows operativos" />
+        <Stat icon={<Server />} value={<>{operational}<span className="text-sm font-normal text-muted-foreground">/{workflows.length}</span></>} label="Flujos operativos" />
         <Stat icon={<TriangleAlert />} value={totalErrors.toLocaleString("es-ES")} label="Errores últimos 30 días" tone="warning" />
         <Stat icon={<Activity />} value={totalExecutions.toLocaleString("es-ES")} label="Ejecuciones últimos 30 días" tone="info" />
       </div>
@@ -96,7 +99,7 @@ export default function AutomationsPage() {
           <div className="flex items-center gap-2">
             <Filter className="h-4 w-4 text-muted-foreground" />
             <div>
-              <p className="text-sm font-medium">Filtrar workflows</p>
+              <p className="text-sm font-medium">Filtrar flujos</p>
               <p className="text-xs text-muted-foreground">Selecciona qué estados quieres revisar.</p>
             </div>
           </div>
@@ -125,18 +128,18 @@ export default function AutomationsPage() {
         </Card>
       ) : null}
       {loadError ? <Card><ErrorState compact message="No pudimos cargar las automatizaciones." onRetry={() => void load()} /></Card> : null}
-      {!loadError && !syncing && workflows.length === 0 ? <Card><EmptyState compact title="Sin automatizaciones" description="No hay workflows configurados para esta organización." /></Card> : null}
+      {!loadError && !syncing && workflows.length === 0 ? <Card><EmptyState compact title="Sin automatizaciones" description="No hay flujos configurados para esta organización." /></Card> : null}
 
       {visibleWorkflows.length > 0 ? (
         <section className="space-y-3" aria-labelledby="workflow-list-title">
           <div className="flex items-center justify-between gap-3">
-            <h2 id="workflow-list-title" className="text-lg font-semibold">{filter === "active" ? "Workflows operativos" : "Workflows"}</h2>
+            <h2 id="workflow-list-title" className="text-lg font-semibold">{filter === "active" ? "Flujos operativos" : "Flujos"}</h2>
             <span className="text-xs text-muted-foreground">{visibleWorkflows.length} mostrados</span>
           </div>
           <WorkflowGrid workflows={visibleWorkflows} />
         </section>
       ) : !loadError && !syncing && workflows.length > 0 ? (
-        <Card><EmptyState compact title="Sin resultados" description="No hay workflows que coincidan con el filtro seleccionado." /></Card>
+        <Card><EmptyState compact title="Sin resultados" description="No hay flujos que coincidan con el filtro seleccionado." /></Card>
       ) : null}
 
       {filter === "active" && nonOperational.length > 0 ? (
@@ -144,7 +147,7 @@ export default function AutomationsPage() {
           <div className="flex items-end justify-between gap-3">
             <div>
               <p className="font-mono text-[10px] uppercase tracking-[.18em] text-warning">Revisión requerida</p>
-              <h2 id="non-operational-title" className="mt-1 text-lg font-semibold">Workflows no operativos</h2>
+              <h2 id="non-operational-title" className="mt-1 text-lg font-semibold">Flujos no operativos</h2>
               <p className="text-sm text-muted-foreground">Estos flujos no están disponibles o están inactivos en n8n.</p>
             </div>
             <Badge variant="warning">{nonOperational.length} pendientes</Badge>
@@ -162,7 +165,7 @@ function WorkflowGrid({ workflows }: { workflows: Workflow[] }) {
       <div className="flex items-start justify-between">
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-muted"><GitBranch className="h-4 w-4 text-muted-foreground" /></div>
-          <div><p className="font-mono text-[10px] text-muted-foreground">{workflow.code}</p><h3 className="mt-0.5 text-sm font-semibold">{workflow.name}</h3></div>
+          <div><p className="font-mono text-[10px] text-muted-foreground">{workflow.catalogKey || workflow.code}</p><h3 className="mt-0.5 text-sm font-semibold">{workflow.name}</h3></div>
         </div>
         <button aria-label="Más opciones" className="text-muted-foreground"><MoreHorizontal className="h-4 w-4" /></button>
       </div>

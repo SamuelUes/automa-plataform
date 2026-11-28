@@ -18,6 +18,7 @@ import {
   persistPendingIntent,
 } from "../_shared/integration.ts";
 import { assistantWebhookPath, triggerWorkflow } from "../_shared/n8n/client.ts";
+import { authenticatedConversationUrl, authenticatedCreationUrl, whatsappTemplateSummary } from "../twilio-whatsapp-inbound/whatsapp.ts";
 import { assertPlanTransition, assertRequestTransition, assertTaskTransition, type PlanStatus, type RequestStatus, type TaskStatus } from "../_shared/runtime-state.ts";
 import {
   mergeContextSnapshot,
@@ -30,12 +31,108 @@ import { advancePlan, publicTaskView, type PlanContext } from "../_shared/assist
 import {
   acknowledgementToReplace,
   buildAssistantContentJson,
+  normalizeAssistantCreationRefs,
   resolveAssistantRequestStatus,
   shouldInsertAiMessage,
   turnPhaseOf,
 } from "../_shared/assistant-messages.ts";
 
 const terminalStatuses = ["success", "failed", "cancelled"];
+
+type WhatsAppQueryResponse = { data: unknown; error: { code?: string; message?: string } | null };
+type WhatsAppQuery = PromiseLike<WhatsAppQueryResponse> & {
+  select(columns: string): WhatsAppQuery;
+  eq(column: string, value: unknown): WhatsAppQuery;
+  contains(column: string, value: Record<string, unknown>): WhatsAppQuery;
+  limit(count: number): WhatsAppQuery;
+  maybeSingle(): Promise<WhatsAppQueryResponse>;
+  update(value: Record<string, unknown>): WhatsAppQuery;
+};
+type WhatsAppAdmin = { from(table: string): WhatsAppQuery };
+
+function assistantResultPath(workflowCode: string, sourceChannel: string) {
+  return workflowCode === "PE08" ? assistantWebhookPath(sourceChannel) : undefined;
+}
+
+async function sendWhatsAppTemplate(admin: unknown, params: {
+  organizationId: string;
+  userId: string;
+  accountSid: string | null;
+  conversationId: string;
+  creationId: string | null;
+  response: string;
+  mode: "template" | "interactive";
+}) {
+  const database = admin as unknown as WhatsAppAdmin;
+  const accountSid = Deno.env.get("TWILIO_ACCOUNT_SID") || params.accountSid;
+  const authToken = Deno.env.get("TWILIO_AUTH_TOKEN");
+  const messagingServiceSid = Deno.env.get("TWILIO_WHATSAPP_MESSAGING_SERVICE_SID");
+  const contentSid = Deno.env.get(params.mode === "interactive" ? "TWILIO_WHATSAPP_QUICK_REPLY_CONTENT_SID" : "TWILIO_WHATSAPP_CONTENT_SID");
+  const appUrl = Deno.env.get("APP_URL") || Deno.env.get("FRONTEND_ORIGIN");
+  if (!accountSid || !authToken || !messagingServiceSid || !contentSid || !appUrl) return null;
+  const { data: userData, error } = await database.from("users").select("whatsapp_phone")
+    .eq("id", params.userId).eq("organization_id", params.organizationId).maybeSingle();
+  if (error) throw error;
+  const user = userData as { whatsapp_phone?: unknown } | null;
+  const to = typeof user?.whatsapp_phone === "string" ? user.whatsapp_phone : "";
+  if (!/^whatsapp:\+[1-9]\d{7,14}$/.test(to)) return null;
+  const link = params.creationId
+    ? authenticatedCreationUrl(appUrl, params.conversationId, params.creationId)
+    : authenticatedConversationUrl(appUrl, params.conversationId);
+  if (!link) return null;
+  const body = new URLSearchParams({
+    To: to,
+    MessagingServiceSid: messagingServiceSid,
+    ContentSid: contentSid,
+    ContentVariables: JSON.stringify({ "1": whatsappTemplateSummary(params.response), "2": link }),
+  });
+  const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`, {
+    method: "POST",
+    headers: {
+      authorization: `Basic ${btoa(`${accountSid}:${authToken}`)}`,
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body,
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) {
+    console.error("twilio WhatsApp template delivery failed", response.status);
+    return null;
+  }
+  const result = await response.json().catch(() => ({})) as Record<string, unknown>;
+  return typeof result.sid === "string" ? result.sid : null;
+}
+
+async function updateWhatsAppDeliveryMetadata(admin: unknown, messageId: string, params: { pending: boolean; status: string; messageSid?: string | null }) {
+  const database = admin as unknown as WhatsAppAdmin;
+  const { data: messageData, error: lookupError } = await database.from("messages").select("metadata").eq("id", messageId).maybeSingle();
+  if (lookupError) throw lookupError;
+  const message = messageData as { metadata?: unknown } | null;
+  const metadata = message?.metadata && typeof message.metadata === "object" ? message.metadata as Record<string, unknown> : {};
+  const { error } = await database.from("messages").update({ metadata: {
+    ...metadata,
+    whatsapp_delivery_pending: params.pending,
+    whatsapp_delivery_status: params.status,
+    ...(params.messageSid ? { whatsapp_message_sid: params.messageSid } : {}),
+  } }).eq("id", messageId);
+  if (error) throw error;
+}
+
+async function clearPendingWhatsAppDelivery(admin: unknown, conversationId: string, excludeMessageId: string | null) {
+  const database = admin as unknown as WhatsAppAdmin;
+  const { data, error } = await database.from("messages").select("id,metadata")
+    .eq("conversation_id", conversationId).eq("sender_type", "ai")
+    .contains("metadata", { whatsapp_delivery_pending: true }).limit(10);
+  if (error) throw error;
+  const pendingRows = Array.isArray(data) ? data as Array<{ id: string; metadata: unknown }> : [];
+  for (const row of pendingRows) {
+    if (row.id === excludeMessageId) continue;
+    const metadata = row.metadata && typeof row.metadata === "object" ? row.metadata as Record<string, unknown> : {};
+    const { error: updateError } = await database.from("messages").update({ metadata: { ...metadata, whatsapp_delivery_pending: false, whatsapp_delivery_status: "delivered_in_session" } })
+      .eq("id", row.id).eq("conversation_id", conversationId);
+    if (updateError) throw updateError;
+  }
+}
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
@@ -382,10 +479,15 @@ Deno.serve(async (req: Request) => {
       else if (linked) responseContent = `Enlacé ${linked} correo${linked === 1 ? "" : "s"} al caso.`;
       else if (outputData.dispatch && typeof outputData.dispatch === "object") responseContent = "Preparé la solicitud de borrador y la envié a PE03 para generar la respuesta.";
     }
-    const creationRefs = creationId ? [{ creation_id: creationId, creation_type: outputData.creation_type || outputData.kind || null }] : [];
+    const creationRefs = normalizeAssistantCreationRefs(outputData.creation_refs, creationId ? { creation_id: creationId, creation_type: outputData.creation_type || outputData.kind || null } : null);
     const sourceChannel = inputData.source_channel === "whatsapp" || inputData.channel === "whatsapp" || body.source_channel === "whatsapp"
       ? "whatsapp"
       : "dashboard";
+    if (sourceChannel === "whatsapp" && conversationId && responseContent && creationRefs.length) {
+      const appUrl = Deno.env.get("APP_URL") || Deno.env.get("FRONTEND_ORIGIN");
+      const creationUrl = appUrl ? authenticatedCreationUrl(appUrl, conversationId, creationRefs[0].creation_id) : null;
+      if (creationUrl && !responseContent.includes(creationUrl)) responseContent = `${responseContent}\n\nAbrir el documento en la plataforma: ${creationUrl}`;
+    }
     if (body.workflow_code === "PE08" && conversationId) {
       const decision = outputData.decision && typeof outputData.decision === "object"
         ? outputData.decision as Record<string, unknown>
@@ -463,11 +565,11 @@ Deno.serve(async (req: Request) => {
             const { data: aggregateEvent } = await admin.from("workflow_events").select("id").eq("organization_id", body.organization_id).eq("idempotency_key", aggregateKey).maybeSingle();
             if (!aggregateEvent) {
               const { data: parent } = await admin.from("workflow_executions").select("id,workflow_code,input_data").eq("id", execution.parent_workflow_execution_id).maybeSingle();
-              if (parent?.workflow_code === "PE08") {
+              if (parent && ["PE08", "PE13"].includes(parent.workflow_code)) {
                 const parentInput = parent.input_data?.input_data && typeof parent.input_data.input_data === "object" ? parent.input_data.input_data as Record<string, unknown> : {};
                 const taskResults = advanced.tasks.map((row) => publicTaskView(row));
                 await admin.from("workflow_events").insert({ organization_id: body.organization_id, workflow_execution_id: execution.parent_workflow_execution_id, event_type: "orchestration.plan_completed", event_data: { plan_id: orchestrationPlanId }, idempotency_key: aggregateKey });
-                await triggerWorkflow({ organization_id: body.organization_id, user_id: parent.input_data?.user_id || null, case_id: execution.case_id, conversation_id: parent.input_data?.conversation_id || null, workflow_code: "PE08", request_id: parent.input_data?.request_id || crypto.randomUUID(), correlation_id: parent.input_data?.correlation_id || parent.input_data?.conversation_id || parent.id, idempotency_key: `${aggregateKey}:pe08`, workflow_execution_id: parent.id, action_type: "orchestration_result", input_data: { ...parentInput, source_channel: sourceChannel, turn_kind: "orchestration_result", content: typeof parentInput.content === "string" ? parentInput.content : "", orchestration_result: { plan_id: orchestrationPlanId, status: advanced.outcome, task_results: taskResults }, analysis_ids: [], analysis_files: [] } }, { path: assistantWebhookPath(sourceChannel) });
+                await triggerWorkflow({ organization_id: body.organization_id, user_id: parent.input_data?.user_id || null, case_id: execution.case_id, conversation_id: parent.input_data?.conversation_id || null, workflow_code: parent.workflow_code, request_id: parent.input_data?.request_id || crypto.randomUUID(), correlation_id: parent.input_data?.correlation_id || parent.input_data?.conversation_id || parent.id, idempotency_key: `${aggregateKey}:${String(parent.workflow_code).toLowerCase()}`, workflow_execution_id: parent.id, action_type: "orchestration_result", input_data: { ...parentInput, source_channel: sourceChannel, turn_kind: "orchestration_result", content: typeof parentInput.content === "string" ? parentInput.content : "", orchestration_result: { plan_id: orchestrationPlanId, status: advanced.outcome, task_results: taskResults }, analysis_ids: [], analysis_files: [] } }, { path: assistantResultPath(parent.workflow_code, sourceChannel) });
               }
             }
           }
@@ -517,7 +619,7 @@ Deno.serve(async (req: Request) => {
             plan_id: waitingTask.plan_id,
             task_id: waitingTask.task_id,
             tool_call_id: waitingTask.tool_call_id || null,
-            source_channel: body.workflow_code === "PE08" ? "dashboard" : execution.input_data?.source_channel || "dashboard",
+            source_channel: execution.input_data?.source_channel || execution.input_data?.input_data?.source_channel || sourceChannel || "dashboard",
             input_data: { ...(execution.input_data?.input_data || {}), ...dependencyContext, ...(waitingTask.input_data || {}), case_id: resolvedCaseId, email_ids: resolvedEmailIds, plan_id: waitingTask.plan_id, task_id: waitingTask.task_id, orchestration: { parent_workflow_execution_id: execution.parent_workflow_execution_id, plan_id: waitingTask.plan_id, task_id: waitingTask.task_id, depends_on: dependencies, dependency_context: dependencyContext } },
           };
           const childExecutionId = await createExecution(admin, childPayload);
@@ -546,10 +648,10 @@ Deno.serve(async (req: Request) => {
           const { data: aggregateEvent } = await admin.from("workflow_events").select("id").eq("organization_id", body.organization_id).eq("idempotency_key", aggregateKey).maybeSingle();
           if (!aggregateEvent) {
             const { data: parent } = await admin.from("workflow_executions").select("id,workflow_code,input_data").eq("id", execution.parent_workflow_execution_id).maybeSingle();
-            if (parent?.workflow_code === "PE08") {
+            if (parent && ["PE08", "PE13"].includes(parent.workflow_code)) {
               const parentInput = parent.input_data?.input_data && typeof parent.input_data.input_data === "object" ? parent.input_data.input_data as Record<string, unknown> : {};
               await admin.from("workflow_events").insert({ organization_id: body.organization_id, workflow_execution_id: execution.parent_workflow_execution_id, event_type: "orchestration.plan_completed", event_data: { plan_id: orchestrationPlanId }, idempotency_key: aggregateKey });
-              await triggerWorkflow({ organization_id: body.organization_id, user_id: parent.input_data?.user_id || null, case_id: execution.case_id, conversation_id: parent.input_data?.conversation_id || null, workflow_code: "PE08", request_id: parent.input_data?.request_id || crypto.randomUUID(), correlation_id: parent.input_data?.correlation_id || parent.input_data?.conversation_id || parent.id, idempotency_key: `${aggregateKey}:pe08`, workflow_execution_id: parent.id, action_type: "orchestration_result", input_data: { ...parentInput, source_channel: sourceChannel, turn_kind: "orchestration_result", content: typeof parentInput.content === "string" ? parentInput.content : "", orchestration_result: { plan_id: orchestrationPlanId, status: planTasks?.some((planTask: { status: string }) => planTask.status !== "completed") ? "partial" : "completed", task_results: planTasks }, analysis_ids: [], analysis_files: [] } }, { path: assistantWebhookPath(sourceChannel) });
+              await triggerWorkflow({ organization_id: body.organization_id, user_id: parent.input_data?.user_id || null, case_id: execution.case_id, conversation_id: parent.input_data?.conversation_id || null, workflow_code: parent.workflow_code, request_id: parent.input_data?.request_id || crypto.randomUUID(), correlation_id: parent.input_data?.correlation_id || parent.input_data?.conversation_id || parent.id, idempotency_key: `${aggregateKey}:${String(parent.workflow_code).toLowerCase()}`, workflow_execution_id: parent.id, action_type: "orchestration_result", input_data: { ...parentInput, source_channel: sourceChannel, turn_kind: "orchestration_result", content: typeof parentInput.content === "string" ? parentInput.content : "", orchestration_result: { plan_id: orchestrationPlanId, status: planTasks?.some((planTask: { status: string }) => planTask.status !== "completed") ? "partial" : "completed", task_results: planTasks }, analysis_ids: [], analysis_files: [] } }, { path: assistantResultPath(parent.workflow_code, sourceChannel) });
             }
           }
         }
@@ -567,7 +669,7 @@ Deno.serve(async (req: Request) => {
           .select("id,workflow_code,input_data")
           .eq("id", execution.parent_workflow_execution_id)
           .maybeSingle();
-        if (parent?.workflow_code === "PE08") {
+        if (parent && ["PE08", "PE13"].includes(parent.workflow_code)) {
           const parentInput = parent.input_data?.input_data && typeof parent.input_data.input_data === "object"
             ? parent.input_data.input_data as Record<string, unknown>
             : {};
@@ -577,7 +679,7 @@ Deno.serve(async (req: Request) => {
             user_id: parent.input_data?.user_id || null,
             case_id: execution.case_id,
             conversation_id: parent.input_data?.conversation_id || null,
-            workflow_code: "PE08",
+            workflow_code: parent.workflow_code,
             request_id: parent.input_data?.request_id || crypto.randomUUID(),
             correlation_id: parent.input_data?.correlation_id || parent.input_data?.conversation_id || parent.id,
             idempotency_key: `${parent.input_data?.idempotency_key || parent.id}:orchestration-result:${execution.id}`,
@@ -593,7 +695,7 @@ Deno.serve(async (req: Request) => {
               analysis_ids: [],
               analysis_files: [],
             },
-          }, { path: assistantWebhookPath(sourceChannel) });
+          }, { path: assistantResultPath(parent.workflow_code, sourceChannel) });
           await admin.from("workflow_events").insert({
             organization_id: body.organization_id,
             workflow_execution_id: execution.id,
@@ -654,6 +756,10 @@ Deno.serve(async (req: Request) => {
         request_id: requestId,
         source_channel: sourceChannel,
         external_message_id: inputData.external_message_id || null,
+        ...(sourceChannel === "whatsapp" ? {
+          whatsapp_delivery_pending: ["template", "interactive"].includes(String(outputData.whatsapp_delivery)),
+          whatsapp_delivery_status: outputData.whatsapp_delivery === "template" ? "template_required" : outputData.whatsapp_delivery === "interactive" ? "quick_reply_required" : outputData.whatsapp_delivery === "session" ? "delivered_in_session" : "not_sent",
+        } : {}),
       };
       const { data: existingMessages, error: existingMessagesError } = await admin
         .from("messages")
@@ -770,6 +876,27 @@ Deno.serve(async (req: Request) => {
         }
         const responseMessageId = persistedMessages.find((message) => message.sender_type === "ai")?.id;
         const sourceMessageId = persistedMessages.find((message) => message.sender_type === "human")?.id || existingHumanMessage?.id || null;
+        if (sourceChannel === "whatsapp" && responseMessageId && ["template", "interactive"].includes(String(outputData.whatsapp_delivery))) {
+          const deliveryMode = outputData.whatsapp_delivery === "interactive" ? "interactive" : "template";
+          const templateMessageSid = await sendWhatsAppTemplate(admin, {
+            organizationId: body.organization_id,
+            userId: String(execution.input_data?.user_id || inputData.user_id || ""),
+            accountSid: typeof inputData.twilio_account_sid === "string" ? inputData.twilio_account_sid : null,
+            conversationId,
+            creationId: creationRefs[0]?.creation_id || null,
+            response: responseContent,
+            mode: deliveryMode,
+          });
+          await updateWhatsAppDeliveryMetadata(admin, responseMessageId, {
+            pending: !templateMessageSid,
+            status: templateMessageSid ? deliveryMode === "interactive" ? "quick_reply_sent" : "template_sent" : deliveryMode === "interactive" ? "quick_reply_not_delivered" : "template_not_delivered",
+            messageSid: templateMessageSid,
+          });
+          if (templateMessageSid) await clearPendingWhatsAppDelivery(admin, conversationId, responseMessageId);
+        } else if (sourceChannel === "whatsapp" && responseMessageId && outputData.whatsapp_delivery === "session") {
+          await updateWhatsAppDeliveryMetadata(admin, responseMessageId, { pending: false, status: "delivered_in_session" });
+          await clearPendingWhatsAppDelivery(admin, conversationId, responseMessageId);
+        }
         if (requestId) {
           await admin.from("assistant_requests").update({ source_message_id: sourceMessageId, response_message_id: responseMessageId || null, completed_at: responseMessageId ? new Date().toISOString() : null, updated_at: new Date().toISOString() }).eq("request_id", requestId).eq("organization_id", body.organization_id);
         }
@@ -963,11 +1090,16 @@ Deno.serve(async (req: Request) => {
             payload: commandPayload,
             idempotency_key: `${resultKey}:command`,
           });
+          const targetRequestId = crypto.randomUUID();
+          const targetCorrelationId = execution.input_data?.correlation_id || execution.id;
+          const dispatchInput = targetWorkflowCode === "COMMAND01"
+            ? { ...commandPayload, confirmed: true }
+            : { command_type: commandType, payload: commandPayload };
           const targetExecutionId = await createExecution(admin, {
             event_type: "command_dispatch",
             workflow_code: targetWorkflowCode,
-            request_id: crypto.randomUUID(),
-            correlation_id: execution.input_data?.correlation_id || execution.id,
+            request_id: targetRequestId,
+            correlation_id: targetCorrelationId,
             idempotency_key: `${resultKey}:${targetWorkflowCode}`,
             organization_id: body.organization_id,
             case_id: execution.case_id,
@@ -976,7 +1108,7 @@ Deno.serve(async (req: Request) => {
             action_id: execution.action_id,
             decision_id: decisionId,
             command_id: commandId,
-            input_data: { command_type: commandType, payload: commandPayload },
+            input_data: dispatchInput,
           });
           await triggerWorkflow({
             organization_id: body.organization_id,
@@ -986,8 +1118,10 @@ Deno.serve(async (req: Request) => {
             command_id: commandId,
             action_type: commandType,
             workflow_code: targetWorkflowCode,
+            request_id: targetRequestId,
+            correlation_id: targetCorrelationId,
             workflow_execution_id: targetExecutionId,
-            input_data: { command_type: commandType, payload: commandPayload },
+            input_data: dispatchInput,
           });
           await admin.from("commands").update({ status: "dispatched" }).eq("id", commandId);
           dispatched = { command_id: commandId, target_workflow_code: targetWorkflowCode, workflow_execution_id: targetExecutionId };

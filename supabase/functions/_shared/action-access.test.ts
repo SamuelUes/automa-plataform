@@ -1,4 +1,6 @@
-import { actionAllowedForRole, actionApprovalSource, canManageConnection, canUseCalendarConnection } from "./action-access.ts";
+import { actionAllowedForRole, actionApprovalSource, canManageConnection, canUseCalendarConnection, shouldApplyActionRateLimit } from "./action-access.ts";
+
+declare const Deno: { test(name: string, fn: () => void | Promise<void>): void };
 
 const actor = { userId: "user-1", role: "agent", departmentId: "dept-1" };
 
@@ -7,6 +9,11 @@ Deno.test("direct user requests are distinct from assistant and pending-approval
   if (actionApprovalSource(true, false, "connect_mailbox", null) !== "assistant") throw new Error("internal calls must use assistant authority");
   if (actionApprovalSource(false, true, "send_email", "pending") !== "assistant") throw new Error("an unapproved pending action must not become a direct action");
   if (actionApprovalSource(false, true, "reject_approval", "rejected") !== "user") throw new Error("a direct rejection must not need another approval");
+});
+
+Deno.test("internal service actions do not call the JWT-bound user rate limiter", () => {
+  if (!shouldApplyActionRateLimit(false)) throw new Error("direct user requests must remain rate limited");
+  if (shouldApplyActionRateLimit(true)) throw new Error("internal service calls have no auth.uid for this limiter");
 });
 
 Deno.test("manual actions still enforce minimum dashboard roles", () => {

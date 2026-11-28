@@ -1,4 +1,4 @@
-const DEFAULT_SITE_URL = "http://localhost:3000";
+const DEFAULT_SITE_URL = "https://manisa.impulsatec.digital";
 
 function normalizeSiteUrl(value: string): string {
   return value.trim().replace(/\/+$/, "");

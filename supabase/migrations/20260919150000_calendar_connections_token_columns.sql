@@ -7,4 +7,15 @@ alter table public.calendar_connections
   add column if not exists token_expires_at timestamptz,
   add column if not exists oauth_scope text;
 
-alter publication supabase_realtime add table public.calendar_connections;
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'calendar_connections'
+  ) then
+    alter publication supabase_realtime add table public.calendar_connections;
+  end if;
+end $$;

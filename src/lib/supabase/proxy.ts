@@ -43,32 +43,29 @@ export async function updateSession(request: NextRequest) {
   if (!user && !isPublicPath(pathname)) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
-    url.searchParams.set("redirect", pathname);
+    url.searchParams.set("redirect", `${pathname}${request.nextUrl.search}`);
     return NextResponse.redirect(url);
   }
 
-  // Redirect to dashboard if authenticated and on login page
+  // Authenticated users on public paths go to their home; role-restricted paths fall back to it too
   const isLegalPath = pathname === "/privacy" || pathname === "/terms";
-  if (user && isPublicPath(pathname) && !isLegalPath && pathname !== "/" && pathname !== "/auth/callback" && pathname !== "/reset-password" && pathname !== "/accept-invite") {
-    const url = request.nextUrl.clone();
-    url.pathname = "/dashboard";
-    url.searchParams.delete("redirect");
-    return NextResponse.redirect(url);
-  }
+  const isAuthFlowPath = pathname === "/auth/callback" || pathname === "/reset-password" || pathname === "/accept-invite";
+  const needsHomeRedirect = Boolean(user) && isPublicPath(pathname) && !isLegalPath && !isAuthFlowPath;
+  const needsRoleCheck = Boolean(user) && !isPublicPath(pathname);
 
-  // Role-based page access control
-  if (user && !isPublicPath(pathname)) {
+  if (needsHomeRedirect || needsRoleCheck) {
     const { data: profile } = await supabase
       .from("users")
       .select("role")
-      .eq("id", user.id)
+      .eq("id", user!.id)
       .maybeSingle();
 
     const role = (profile as { role?: string } | null)?.role || "viewer";
+    const home = canAccessPath(role, "/assistant") ? "/assistant" : canAccessPath(role, "/dashboard") ? "/dashboard" : "/notification-center";
 
-    if (!canAccessPath(role, pathname)) {
+    if (needsHomeRedirect || !canAccessPath(role, pathname)) {
       const url = request.nextUrl.clone();
-      url.pathname = "/dashboard";
+      url.pathname = home;
       url.searchParams.delete("redirect");
       return NextResponse.redirect(url);
     }

@@ -12,6 +12,7 @@ Deno.test("capability registry resolves PE03 adapter", () => {
 
 Deno.test("approval policy keeps assistant confirmations and honors direct user initiation", () => {
   if (actionWorkflowByType.sync_emails !== "PE14") throw new Error("email sync must route to PE14");
+  if (actionWorkflowByType.link_document_to_case !== "PE02" || actionRequiresConfirmation("link_document_to_case")) throw new Error("case document linking must run as a non-confirming domain action");
   if (actionRequiresConfirmation("sync_emails")) throw new Error("email sync must not require assistant confirmation");
   if (!actionRequiresConfirmation("send_email")) throw new Error("assistant email sends must remain confirmation-gated");
   if (actionRequiresConfirmation("send_email", "user")) throw new Error("a direct user send must not need a second approval");

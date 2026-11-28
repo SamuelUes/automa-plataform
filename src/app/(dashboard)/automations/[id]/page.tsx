@@ -29,14 +29,14 @@ export default function WorkflowDetailPage() {
     const supabase = createClient();
     const { data: workflowResponse, error: workflowError } = await supabase.functions.invoke("workflows", { body: { operation: "list" } });
     if (workflowError) {
-      setLoadError("No pudimos cargar el workflow. Intenta actualizar la página.");
+      setLoadError("No pudimos cargar el flujo. Intenta actualizar la página.");
       setLoading(false);
       return;
     }
 
     const item = (workflowResponse?.data || []).find((candidate: Record<string, unknown>) => String(candidate.id) === id) as Record<string, unknown> | undefined;
     if (!item) {
-      setLoadError("No encontramos este workflow en tu organización.");
+      setLoadError("No encontramos este flujo en tu organización.");
       setWorkflow(null);
       setLoading(false);
       return;
@@ -50,6 +50,9 @@ export default function WorkflowDetailPage() {
     const selectedWorkflow: Workflow = {
       id: String(item.id),
       code: String(item.code),
+      catalogKey: String(item.catalog_key || item.code),
+      webhookPath: typeof item.webhook_path === "string" ? item.webhook_path : null,
+      manualExecution: item.manual_execution !== false,
       name: String(item.name),
       description: String(item.description || ""),
       status: runtimeStatus || "unknown",
@@ -72,11 +75,11 @@ export default function WorkflowDetailPage() {
     const { data: executionData, error: executionError } = await (supabase as any)
       .from("workflow_executions")
       .select("id,workflow_id,workflow_code,n8n_execution_id,status,trigger_type,started_at,finished_at,case_id")
-      .or(`workflow_id.eq.${id},workflow_code.eq.${selectedWorkflow.code}`)
+      .eq("workflow_id", id)
       .order("started_at", { ascending: false })
       .limit(25);
     if (executionError) {
-      setLoadError("El workflow cargó, pero no pudimos cargar sus ejecuciones.");
+      setLoadError("El flujo cargó, pero no pudimos cargar sus ejecuciones.");
       setExecutions([]);
     } else {
       setExecutions((executionData || []).map((item: Record<string, unknown>) => ({
@@ -113,18 +116,18 @@ export default function WorkflowDetailPage() {
     setRunning(true);
     setNotice(null);
     try {
-      const { error } = await createClient().functions.invoke("workflows", { body: { workflow_code: workflow.code, action_type: "execute_workflow", input_data: { trigger: "manual" } } });
+      const { error } = await createClient().functions.invoke("workflows", { body: { workflow_id: workflow.id, action_type: "execute_workflow", input_data: { trigger: "manual" } } });
       if (error) throw error;
-      setNotice("Workflow enviado a n8n. Actualiza la página cuando recibas el callback.");
+      setNotice("Flujo enviado a n8n. Actualiza la página cuando recibas el callback.");
     } catch {
-      setNotice("No se pudo iniciar el workflow. Revisa la configuración de n8n.");
+      setNotice("No se pudo iniciar el flujo. Revisa la configuración de n8n.");
     } finally {
       setRunning(false);
     }
   }
 
-  if (loading && !workflow) return <div className="flex min-h-64 items-center justify-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Cargando workflow…</div>;
-  if (!workflow) return <div className="space-y-6"><Link href="/automations" className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="h-3.5 w-3.5" />Volver a automatizaciones</Link><Card><CardContent className="p-8 text-center text-sm text-muted-foreground">{loadError || "Workflow no encontrado."}</CardContent></Card></div>;
+  if (loading && !workflow) return <div className="flex min-h-64 items-center justify-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Cargando flujo…</div>;
+  if (!workflow) return <div className="space-y-6"><Link href="/automations" className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="h-3.5 w-3.5" />Volver a automatizaciones</Link><Card><CardContent className="p-8 text-center text-sm text-muted-foreground">{loadError || "Flujo no encontrado."}</CardContent></Card></div>;
 
   return <div className="space-y-6">
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -140,7 +143,7 @@ export default function WorkflowDetailPage() {
     <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
       <div>
         <p className="mb-3 font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground">
-          Automations / {workflow.code}
+          Automatizaciones / {workflow.catalogKey || workflow.code}
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-3xl font-semibold tracking-[-.04em]">{workflow.name}</h1>
@@ -153,10 +156,10 @@ export default function WorkflowDetailPage() {
           <RefreshCw className={loading ? "animate-spin" : ""} />
           Actualizar
         </Button>
-        <Button onClick={() => void execute()} disabled={running || workflow.runtimeStatus !== "active"}>
+        {workflow.manualExecution === false ? null : <Button onClick={() => void execute()} disabled={running || workflow.runtimeStatus !== "active"}>
           {running ? <Loader2 className="animate-spin" /> : <Play />}
           Ejecutar ahora
-        </Button>
+        </Button>}
       </div>
     </div>
     {loadError ? <div role="alert" className="rounded-md border border-warning/40 bg-warning/8 px-4 py-3 text-xs text-warning">
@@ -183,7 +186,7 @@ export default function WorkflowDetailPage() {
                 <thead className="border-y bg-muted/30">
                   <tr className="text-left text-[10px] uppercase tracking-wide text-muted-foreground">
                     <th className="px-5 py-3 font-medium">ID</th>
-                    <th className="px-3 py-3 font-medium"><SortHeader label="Trigger" column="trigger" sortKey={sortKey} sortDirection={sortDirection} onSort={changeSort} /></th>
+                    <th className="px-3 py-3 font-medium"><SortHeader label="Disparador" column="trigger" sortKey={sortKey} sortDirection={sortDirection} onSort={changeSort} /></th>
                     <th className="px-3 py-3 font-medium">Caso</th>
                     <th className="px-3 py-3 font-medium"><SortHeader label="Estado" column="status" sortKey={sortKey} sortDirection={sortDirection} onSort={changeSort} /></th>
                     <th className="px-3 py-3 font-medium"><SortHeader label="Duración" column="duration" sortKey={sortKey} sortDirection={sortDirection} onSort={changeSort} /></th>
@@ -208,7 +211,7 @@ export default function WorkflowDetailPage() {
                 </tbody>
               </table>
             </div>
-            {sortedVisible.length === 0 && <div className="py-14 text-center text-sm text-muted-foreground">No hay ejecuciones registradas para este workflow.</div>}
+            {sortedVisible.length === 0 && <div className="py-14 text-center text-sm text-muted-foreground">No hay ejecuciones registradas para este flujo.</div>}
           </CardContent>
         </Card>
   </div>;

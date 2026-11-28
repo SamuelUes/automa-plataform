@@ -49,7 +49,7 @@ const MAX = {
 
 export async function resolveConversationScope(adapter: QueryAdapter, request: ContextBrokerRequest) {
   const found = await query(adapter, "conversations", {
-    select: "id,organization_id,user_id,case_id,title,conversation_type,status,context,updated_at,created_at",
+    select: "id,organization_id,user_id,case_id,title,conversation_type,status,context,last_activity_at,updated_at,created_at",
     filters: [["id", "eq", request.conversation_id], ["organization_id", "eq", request.organization_id]],
     limit: 1,
   });
@@ -197,19 +197,27 @@ async function searchMyMessages(adapter: QueryAdapter, access: AccessScope, requ
 
 async function scopedSnapshot(adapter: QueryAdapter, request: ContextBrokerRequest, conversation: Conversation, access: AccessScope) {
   const p = request.parameters as Record<string, unknown>;
-  const base = await executeLegacyOperation(adapter, { ...request, parameters: { limit: 20, analysis_ids: p.analysis_ids, analysis_files: p.analysis_files } } as ContextBrokerRequest, conversation) as { data: Record<string, unknown>; refs: unknown[]; coverage: { sources: string[]; loaded_sources: string[]; missing_sources: string[]; truncated_sources: string[]; truncated: boolean } };
-  const queryText = typeof p.query_text === "string" ? p.query_text : "";
-  const extras = await composite([
-    ["department", loadDepartment(adapter, access)],
-    ["memories", queryText ? recallMemories(adapter, access, queryText, 8) : Promise.resolve([])],
-    ["active_tasks", getOrchestrationStatus(adapter, access, conversation.id, {}, 20, true)],
+  const [base, caseBundle, extras] = await Promise.all([
+    executeLegacyOperation(adapter, { ...request, parameters: { limit: 20, analysis_ids: p.analysis_ids, analysis_files: p.analysis_files } } as ContextBrokerRequest, conversation) as Promise<{ data: Record<string, unknown>; refs: unknown[]; coverage: { sources: string[]; loaded_sources: string[]; missing_sources: string[]; truncated_sources: string[]; truncated: boolean } }>,
+    conversation.case_id ? getCaseBundle(adapter, access, conversation.case_id, conversation.id) : Promise.resolve(null),
+    composite([
+      ["department", loadDepartment(adapter, access)],
+      ["memories", typeof p.query_text === "string" && p.query_text ? recallMemories(adapter, access, p.query_text, 8) : Promise.resolve([])],
+      ["active_tasks", getOrchestrationStatus(adapter, access, conversation.id, {}, 20, true)],
+    ]),
   ]);
+  const caseData = caseBundle?.data || {};
   const context = base.data.context && typeof base.data.context === "object" ? base.data.context as Record<string, unknown> : null;
   const contentJson = context?.content_json && typeof context.content_json === "object" ? context.content_json as Record<string, unknown> : {};
   const profile = publicProfile(access);
+  const sources = [...new Set([...base.coverage.sources, ...(caseBundle?.coverage.sources || []), ...extras.coverage.sources])];
+  const loadedSources = [...new Set([...base.coverage.loaded_sources, ...(caseBundle?.coverage.loaded_sources || []), ...extras.coverage.loaded_sources])];
+  const missingSources = [...new Set([...base.coverage.missing_sources, ...(caseBundle?.coverage.missing_sources || []), ...extras.coverage.missing_sources])];
+  const truncatedSources = [...new Set([...base.coverage.truncated_sources, ...(caseBundle?.coverage.truncated_sources || []), ...extras.coverage.truncated_sources])];
   return {
     data: {
       ...base.data,
+      ...caseData,
       ...extras.data,
       user_profile: profile,
       summary: contentJson.summary || null,
@@ -217,14 +225,14 @@ async function scopedSnapshot(adapter: QueryAdapter, request: ContextBrokerReque
       now: new Date().toISOString(),
       timezone: profile.timezone,
     },
-    refs: base.refs,
+    refs: [...base.refs, ...(caseBundle?.refs || []), ...extras.refs],
     coverage: {
-      status: base.coverage.missing_sources.length || extras.coverage.missing_sources.length || base.coverage.truncated ? "PARTIAL" : "COMPLETE",
-      sources: [...base.coverage.sources, ...extras.coverage.sources],
-      loaded_sources: [...base.coverage.loaded_sources, ...extras.coverage.loaded_sources],
-      missing_sources: [...base.coverage.missing_sources, ...extras.coverage.missing_sources],
-      truncated: base.coverage.truncated,
-      truncated_sources: base.coverage.truncated_sources,
+      status: missingSources.length || truncatedSources.length ? "PARTIAL" : "COMPLETE",
+      sources,
+      loaded_sources: loadedSources,
+      missing_sources: missingSources,
+      truncated: truncatedSources.length > 0,
+      truncated_sources: truncatedSources,
     },
   };
 }
@@ -237,7 +245,13 @@ async function executeScopedOperation(adapter: QueryAdapter, request: ContextBro
     case "get_user_profile": return getUserProfile(adapter, access);
     case "get_department_overview": return getDepartmentOverview(adapter, access);
     case "get_briefing": return getBriefing(adapter, access, conversation.id, p);
-    case "get_case_bundle": return getCaseBundle(adapter, access, String(p.case_id));
+    case "get_case_bundle": {
+      const caseId = conversation.conversation_type === "case" ? conversation.case_id : String(p.case_id || "");
+      if (!caseId || conversation.conversation_type === "case" && p.case_id && p.case_id !== caseId) {
+        throw new BrokerError("CONVERSATION_CASE_MISMATCH", "conversations", false);
+      }
+      return getCaseBundle(adapter, access, caseId, conversation.id);
+    }
     case "search_contacts": return searchContacts(adapter, access, p, limit(40));
     case "list_calendar_events": return listCalendarEvents(adapter, access, p, limit(50));
     case "list_pending_work": return listPendingWork(adapter, access, p, limit(30));
@@ -245,8 +259,8 @@ async function executeScopedOperation(adapter: QueryAdapter, request: ContextBro
     case "get_document": return getDocument(adapter, access, p as { kind: string; id: string });
     case "get_orchestration_status": return getOrchestrationStatus(adapter, access, conversation.id, p, limit(40));
     case "search_cases": return searchCases(adapter, access, p, limit(40));
-    case "search_emails": return searchEmails(adapter, access, p, limit(MAX.emails), null);
-    case "get_email_thread": return getEmailThread(adapter, access, p, limit(MAX.emails));
+    case "search_emails": return searchEmails(adapter, access, p, limit(MAX.emails), conversation.case_id);
+    case "get_email_thread": return getEmailThread(adapter, access, p, limit(MAX.emails), conversation.case_id);
     case "search_messages": return searchMyMessages(adapter, access, request);
     default: {
       const caseId = typeof p.case_id === "string" ? p.case_id : conversation.case_id;

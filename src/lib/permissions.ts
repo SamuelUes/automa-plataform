@@ -8,6 +8,20 @@ export const ROLE_HIERARCHY = [
 
 export type Role = (typeof ROLE_HIERARCHY)[number];
 
+/** Spanish display labels for each role. */
+export const ROLE_LABELS: Record<Role, string> = {
+  viewer: "Observador",
+  agent: "Agente",
+  manager: "Supervisor",
+  admin: "Administrador",
+  owner: "Propietario",
+};
+
+/** Returns the Spanish label for a role, or the raw value if unknown. */
+export function roleLabel(role: string): string {
+  return ROLE_LABELS[role as Role] ?? role;
+}
+
 /** Minimum role required to access each dashboard page (hierarchical: role and above). */
 export const PAGE_PERMISSIONS: Record<string, Role> = {
   "/dashboard": "agent",

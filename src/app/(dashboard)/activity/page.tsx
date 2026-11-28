@@ -52,7 +52,7 @@ export default function ActivityPage() {
   return (
   <div className="space-y-7">
     <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-      <div><p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">Operations / Trace</p>
+      <div><p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">Centro de control / Actividad</p>
       <h1 className="text-3xl font-semibold tracking-[-.04em]">Actividad</h1>
       <p className="text-muted-foreground mt-1.5">Una línea de tiempo completa de las decisiones y movimientos del sistema.</p>
       </div><Button variant="outline" onClick={() => void load()}>
@@ -83,11 +83,11 @@ export default function ActivityPage() {
         <CardContent className="p-0">
           <div className="px-5 py-4 border-b flex items-center justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wide">Timeline global</p>
+              <p className="text-xs font-semibold uppercase tracking-wide">Línea de tiempo global</p>
               <p className="text-[11px] text-muted-foreground mt-1">{visible.length} eventos registrados</p>
             </div>
             <Badge variant="secondary">
-              <span className="h-1.5 w-1.5 rounded-full bg-success mr-1.5" />Audit log activo
+              <span className="h-1.5 w-1.5 rounded-full bg-success mr-1.5" />Auditoría activa
             </Badge>
           </div>
           {loading ? <LoadingState compact label="Cargando actividad..." /> : null}

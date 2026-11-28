@@ -1,298 +1,239 @@
 {
-  "id": "pulso-pe08-v4",
-  "name": "PULSO · PE08 · Conversational Context Broker",
+  "id": "BuFaP3nCOrFNV0Wt",
+  "name": "PE08 · Whatsapp Assistant · Supabase",
   "active": false,
+  "description": "Asistente ejecutivo de WhatsApp con entrada Twilio, análisis de documentos y entrega de resultados.",
   "nodes": [
     {
-      "parameters": {"httpMethod":"POST","path":"prologistica-pe08","responseMode":"responseNode","options":{}},
-      "id":"01080000-0000-4000-8000-000000000001",
-      "name":"Webhook Trigger",
-      "type":"n8n-nodes-base.webhook",
-      "typeVersion":2.1,
-      "position":[0,0]
+      "parameters": { "httpMethod": "POST", "path": "prologistica-pe08", "authentication": "headerAuth", "responseMode": "responseNode", "options": {} },
+      "id": "56864fe8-f7bf-482f-a71a-74138919a18c",
+      "name": "PE08 Assistant Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [100, 300],
+      "webhookId": "14614ed9-5396-4f62-b29a-e00bee03421f",
+      "credentials": { "httpHeaderAuth": { "id": "Pc04UURgPB7W4Fuf", "name": "Header Auth account" } }
     },
     {
-      "parameters": {"mode":"runOnceForAllItems","jsCode":"const input = $input.first().json;\nconst request = input.input_data?.context_request;\nif (input.workflow_code !== 'PE08' || !input.workflow_execution_id || !input.request_id || !input.organization_id || !input.conversation_id || !request || request.operation !== 'get_context_snapshot' || request.organization_id !== input.organization_id || request.conversation_id !== input.conversation_id || request.request_id !== input.request_id || (request.case_id !== null && request.case_id !== undefined && typeof request.case_id !== 'string') || input.input_data?.context_contract_version !== 'conversation-context.v2') throw new Error('INVALID_PE08_CONVERSATIONAL_ENVELOPE');\nreturn [{json: {...input, _pe08: {contextCalls: 0, actionCalls: 0, context: null, toolCalls: []}}}];"},
-      "id":"01080000-0000-4000-8000-000000000002",
-      "name":"Validate conversational PE08 envelope",
-      "type":"n8n-nodes-base.code",
-      "typeVersion":2,
-      "position":[260,0]
-    },
-    {
-      "parameters":{
-        "method":"POST",
-        "url":"={{ $env.PROLOGISTICA_EDGE_FUNCTION_URL + '/conversation-context' }}",
-        "sendHeaders":true,
-        "headerParameters":{
-          "parameters":[
-            {
-              "name":"x-prologistica-secret",
-              "value":"={{ $env.N8N_INGRESS_SECRET }}"
-            }
-          ]
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [{ "leftValue": "={{ $json.body.action_type }}", "rightValue": "send_whatsapp", "operator": { "type": "string", "operation": "equals" } }],
+          "combinator": "and"
         },
-        "sendBody":true,
-        "specifyBody":"json",
-        "jsonBody":"={{ JSON.stringify($json.input_data.context_request) }}",
-        "options":{}
+        "options": {}
       },
-      "id":"01080000-0000-4000-8000-000000000003",
-      "name":"POST conversation-context get_context_snapshot",
-      "type":"n8n-nodes-base.httpRequest",
-      "typeVersion":4.2,
-      "position":[520,0],
-      "retryOnFail":true,
-      "maxTries":2
+      "id": "8c57ebe5-a520-453b-aacd-10f87889cbb2",
+      "name": "Route WhatsApp send command?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [300, 300]
     },
     {
-      "parameters":{
-        "mode":"runOnceForAllItems",
-        "jsCode":"const input = $('Validate conversational PE08 envelope').first().json;\nconst broker = $input.first().json;\nconst snapshot = broker.data || broker;\nconst tools = [{name:'get_context_snapshot',operation:'get_context_snapshot',parameters:{limit:'number'}},{name:'search_emails',operation:'search_emails',parameters:{query:'string',status:'string',direction:'inbound|outbound',from:'string',to:'string',limit:'number',cursor:'string'}},{name:'get_email_thread',operation:'get_email_thread',parameters:{email_id:'uuid',thread_id:'uuid',limit:'number',cursor:'string'}},{name:'search_messages',operation:'search_messages',parameters:{query:'string',sender_type:'string',role:'string',channel:'string',from:'string',to:'string',limit:'number',cursor:'string'}},{name:'list_email_drafts',operation:'list_email_drafts',parameters:{status:'string',case_id:'uuid',conversation_id:'uuid',limit:'number',cursor:'string'}},{name:'get_case_context',operation:'get_case_context',parameters:{case_id:'uuid',limit:'number'}},{name:'search_cases',operation:'search_cases',parameters:{query:'string',status:'string',limit:'number',cursor:'string'}},{name:'list_case_delegations',operation:'list_case_delegations',parameters:{case_id:'uuid',status:'string',limit:'number',cursor:'string'}},{name:'list_case_followups',operation:'list_case_followups',parameters:{case_id:'uuid',status:'string',limit:'number',cursor:'string'}},{name:'get_related_activity',operation:'get_related_activity',parameters:{case_id:'uuid',conversation_id:'uuid',activity_type:'string',from:'string',to:'string',limit:'number',cursor:'string'}}];\nreturn [{json:{...input,_pe08:{...input._pe08,contextCalls:1,context:snapshot,tools,toolCalls:[]}}}];"},
-      "id":"01080000-0000-4000-8000-000000000004",
-      "name":"Normalize context and expose bounded tool definitions",
-      "type":"n8n-nodes-base.code",
-      "typeVersion":2,
-      "position":[780,0]
-    },
-    {
-      "parameters":{"method":"POST","url":"={{ $env.N8N_WEBHOOK_URL + '/webhook/prologistica-orq01' }}","sendHeaders":true,"headerParameters":{"parameters":[{"name":"x-prologistica-secret","value":"={{ $env.N8N_INGRESS_SECRET }}"}]},"sendBody":true,"specifyBody":"json","jsonBody":"={{ JSON.stringify(Object.assign({}, $json, { parent_workflow_code: 'PE08', workflow_code: 'PE08', parent_workflow_execution_id: $json.workflow_execution_id, input_data: Object.assign({}, $json.input_data || {}, { content: ($json.input_data && $json.input_data.content) || '', analysis_ids: ($json.input_data && $json.input_data.analysis_ids) || [], analysis_files: ($json.input_data && $json.input_data.analysis_files) || [], intent_hint: ($json.input_data && $json.input_data.intent_hint) || null }) })) }}","options":{}},
-      "id":"01080000-0000-4000-8000-000000000005",
-      "name":"Invoke configured AI/orchestrator model",
-      "type":"n8n-nodes-base.httpRequest",
-      "typeVersion":4.2,
-      "position":[1040,0]
-    },
-    {
-      "parameters":{
-        "mode":"runOnceForAllItems",
-        "jsCode":"const original = $('Normalize context and expose bounded tool definitions').first().json;\nconst model = $input.first().json;\nconst result = model.data || model;\nconst requestedToolCalls = Array.isArray(result.tool_calls) ? result.tool_calls : [];\nif (requestedToolCalls.length > 5) throw new Error('PE08_CONTEXT_CALL_LIMIT_EXCEEDED');\nconst allowed = new Set(['get_context_snapshot','search_emails','get_email_thread','search_messages','list_email_drafts','get_case_context','search_cases','list_case_delegations','list_case_followups','get_related_activity']);\nfor (const call of requestedToolCalls) { if (!call || !allowed.has(call.operation) || !call.parameters || typeof call.parameters !== 'object' || Array.isArray(call.parameters)) throw new Error('UNKNOWN_CONTEXT_OPERATION'); }\n// This executable path intentionally performs one deterministic bounded call; max 5 is validation-only until a loop node is introduced.\nconst toolCalls = requestedToolCalls.slice(0,1);\nreturn [{json:{...original,_pe08:{...original._pe08,model:result,toolCalls,toolCallsRequested:requestedToolCalls.length,toolCallsExecuted:toolCalls.length}}}];"},
-      "id":"01080000-0000-4000-8000-000000000006",
-      "name":"Validate bounded tool calls (max 5)",
-      "type":"n8n-nodes-base.code",
-      "typeVersion":2,
-      "position":[1300,0]
-    },
-    {
-      "parameters":{
-        "conditions":{
-          "boolean":[
-            {
-              "value1":"={{ ($json._pe08.toolCalls || []).length > 0 }}",
-              "operation":"isTrue"
-            }
-          ]
-        }
+      "parameters": {
+        "from": "+14155238886",
+        "to": "={{ String($('PE08 Assistant Webhook').first().json.body.input_data.to_number || '').replace(/^whatsapp:/i, '') }}",
+        "toWhatsapp": true,
+        "message": "={{ $('PE08 Assistant Webhook').first().json.body.input_data.message || '' }}",
+        "options": {}
       },
-      "id":"01080000-0000-4000-8000-000000000007a",
-      "name":"If tool call is present",
-      "type":"n8n-nodes-base.if",
-      "typeVersion":2,
-      "position":[1430,0]
+      "id": "4006ef40-76bf-4018-aaf8-89b0ecd1a579",
+      "name": "Twilio · Send WhatsApp response",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [500, 300],
+      "credentials": { "twilioApi": { "id": "IH4dnh4V8sn2r0bZ", "name": "Twilio account" } }
     },
     {
-      "parameters":{
-        "method":"POST",
-        "url":"={{ $env.PROLOGISTICA_EDGE_FUNCTION_URL + '/conversation-context' }}",
-        "sendHeaders":true,
-        "headerParameters":{
-          "parameters":[
-            {
-              "name":"x-prologistica-secret",
-              "value":"={{ $env.N8N_INGRESS_SECRET }}"
-            }
-          ]
+      "parameters": { "respondWith": "json", "responseBody": "={{ JSON.stringify({ accepted: true, workflow_code: \"PE08\" }) }}", "options": {} },
+      "id": "12f3a745-9d27-4e44-b658-833edd8c735c",
+      "name": "Respond PE08",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://n8n.impulsatec.digital/webhook/prologistica-pe08-assistant",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('PE08 Assistant Webhook').first().json.body) }}",
+        "options": { "timeout": 20000 }
+      },
+      "id": "069dd3f8-cad5-48a4-905f-0c23bf701813",
+      "name": "Forward PE08 v5 turn",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [500, 450],
+      "credentials": { "httpHeaderAuth": { "id": "Pc04UURgPB7W4Fuf", "name": "Header Auth account" } }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [{ "leftValue": "={{ $('PE08 Assistant Webhook').item.json.body.input_data.source_channel || $('PE08 Assistant Webhook').item.json.body.input_data.channel }}", "rightValue": "whatsapp", "operator": { "type": "string", "operation": "equals" } }],
+          "combinator": "and"
         },
-        "sendBody":true,
-        "specifyBody":"json",
-        "jsonBody":"={{ JSON.stringify({operation:$json._pe08.toolCalls[0]?.operation,organization_id:$json.organization_id,conversation_id:$json.conversation_id,case_id:$json.case_id,request_id:$json.request_id,parameters:$json._pe08.toolCalls[0]?.parameters || {}}) }}",
-        "options":{}
+        "options": {}
       },
-      "id":"01080000-0000-4000-8000-000000000007",
-      "name":"POST conversation-context bounded tool call",
-      "type":"n8n-nodes-base.httpRequest",
-      "typeVersion":4.2,
-      "position":[1560,0]
+      "id": "8a47568a-abc4-4ecd-8417-cbcd34b73637",
+      "name": "PE08 · Route inactivity timer",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [500, 600]
     },
     {
-      "parameters":{
-        "mode":"runOnceForAllItems",
-        "jsCode":"const input = $('Validate bounded tool calls (max 5)').first().json;\nconst toolResult = $input.first().json;\nconst model = input._pe08.model || {};\nconst rawActionRequests = Array.isArray(model.action_requests) ? model.action_requests : [];\nconst actionRequests = rawActionRequests.map((action, index) => ({ ...action, action_type: action.action_type || action.action || action.type, input_data: action.input_data || action.parameters || {}, idempotency_key: action.idempotency_key || `${input.request_id}:action:${index + 1}` }));\nlet formDecision = null;\ntry { const parsedForm = JSON.parse(String(input.input_data?.content || '')); formDecision = parsedForm && typeof parsedForm.decision === 'string' ? parsedForm.decision : null; } catch {}\nif (['reject', 'consult', 'validate'].includes(formDecision)) actionRequests.length = 0;\nconst workflowByAction = {create_case:'COMMAND01',search_emails:'COMMAND01',link_emails_to_case:'COMMAND01',approve_email:'PE07',reject_approval:'PE07',delegate_case:'PE04',send_email:'PE07',create_email_draft:'PE03',schedule_follow_up:'PE06',resolve_case:'PE12',verify_case:'PE12',close_case:'PE12',analyze_document:'DOC_ANALYSIS01',analyze_documents:'DOC_ANALYSIS01',create_document:'CREATOR01'};\nconst orchestrationPlan = model.orchestration_plan && typeof model.orchestration_plan === 'object' && !Array.isArray(model.orchestration_plan) ? model.orchestration_plan : null;\nif (orchestrationPlan && (!Array.isArray(orchestrationPlan.tasks) || orchestrationPlan.tasks.length < 1 || orchestrationPlan.tasks.length > 10 || typeof orchestrationPlan.plan_id !== 'string')) throw new Error('MALFORMED_ORCHESTRATION_PLAN');\nif (actionRequests.length > 3) throw new Error('PE08_ACTION_REQUEST_LIMIT_EXCEEDED');\nfor (const action of actionRequests) { if (!action || !workflowByAction[action.action_type] || typeof action.idempotency_key !== 'string' || !action.input_data || typeof action.input_data !== 'object' || Array.isArray(action.input_data)) throw new Error('MALFORMED_ACTION_REQUEST'); }\nconst dispatchableActions = actionRequests.filter((action) => action.explicit_order === true || action.confirmed === true);\nconst blockedActions = actionRequests.filter((action) => action.explicit_order !== true && action.confirmed !== true);\nconst workflowCalls = dispatchableActions.map((action, index) => ({workflow_code:workflowByAction[action.action_type],input_data:{...action.input_data,action_type:action.action_type,idempotency_key:action.idempotency_key},tool_call_id:action.tool_call_id || `${input.request_id}:action:${index + 1}`,action_type:action.action_type}));\nreturn [{json:{...input,_pe08:{...input._pe08,toolResult,actionRequests,blockedActions,workflowCalls}}}];"},
-      "id":"01080000-0000-4000-8000-000000000008",
-      "name":"Validate structured action_requests (max 3)",
-      "type":"n8n-nodes-base.code",
-      "typeVersion":2,
-      "position":[1820,0]
+      "parameters": { "amount": 15, "unit": "minutes" },
+      "id": "1c48f803-7eca-48f1-b3ac-f9b68cae7d89",
+      "name": "PE08 · WhatsApp inactivity timer",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [700, 600],
+      "webhookId": "ec239d38-e076-40ff-99f1-f0cc6a98bae5"
     },
     {
-      "parameters":{
-        "conditions":{
-          "boolean":[
-            {
-              "value1":"={{ ($json._pe08.workflowCalls || []).length > 0 }}",
-              "operation":"isTrue"
-            }
-          ]
-        }
+      "parameters": {
+        "method": "POST",
+        "url": "https://aqackcsunogyyyhclixh.supabase.co/functions/v1/conversation-control",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ operation: 'pause_if_inactive', conversation_id: $('PE08 Assistant Webhook').first().json.body.conversation_id, organization_id: $('PE08 Assistant Webhook').first().json.body.organization_id, timer_id: $('PE08 Assistant Webhook').first().json.body.input_data?.inactivity_timer_id, expected_generation: $('PE08 Assistant Webhook').first().json.body.input_data?.inactivity_generation, expected_last_activity_at: $('PE08 Assistant Webhook').first().json.body.input_data?.last_activity_at }) }}",
+        "options": { "timeout": 10000 }
       },
-      "id":"01080000-0000-4000-8000-000000000009a",
-      "name":"If orchestration workflow calls are present",
-      "type":"n8n-nodes-base.if",
-      "typeVersion":2,
-      "position":[1950,0]
+      "id": "178063f2-22b2-43ca-97c1-5feca4fc31c9",
+      "name": "PE08 · Pause if inactive",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 600],
+      "credentials": { "httpHeaderAuth": { "id": "Pc04UURgPB7W4Fuf", "name": "Header Auth account" } }
     },
     {
-      "parameters":{
-        "method":"POST",
-        "url":"={{ $env.PROLOGISTICA_EDGE_FUNCTION_URL + '/workflow-bridge' }}",
-        "sendHeaders":true,
-        "headerParameters":{
-          "parameters":[
-            {
-              "name":"x-prologistica-secret",
-              "value":"={{ $env.N8N_INGRESS_SECRET }}"
-            }
-          ]
+      "parameters": { "amount": 15, "unit": "minutes" },
+      "id": "d5ddbd58-70de-42a2-8947-f8556ad9c8df",
+      "name": "PE08 · Inactivity timer",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [700, 750],
+      "webhookId": "7694b2dc-a179-4138-8dd0-894b0004f09e"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [{ "leftValue": "={{ $('PE08 Assistant Webhook').item.json.body.input_data.source_channel || $('PE08 Assistant Webhook').item.json.body.input_data.channel }}", "rightValue": "whatsapp", "operator": { "type": "string", "operation": "equals" } }],
+          "combinator": "and"
         },
-        "sendBody":true,
-        "specifyBody":"json",
-        "jsonBody":"={{ JSON.stringify({operation:'dispatch_orchestration',workflow_code:'PE08',parent_workflow_execution_id:$json.workflow_execution_id,workflow_execution_id:$json.workflow_execution_id,organization_id:$json.organization_id,conversation_id:$json.conversation_id,case_id:$json.case_id,request_id:$json.request_id,input_data:{content:$json.input_data.content,source_channel:$json.input_data.source_channel},orchestration_plan:$json._pe08.model?.orchestration_plan || null,workflow_calls:$json._pe08.workflowCalls || [],idempotency_key:'pe08-actions:'+$json.request_id}) }}",
-        "options":{}
+        "options": {}
       },
-      "id":"01080000-0000-4000-8000-000000000009",
-      "name":"POST orchestration bridge structured workflow_calls",
-      "type":"n8n-nodes-base.httpRequest",
-      "typeVersion":4.2,
-      "position":[2080,0],
-      "continueOnFail":true
+      "id": "1ec4fb87-c2ec-4bae-84e1-7ee19a24875b",
+      "name": "PE08 · WhatsApp paused?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1100, 600]
     },
     {
-      "parameters":{
-        "mode":"runOnceForAllItems",
-        "jsCode":"const input = $('Validate structured action_requests (max 3)').first().json;\nconst bridge = $input.first().json;\nconst model = input._pe08.model || {};\nconst response = typeof model.response === 'string' ? model.response : (typeof model.content === 'string' ? model.content : '');\nconst coverage = model.coverage || input._pe08.context?.coverage;\nif (!response || !coverage) throw new Error('INVALID_PE08_RESULT');\nreturn [{json:{...input,output_data:{response,coverage,context_refs:model.context_refs || [],action_requests:input._pe08.actionRequests || [],blocked_actions:input._pe08.blockedActions || [],workflow_calls:input._pe08.workflowCalls || [],ui:model.ui || (input._pe08.blockedActions?.length ? {type:'selection_form',title:'Confirma la acción',description:'La solicitud no contiene una orden explícita. Revisa y confirma antes de continuar.',submit_label:'Confirmar y continuar',decision:'confirm',fields:[],action:{type:input._pe08.blockedActions[0].action_type,requires_confirmation:true,input_data:{...(input._pe08.blockedActions[0].input_data || {}),confirmation_challenge:input._pe08.blockedActions[0].confirmation_challenge}} : null),context_calls_requested:input._pe08.toolCallsRequested || 0,context_calls_executed:input._pe08.toolCallsExecuted || 0,external_effects:bridge.external_effects || 0,network_access:bridge.network_access || false}}}];"},
-      "id":"01080000-0000-4000-8000-000000000010",
-      "name":"Validate conversational PE08 result",
-      "type":"n8n-nodes-base.code",
-      "typeVersion":2,
-      "position":[2340,0]
+      "parameters": {
+        "from": "+14155238886",
+        "to": "={{ String($('PE08 Assistant Webhook').item.json.body.input_data.from_number || '').replace(/^whatsapp:/i, '') }}",
+        "toWhatsapp": true,
+        "message": "La conversación quedará en pausa hasta que envíes otro mensaje. Si no recibimos respuesta en 8 horas, se marcará como finalizada.",
+        "options": {}
+      },
+      "id": "7635e454-625c-426f-ab8d-fc5fbaea8e85",
+      "name": "PE08 · Send pause notice",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [1300, 600],
+      "credentials": { "twilioApi": { "id": "IH4dnh4V8sn2r0bZ", "name": "Twilio account" } }
     },
     {
-      "parameters":{
-        "method":"POST",
-        "url":"={{ $env.PROLOGISTICA_EDGE_FUNCTION_URL + '/webhooks' }}",
-        "sendHeaders":true,
-        "headerParameters":{
-          "parameters":[
-            {
-              "name":"x-prologistica-secret",
-              "value":"={{ $env.N8N_INGRESS_SECRET }}"
-            }
-          ]
+      "parameters": { "amount": 8, "unit": "hours" },
+      "id": "2de3c674-895b-4108-8494-09151f5bfb10",
+      "name": "PE08 · WhatsApp close timer",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1500, 600],
+      "webhookId": "b7648ab9-4ddb-47c5-bf1c-89d52f29e7b1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://aqackcsunogyyyhclixh.supabase.co/functions/v1/conversation-control",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ operation: 'close', conversation_id: $('PE08 Assistant Webhook').item.json.body.conversation_id, organization_id: $('PE08 Assistant Webhook').item.json.body.organization_id, expected_paused_at: $('PE08 · Pause if inactive').item.json.conversation?.paused_at || null }) }}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "89c4abd5-3a55-4beb-b8ed-7954868b113b",
+      "name": "PE08 · Close if no reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1700, 600],
+      "credentials": { "httpHeaderAuth": { "id": "Pc04UURgPB7W4Fuf", "name": "Header Auth account" } }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [{ "leftValue": "={{ $json.closed }}", "rightValue": true, "operator": { "type": "boolean", "operation": "true" } }],
+          "combinator": "and"
         },
-        "sendBody":true,
-        "specifyBody":"json",
-        "jsonBody":"={{ JSON.stringify({workflow_execution_id:$json.workflow_execution_id,workflow_code:'PE08',organization_id:$json.organization_id,conversation_id:$json.conversation_id,case_id:$json.case_id,request_id:$json.request_id,status:'success',idempotency_key:'pe08-callback:'+$json.request_id,output_data:$json.output_data,error_data:{}}) }}",
-        "options":{}
+        "options": {}
       },
-      "id":"01080000-0000-4000-8000-000000000011",
-      "name":"POST callback to webhooks",
-      "type":"n8n-nodes-base.httpRequest",
-      "typeVersion":4.2,
-      "position":[2600,0]
+      "id": "d234e995-54ef-4808-bd7d-c4c433e3a962",
+      "name": "PE08 · Closed by inactivity?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1900, 600]
     },
     {
-      "parameters":{
-        "respondWith":"json",
-        "responseBody":"={{ JSON.stringify({accepted:true,workflow_code:'PE08',workflow_execution_id:$json.workflow_execution_id}) }}",
-        "options":{}
+      "parameters": {
+        "from": "+14155238886",
+        "to": "={{ String($('PE08 Assistant Webhook').item.json.body.input_data.from_number || '').replace(/^whatsapp:/i, '') }}",
+        "toWhatsapp": true,
+        "message": "La conversación se ha marcado como finalizada por falta de actividad. Puedes iniciar una nueva conversación cuando lo necesites.",
+        "options": {}
       },
-      "id":"01080000-0000-4000-8000-000000000012",
-      "name":"Respond accepted",
-      "type":"n8n-nodes-base.respondToWebhook",
-      "typeVersion":1.1,
-      "position":[2860,0]
+      "id": "5c364188-547c-4c29-baff-bf0920284599",
+      "name": "PE08 · Send final notice",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [2100, 600],
+      "credentials": { "twilioApi": { "id": "IH4dnh4V8sn2r0bZ", "name": "Twilio account" } }
     }
   ],
-  "connections":{
-    "Webhook Trigger":{"main":[[{
-      "node":"Validate conversational PE08 envelope",
-      "type":"main",
-      "index":0
-    }]]},
-    "Validate conversational PE08 envelope":{"main":[[{
-      "node":"POST conversation-context get_context_snapshot",
-      "type":"main",
-      "index":0
-    }]]},
-    "POST conversation-context get_context_snapshot":{"main":[[{
-      "node":"Normalize context and expose bounded tool definitions",
-      "type":"main",
-      "index":0
-    }]]},
-    "Normalize context and expose bounded tool definitions":{"main":[[{
-      "node":"Invoke configured AI/orchestrator model",
-      "type":"main",
-      "index":0
-    }]]},
-    "Invoke configured AI/orchestrator model":{"main":[[{
-      "node":"Validate bounded tool calls (max 5)",
-      "type":"main",
-      "index":0
-    }]]},
-    "Validate bounded tool calls (max 5)":{"main":[[{
-      "node":"If tool call is present",
-      "type":"main",
-      "index":0
-    }]]},
-    "If tool call is present":{"main":[[{
-      "node":"POST conversation-context bounded tool call",
-      "type":"main",
-      "index":0
-    }],[{
-      "node":"Validate structured action_requests (max 3)",
-      "type":"main",
-      "index":0
-    }]]},
-    "POST conversation-context bounded tool call":{"main":[[{
-      "node":"Validate structured action_requests (max 3)",
-      "type":"main",
-      "index":0
-    }]]},
-    "Validate structured action_requests (max 3)":{"main":[[{
-      "node":"If orchestration workflow calls are present",
-      "type":"main",
-      "index":0
-    }]]},
-    "If orchestration workflow calls are present":{"main":[[{
-      "node":"POST orchestration bridge structured workflow_calls",
-      "type":"main",
-      "index":0
-    }],[{
-      "node":"Validate conversational PE08 result",
-      "type":"main",
-      "index":0
-    }]]},
-    "POST orchestration bridge structured workflow_calls":{"main":[[{
-      "node":"Validate conversational PE08 result",
-      "type":"main",
-      "index":0
-    }]]},
-    "Validate conversational PE08 result":{"main":[[{
-      "node":"POST callback to webhooks",
-      "type":"main",
-      "index":0
-    }]]},
-    "POST callback to webhooks":{"main":[[{
-      "node":"Respond accepted",
-      "type":"main",
-      "index":0
-    }]]}
+  "connections": {
+    "PE08 Assistant Webhook": { "main": [[{ "node": "Route WhatsApp send command?", "type": "main", "index": 0 }]] },
+    "Route WhatsApp send command?": { "main": [[{ "node": "Twilio · Send WhatsApp response", "type": "main", "index": 0 }], [{ "node": "Forward PE08 v5 turn", "type": "main", "index": 0 }, { "node": "PE08 · Route inactivity timer", "type": "main", "index": 0 }]] },
+    "Twilio · Send WhatsApp response": { "main": [[{ "node": "Respond PE08", "type": "main", "index": 0 }]] },
+    "Forward PE08 v5 turn": { "main": [[{ "node": "Respond PE08", "type": "main", "index": 0 }]] },
+    "PE08 · Route inactivity timer": { "main": [[{ "node": "PE08 · WhatsApp inactivity timer", "type": "main", "index": 0 }], [{ "node": "PE08 · Inactivity timer", "type": "main", "index": 0 }]] },
+    "PE08 · WhatsApp inactivity timer": { "main": [[{ "node": "PE08 · Pause if inactive", "type": "main", "index": 0 }]] },
+    "PE08 · Inactivity timer": { "main": [[{ "node": "PE08 · Pause if inactive", "type": "main", "index": 0 }]] },
+    "PE08 · Pause if inactive": { "main": [[{ "node": "PE08 · WhatsApp paused?", "type": "main", "index": 0 }]] },
+    "PE08 · WhatsApp paused?": { "main": [[{ "node": "PE08 · Send pause notice", "type": "main", "index": 0 }]] },
+    "PE08 · Send pause notice": { "main": [[{ "node": "PE08 · WhatsApp close timer", "type": "main", "index": 0 }]] },
+    "PE08 · WhatsApp close timer": { "main": [[{ "node": "PE08 · Close if no reply", "type": "main", "index": 0 }]] },
+    "PE08 · Close if no reply": { "main": [[{ "node": "PE08 · Closed by inactivity?", "type": "main", "index": 0 }]] },
+    "PE08 · Closed by inactivity?": { "main": [[{ "node": "PE08 · Send final notice", "type": "main", "index": 0 }]] }
   },
-  "settings":{
-    "executionOrder":"v1"
-  },
-  "staticData":null,
-  "pinData":{},
-  "versionId":"pulso-pe08-v4",
-  "tags":[]
+  "settings": { "executionOrder": "v1", "errorWorkflow": "lrb5WaELPE9dmkqR", "binaryMode": "separate" },
+  "staticData": null,
+  "pinData": {},
+  "versionId": "8f396611-0691-47b8-86b3-3f4ca6a21d47",
+  "tags": [],
+  "nodeGroups": [
+    { "id": "7d34146b-884f-460d-9f7b-70b239a5d9ef", "name": "Respuesta directa Twilio", "nodeIds": ["4006ef40-76bf-4018-aaf8-89b0ecd1a579"], "description": "Envía por Twilio las respuestas de entrega directa de WhatsApp." },
+    { "id": "b23a66d9-f666-4ebc-b6c6-28302a05e144", "name": "Adaptador a PE08 v5", "nodeIds": ["069dd3f8-cad5-48a4-905f-0c23bf701813"], "description": "Reenvía el turno de WhatsApp al runtime compartido de PE08 v5." },
+    { "id": "6c9365fe-108c-444c-aeac-27309e2f39e3", "name": "Timers de inactividad y cierre", "nodeIds": ["8a47568a-abc4-4ecd-8417-cbcd34b73637", "1c48f803-7eca-48f1-b3ac-f9b68cae7d89", "d5ddbd58-70de-42a2-8947-f8556ad9c8df", "178063f2-22b2-43ca-97c1-5feca4fc31c9", "1ec4fb87-c2ec-4bae-84e1-7ee19a24875b", "7635e454-625c-426f-ab8d-fc5fbaea8e85", "2de3c674-895b-4108-8494-09151f5bfb10", "89c4abd5-3a55-4beb-b8ed-7954868b113b", "d234e995-54ef-4808-bd7d-c4c433e3a962", "5c364188-547c-4c29-baff-bf0920284599"], "description": "Conserva la pausa tras 15 minutos y el cierre tras 8 horas sin respuesta." }
+  ]
 }

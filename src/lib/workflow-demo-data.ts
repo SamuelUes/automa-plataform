@@ -1,6 +1,9 @@
 export type Workflow = {
   id: string;
   code: string;
+  catalogKey?: string;
+  webhookPath?: string | null;
+  manualExecution?: boolean;
   name: string;
   description: string;
   status: "success" | "failed" | "running" | "waiting" | "active" | "inactive" | "unavailable" | "unknown";
@@ -32,19 +35,19 @@ export type WorkflowExecution = {
 };
 
 export const demoWorkflowDefinitions: Workflow[] = [
-  ["PE01", "Outlook Intake", "success", "hace 2 min", "1,284", 0, "1.2s"], 
-  ["PE02", "Evaluate", "success", "hace 2 min", "1,281", 1, "1.8s"], 
-  ["PE03", "Reply Orchestrator", "success", "hace 4 min", "987", 0, "2.1s"], 
-  ["PE04", "Approval Router", "success", "hace 8 min", "412", 0, "0.8s"], 
-  ["PE05", "Case Classifier", "success", "hace 9 min", "1,274", 2, "1.4s"], 
-  ["PE06", "Customer Context", "success", "hace 12 min", "849", 0, "2.4s"], 
-  ["PE07", "Follow-up Scheduler", "success", "hace 15 min", "290", 0, "0.6s"], 
-  ["PE08", "Delegation Manager", "success", "hace 18 min", "156", 0, "0.9s"], 
-  ["PE09", "Audit Logger", "success", "hace 20 min", "2,840", 0, "0.3s"], 
-  ["PE10", "Delivery Retry", "failed", "hace 23 min", "92", 3, "3.2s"], 
-  ["PE11", "Escalation", "success", "hace 31 min", "64", 0, "0.7s"], 
-  ["PE12", "Daily Digest", "success", "ayer", "28", 0, "4.1s"],
-].map(([code, name, status, lastRun, executions, errors, avgDuration]) => ({ code: String(code), name: String(name), status: status as Workflow["status"], lastRun: String(lastRun), executions: String(executions), errors: Number(errors), avgDuration: String(avgDuration), id: `demo-${code}`, description: `Workflow operativo para ${String(name).toLowerCase()}.` }));
+  ["PE01", "Recepción de Outlook", "success", "hace 2 min", "1,284", 0, "1.2s"], 
+  ["PE02", "Evaluación", "success", "hace 2 min", "1,281", 1, "1.8s"], 
+  ["PE03", "Orquestador de respuestas", "success", "hace 4 min", "987", 0, "2.1s"], 
+  ["PE04", "Enrutador de aprobaciones", "success", "hace 8 min", "412", 0, "0.8s"], 
+  ["PE05", "Clasificador de casos", "success", "hace 9 min", "1,274", 2, "1.4s"], 
+  ["PE06", "Contexto de cliente", "success", "hace 12 min", "849", 0, "2.4s"], 
+  ["PE07", "Programador de seguimientos", "success", "hace 15 min", "290", 0, "0.6s"], 
+  ["PE08", "Gestor de delegaciones", "success", "hace 18 min", "156", 0, "0.9s"], 
+  ["PE09", "Registro de auditoría", "success", "hace 20 min", "2,840", 0, "0.3s"], 
+  ["PE10", "Reintento de entrega", "failed", "hace 23 min", "92", 3, "3.2s"], 
+  ["PE11", "Escalación", "success", "hace 31 min", "64", 0, "0.7s"], 
+  ["PE12", "Resumen diario", "success", "ayer", "28", 0, "4.1s"],
+].map(([code, name, status, lastRun, executions, errors, avgDuration]) => ({ code: String(code), name: String(name), status: status as Workflow["status"], lastRun: String(lastRun), executions: String(executions), errors: Number(errors), avgDuration: String(avgDuration), id: `demo-${code}`, description: `Flujo operativo para ${String(name).toLowerCase()}.` }));
 
 export const demoExecutions: WorkflowExecution[] = [
   { id: "exec-9421", code: "PE02", trigger: "case.created", caseNumber: "#184", 

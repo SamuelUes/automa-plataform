@@ -167,7 +167,7 @@ export function FollowUpsPanel() {
   <div className="space-y-7">
     <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div>
-        <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">Operations / Cadence</p>
+        <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">Operaciones / Cadencia</p>
         <h1 className="text-3xl font-semibold tracking-[-.04em]">
           Seguimientos
         </h1>

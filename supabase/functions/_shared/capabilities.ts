@@ -183,6 +183,7 @@ export const actionWorkflowByType: Record<string, string> = {
   create_case: "COMMAND01",
   search_emails: "COMMAND01",
   link_emails_to_case: "COMMAND01",
+  link_document_to_case: "PE02",
   create_email_draft: "PE03",
   approve_email: "PE07",
   reject_approval: "PE07",
@@ -205,12 +206,13 @@ export const actionWorkflowByType: Record<string, string> = {
 
 const directUserWorkflowCodes = new Set(["PE01", "PE01_BATCH"]);
 
-const readOnlyActionTypes = new Set([
+const nonConfirmingActionTypes = new Set([
   "sync_emails",
   "search_emails",
   "analyze_case",
   "analyze_documents",
   "analyze_files",
+  "link_document_to_case",
 ]);
 
 export function actionRequiresConfirmation(
@@ -219,7 +221,7 @@ export function actionRequiresConfirmation(
   workflowCode?: unknown,
 ) {
   if (source === "user") return actionType === "execute_workflow" && !directUserWorkflowCodes.has(String(workflowCode || ""));
-  return typeof actionType === "string" && !readOnlyActionTypes.has(actionType);
+  return typeof actionType === "string" && !nonConfirmingActionTypes.has(actionType);
 }
 
 export function isRegisteredWorkflowCode(value: unknown) {

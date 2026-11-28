@@ -12,6 +12,7 @@ export const actionInputSchema = z.object({
     "create_email_draft",
     "create_case",
     "link_emails_to_case",
+    "link_document_to_case",
     "create_artifact",
     "cancel_artifact",
     "discard_email_draft",
@@ -45,6 +46,11 @@ export const assistantInputSchema = z.object({
   content: z.string().trim().min(1).max(2000),
   conversation_id: z.string().uuid().optional().nullable(),
   case_id: z.string().uuid().optional().nullable(),
+  context_refs: z.array(z.object({
+    type: z.enum(["case", "follow_up", "approval", "conversation", "document", "document_analysis"]),
+    id: z.string().uuid(),
+    label: z.string().max(240).optional(),
+  })).max(5).optional().default([]),
   analysis_ids: z.array(z.string().uuid()).max(10).optional().default([]),
   analysis_files: z.array(z.object({ id: z.string().uuid(), name: z.string().max(255), size: z.number().int().positive().optional(), mime_type: z.string().max(160).optional() })).max(10).optional().default([]),
 });

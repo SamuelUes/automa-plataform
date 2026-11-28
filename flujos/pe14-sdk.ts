@@ -62,7 +62,7 @@ const evaluateBatch = node({
     position: [560, -208],
     parameters: {
       method: 'POST',
-      url: 'https://n8n.novatec.digital/webhook/prologistica-pe01-batch',
+      url: 'https://n8n.impulsatec.digital/webhook/prologistica-pe01-batch',
       authentication: 'genericCredentialType',
       genericAuthType: 'httpHeaderAuth',
       sendBody: true,

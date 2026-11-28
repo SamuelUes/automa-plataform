@@ -170,7 +170,7 @@ export default function CasesPage() {
   <div className="space-y-7">
     <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div>
-        <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">Operations / Workspace</p>
+        <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">Centro de control / Casos</p>
         <h1 className="text-3xl font-semibold tracking-[-.04em]">Casos</h1>
         <p className="text-muted-foreground mt-1.5">Gestiona solicitudes, reclamos y asuntos que requieren seguimiento.</p>
       </div>

@@ -14,7 +14,8 @@ import {
 } from "../_shared/emailOAuth.ts";
 import { decryptSecret } from "../_shared/calendarCrypto.ts";
 import { actionRequiresConfirmation, actionWorkflowByType } from "../_shared/capabilities.ts";
-import { actionAllowedForRole, actionApprovalSource, canManageConnection, canUseCalendarConnection } from "../_shared/action-access.ts";
+import { actionAllowedForRole, actionApprovalSource, canManageConnection, canUseCalendarConnection, shouldApplyActionRateLimit } from "../_shared/action-access.ts";
+import { canAccessCaseForDocumentLink, linkCaseDocument, type CaseDocumentLinkStore, type LinkDocumentInput, type LinkDocumentResult } from "../_shared/case-document-link.ts";
 
 const targetWorkflowByAction: Record<string, string> = {
   ...actionWorkflowByType,
@@ -61,6 +62,50 @@ function evaluateAuthority(
   };
 }
 
+function caseDocumentLinkStore(admin: ReturnType<typeof adminClient>): CaseDocumentLinkStore {
+  return {
+    async loadSource(sourceType, sourceId, organizationId) {
+      const sourceTable = sourceType === "document_analysis" ? "document_analyses" : "creations";
+      const sourceFields = sourceType === "document_analysis"
+        ? "id,organization_id,uploaded_by,conversation_id,document_id,original_name,mime_type,byte_size,checksum,storage_path,processing_status,expires_at"
+        : "id,organization_id,created_by,conversation_id,case_id,title,mime_type,byte_size,storage_path,status,output_json";
+      const { data, error } = await admin.from(sourceTable).select(sourceFields)
+        .eq("organization_id", organizationId)
+        .eq("id", sourceId).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+    async download(bucket, path) {
+      const { data, error } = await admin.storage.from(bucket).download(path);
+      if (error) throw error;
+      return data ? new Uint8Array(await data.arrayBuffer()) : null;
+    },
+    async findDocument(id) {
+      const { data, error } = await admin.from("documents")
+        .select("id,case_id,storage_path,original_name")
+        .eq("id", id)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+    async upload(bucket, path, bytes, mimeType) {
+      const { error } = await admin.storage.from(bucket).upload(path, new Blob([bytes.slice().buffer as ArrayBuffer], { type: mimeType }), {
+        contentType: mimeType,
+        upsert: false,
+      });
+      if (error) throw error;
+    },
+    async insertDocument(row) {
+      const { error } = await admin.from("documents").insert(row as never);
+      if (error) throw error;
+    },
+    async remove(bucket, path) {
+      const { error } = await admin.storage.from(bucket).remove([path]);
+      if (error) throw error;
+    },
+  };
+}
+
 async function ensureCalendar(
   admin: ReturnType<typeof adminClient>,
   params: { organizationId: string; calendarType: "personal" | "department"; userId?: string | null; departmentId?: string | null },
@@ -98,27 +143,29 @@ Deno.serve(async (req: Request) => {
     const body = await req.json();
     // A chat confirmation consumed by workflow-bridge counts as the user's approval for this single action.
     const assistantConfirmed = internal && body.assistant_confirmation?.consumed === true;
-    let allowed: boolean | null = null;
-    try {
-      const rateLimit = await client.rpc("check_rate_limit", {
-        p_key: `actions:${user.id}`,
-        p_limit: 60,
-        p_window_seconds: 60,
-      });
-      if (rateLimit.error) throw rateLimit.error;
-      allowed = rateLimit.data;
-    } catch {
-      return Response.json(
-        { error: "No se pudo validar el límite de solicitudes. Inténtalo de nuevo." },
-        { status: 503, headers: cors(req) },
-      );
-    }
+    if (shouldApplyActionRateLimit(internal)) {
+      let allowed: boolean | null = null;
+      try {
+        const rateLimit = await client.rpc("check_rate_limit", {
+          p_key: `actions:${user.id}`,
+          p_limit: 60,
+          p_window_seconds: 60,
+        });
+        if (rateLimit.error) throw rateLimit.error;
+        allowed = rateLimit.data;
+      } catch {
+        return Response.json(
+          { error: "No se pudo validar el límite de solicitudes. Inténtalo de nuevo." },
+          { status: 503, headers: cors(req) },
+        );
+      }
 
-    if (!allowed) {
-      return Response.json(
-        { error: "Demasiadas solicitudes. Inténtalo de nuevo en un momento." },
-        { status: 429, headers: cors(req) },
-      );
+      if (!allowed) {
+        return Response.json(
+          { error: "Demasiadas solicitudes. Inténtalo de nuevo en un momento." },
+          { status: 429, headers: cors(req) },
+        );
+      }
     }
 
     const parsed = actionInputSchema.safeParse({
@@ -195,7 +242,7 @@ Deno.serve(async (req: Request) => {
         { status: 422, headers: cors(req) });
     }
     const targetWorkflowCode = targetWorkflowByAction[actionType] || body.workflow_code || (actionType === "schedule_follow_up" ? "PE06" : "PE02");
-    const { data: profile } = await client.from("users").select("organization_id,role,department_id").eq("id", user.id).single();
+    const { data: profile } = await client.from("users").select("organization_id,role,department_id,is_active").eq("id", user.id).single();
     if (!profile) return Response.json(
       { error: "Usuario sin organización" },
       { status: 403, headers: cors(req) },
@@ -222,6 +269,33 @@ Deno.serve(async (req: Request) => {
         { error: "El caso no existe o no pertenece a tu organización." },
         { status: 404, headers: cors(req) },
       );
+    }
+
+    if (actionType === "link_document_to_case") {
+      const inputCaseId = body.input_data?.case_id;
+      if (!body.case_id || inputCaseId !== body.case_id || !isUuid(body.conversation_id)) return Response.json(
+        { error: "case_id y conversation_id deben coincidir con el contexto validado de la acción." },
+        { status: 422, headers: cors(req) },
+      );
+      const { data: conversation, error: conversationError } = await client.from("conversations")
+        .select("id,user_id,case_id")
+        .eq("organization_id", profile.organization_id)
+        .eq("id", body.conversation_id)
+        .maybeSingle();
+      if (conversationError) throw conversationError;
+      if (!conversation || conversation.user_id !== user.id
+        || conversation.case_id && conversation.case_id !== body.case_id) {
+        return Response.json({ error: "La conversación no corresponde al usuario o al caso indicado." }, { status: 403, headers: cors(req) });
+      }
+      const { data: caseRecord, error: caseError } = await client.from("cases")
+        .select("id,organization_id,assigned_to,department_id")
+        .eq("id", body.case_id)
+        .maybeSingle();
+      if (caseError) throw caseError;
+      if (!caseRecord || caseRecord.organization_id !== profile.organization_id || profile.is_active === false
+        || !canAccessCaseForDocumentLink({ userId: user.id, role: profile.role, departmentId: profile.department_id }, caseRecord)) {
+        return Response.json({ error: "No tienes acceso al caso indicado." }, { status: 403, headers: cors(req) });
+      }
     }
 
     if (actionType === "analyze_documents" && body.case_id) {
@@ -727,6 +801,8 @@ Deno.serve(async (req: Request) => {
       started_at: startedAt,
     }).select("id,status,action_type,workflow_id,workflow_name,input_data,created_at,started_at").single();
     if (actionError) throw actionError;
+    const requestId = crypto.randomUUID();
+    const correlationId = body.conversation_id || action.id;
     const directUserAction = actionApprovalSource(internal, Boolean(body.approval_id), actionType, approvalStatus) === "user";
     const authorityEvidence = assistantConfirmed
       ? [{ source: "assistant_confirmation", plan_id: body.assistant_confirmation?.plan_id || null, task_id: body.assistant_confirmation?.task_id || null }]
@@ -754,7 +830,7 @@ Deno.serve(async (req: Request) => {
       rule_version: authority.rule_version,
       playbook_version: authority.playbook_version,
       evidence: authority.evidence,
-      correlation_id: body.conversation_id || action.id,
+      correlation_id: correlationId,
       idempotency_key: `${idempotencyKey}:decision`,
     }).select("id").single();
     if (decisionError) throw decisionError;
@@ -768,8 +844,8 @@ Deno.serve(async (req: Request) => {
     const executionId = await createExecution(admin, {
       event_type: "authority_requested",
       workflow_code: targetWorkflowCode,
-      request_id: crypto.randomUUID(),
-      correlation_id: body.conversation_id || action.id,
+      request_id: requestId,
+      correlation_id: correlationId,
       idempotency_key: `${idempotencyKey}:pe02`,
       organization_id: profile.organization_id,
       user_id: user.id,
@@ -777,6 +853,7 @@ Deno.serve(async (req: Request) => {
       conversation_id: body.conversation_id || null,
       source_message_id: body.message_id || null,
       action_id: action.id,
+      decision_id: decision.id,
       input_data: {
         action_type: actionType,
         target_workflow_code: targetWorkflowCode,
@@ -845,7 +922,36 @@ Deno.serve(async (req: Request) => {
     }
 
     let domainOutput: Record<string, unknown> | null = null;
-    if (actionType === "sync_calendar") {
+    if (actionType === "link_document_to_case") {
+      const sourceType = body.input_data?.source_type;
+      const sourceId = body.input_data?.source_id;
+      if (!body.case_id || !isUuid(sourceId) || !["document_analysis", "creation"].includes(String(sourceType))) {
+        return Response.json({ error: "La referencia del documento no es válida." }, { status: 422, headers: cors(req) });
+      }
+      let linked: LinkDocumentResult;
+      try {
+        linked = await linkCaseDocument({
+          organizationId: profile.organization_id,
+          userId: user.id,
+          conversationId: body.conversation_id,
+          caseId: body.case_id,
+          sourceType: sourceType as LinkDocumentInput["sourceType"],
+          sourceId,
+        }, caseDocumentLinkStore(admin));
+      } catch (error) {
+        if (error instanceof Error && ["DOCUMENT_SOURCE_NOT_FOUND", "DOCUMENT_CONTENT_UNAVAILABLE", "DOCUMENT_LINK_CONFLICT"].includes(error.message)) {
+          return Response.json({ error: "El documento no está disponible para vincularlo a este caso." }, { status: 422, headers: cors(req) });
+        }
+        throw error;
+      }
+      domainOutput = {
+        ...authority,
+        state: linked.alreadyLinked ? "document_already_linked" : "document_linked",
+        document_id: linked.documentId,
+        original_name: linked.originalName,
+        already_linked: linked.alreadyLinked,
+      };
+    } else if (actionType === "sync_calendar") {
       const syncResult = await triggerWorkflow({
         action_id: action.id,
         requested_by: user.id,
@@ -854,6 +960,8 @@ Deno.serve(async (req: Request) => {
         action_type: "sync_calendar",
         decision_id: decision.id,
         workflow_code: "CAL01",
+        request_id: requestId,
+        correlation_id: correlationId,
         workflow_execution_id: executionId,
         idempotency_key: idempotencyKey,
         input_data: body.input_data || {},
@@ -986,6 +1094,8 @@ Deno.serve(async (req: Request) => {
               action_type: "schedule_meeting",
               decision_id: decision.id,
               workflow_code: "CAL01",
+              request_id: childPayload.request_id,
+              correlation_id: childPayload.correlation_id,
               workflow_execution_id: childExecutionId,
               idempotency_key: childPayload.idempotency_key,
               input_data: projectionInput,
@@ -1075,6 +1185,8 @@ Deno.serve(async (req: Request) => {
             action_type: actionType,
             decision_id: decision.id,
             workflow_code: "CAL01",
+            request_id: childPayload.request_id,
+            correlation_id: childPayload.correlation_id,
             workflow_execution_id: childExecutionId,
             idempotency_key: childPayload.idempotency_key,
             input_data: projectionInput,
@@ -1225,9 +1337,14 @@ Deno.serve(async (req: Request) => {
         command_id: commandId,
         decision_id: decision.id,
         workflow_code: targetWorkflowCode,
+        request_id: requestId,
+        correlation_id: correlationId,
         workflow_execution_id: executionId,
         idempotency_key: idempotencyKey,
-        input_data: body.input_data || {},
+        input_data: {
+          ...(body.input_data || {}),
+          ...(targetWorkflowCode === "COMMAND01" ? { confirmed: true } : {}),
+        },
       });
       await admin.from("commands").update({ status: "dispatched" }).eq("id", commandId);
       const { error: queuedActionError } = await admin
@@ -1237,8 +1354,20 @@ Deno.serve(async (req: Request) => {
         .eq("organization_id", profile.organization_id)
         .is("started_at", null);
       if (queuedActionError) throw queuedActionError;
-      return Response.json({ action: { ...action, status: "queued" }, 
-        workflow_execution_id: executionId, n8n: result }, 
+      const { data: finishedAction } = await admin
+        .from("actions")
+        .select("id,status,action_type,workflow_id,workflow_name,input_data,output_data,created_at,started_at")
+        .eq("id", action.id)
+        .eq("organization_id", profile.organization_id)
+        .maybeSingle();
+      const responseAction = finishedAction && !["pending", "queued"].includes(String(finishedAction.status))
+        ? finishedAction
+        : { ...action, status: "queued", output_data: finishedAction?.output_data || null };
+      const createdCase = responseAction.output_data && typeof responseAction.output_data === "object"
+        ? (responseAction.output_data as Record<string, unknown>).case || null
+        : null;
+      return Response.json({ action: responseAction, case: createdCase,
+        workflow_execution_id: executionId, n8n: result },
         { status: 202, headers: cors(req) });
     } catch (error) {
       await admin.from("workflow_executions").update({ status: "failed", error_data: { code: error instanceof Error ? error.message : "WORKFLOW_FAILED" }, finished_at: new Date().toISOString() }).eq("id", executionId);

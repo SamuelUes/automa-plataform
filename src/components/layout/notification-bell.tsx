@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { NotificationActionsMenu } from "@/components/layout/notification-actions-menu";
 import { loadNotifications, updateNotifications, type NotificationOperation } from "@/lib/notification-api";
 import { notificationHref, notificationIcon, notificationIconClass } from "@/lib/notifications";
+import { formatInlineTimestamps } from "@/lib/utils";
 import { useRealtimeTable } from "@/lib/supabase/realtime";
 import type { Notification } from "@/types/notifications";
 
@@ -133,7 +134,7 @@ export function NotificationBell({ open, onOpenChange }: { open: boolean; onOpen
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs font-medium">{notification.title}</span>
                 {entityLabel && entityLabel !== notification.title ? <span className="mt-0.5 block truncate text-[11px] text-foreground/80">{entityLabel}</span> : null}
-                {notification.body ? <span className="mt-1 block line-clamp-2 text-[11px] text-muted-foreground">{notification.body}</span> : null}
+                {notification.body ? <span className="mt-1 block line-clamp-2 text-[12px] text-muted-foreground">{formatInlineTimestamps(notification.body)}</span> : null}
               </span>
               {!notification.read_at && <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-info" />}
             </>;

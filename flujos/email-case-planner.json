@@ -1,0 +1,71 @@
+{
+  "id": "TEvL2kNUJNMKSW17",
+  "name": "Email Case Planner · Supabase",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 0,6,12,18 * * *"
+            }
+          ]
+        }
+      },
+      "id": "2e1fa304-19d9-45f0-9463-254dee6c7630",
+      "name": "ECP Schedule · 00/06/12/18 UTC",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [-224, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://aqackcsunogyyyhclixh.supabase.co/functions/v1/email-case-planner",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ operation: 'plan_cases' }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "46d01189-29fc-4d71-b8a3-d0e1840a069b",
+      "name": "HTTP · Plan email cases",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [96, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Pc04UURgPB7W4Fuf",
+          "name": "Header Auth account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "ECP Schedule · 00/06/12/18 UTC": {
+      "main": [
+        [
+          {
+            "node": "HTTP · Plan email cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lrb5WaELPE9dmkqR",
+    "timezone": "UTC",
+    "binaryMode": "separate"
+  }
+}

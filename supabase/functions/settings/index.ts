@@ -396,7 +396,7 @@ Deno.serve(async (req: Request) => {
         // Invitation links must always land on the production app, not on the
         // origin of the administrator's browser (which may be localhost).
         const configuredAppUrl = Deno.env.get("APP_URL")?.trim();
-        const appOrigin = configuredAppUrl || "https://app.novatec.digital";
+        const appOrigin = configuredAppUrl || "https://manisa.impulsatec.digital";
         const redirectTo = `${appOrigin.replace(/\/$/, "")}/auth/callback?next=/accept-invite`;
         const result = await adminClient.auth.admin.inviteUserByEmail(email, {
           redirectTo,

@@ -12,6 +12,17 @@ export function turnPhaseOf(outputData: Record<string, unknown>): TurnPhase {
   return outputData.turn_phase === "ack" ? "ack" : "final";
 }
 
+export function normalizeAssistantCreationRefs(value: unknown, fallback?: { creation_id: string; creation_type?: unknown } | null) {
+  const candidates = [...(Array.isArray(value) ? value : []), ...(fallback ? [fallback] : [])];
+  const refs = candidates.flatMap((candidate) => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return [];
+    const ref = candidate as Record<string, unknown>;
+    if (typeof ref.creation_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ref.creation_id)) return [];
+    return [{ creation_id: ref.creation_id, creation_type: typeof ref.creation_type === "string" ? ref.creation_type : null }];
+  });
+  return [...new Map(refs.map((ref) => [ref.creation_id, ref])).values()];
+}
+
 export function buildAssistantContentJson(
   outputData: Record<string, unknown>,
   context: { contextId: string | null; contextVersion: number | null; creationRefs: unknown[]; requestId: string | null; response: string },
