@@ -14,10 +14,16 @@ for (const field of ['organization_id', 'conversation_id', 'workflow_execution_i
 }
 const kind = input.turn_kind || (input.orchestration_result ? 'orchestration_result' : 'user_message');
 if (!['user_message', 'form_submission', 'orchestration_result'].includes(kind)) throw new Error('INVALID_TURN_KIND');
+const submission = kind === 'form_submission' && input.form_submission && typeof input.form_submission === 'object' ? input.form_submission : null;
+const submissionInput = submission && submission.input_data && typeof submission.input_data === 'object' ? submission.input_data : {};
+const hasPlanTarget = Boolean(submissionInput.plan_id && submissionInput.task_id);
+const selectedLabels = submission && Array.isArray(submission.selected_labels) ? submission.selected_labels.map((label) => String(label || '').trim()).filter(Boolean) : [];
+const resolvedKind = kind === 'form_submission' && !hasPlanTarget ? 'user_message' : kind;
+const content = resolvedKind === 'user_message' && kind === 'form_submission' && selectedLabels.length ? selectedLabels.join('; ') : (typeof input.content === 'string' ? input.content : '');
 const contextRequest = input.context_request && input.context_request.operation === 'get_context_snapshot' ? input.context_request : null;
 if (!contextRequest) throw new Error('INVALID_CONTEXT_REQUEST');
 return [{ json: { ...body, turn: {
-  kind,
+  kind: resolvedKind,
   organization_id: body.organization_id,
   user_id: body.user_id || contextRequest.user_id || null,
   conversation_id: body.conversation_id,
@@ -25,8 +31,8 @@ return [{ json: { ...body, turn: {
   request_id: body.request_id,
   workflow_execution_id: body.workflow_execution_id,
   source_channel: input.source_channel === 'whatsapp' ? 'whatsapp' : 'dashboard',
-  content: typeof input.content === 'string' ? input.content : '',
-  form_submission: input.form_submission || null,
+  content,
+  form_submission: submission,
   orchestration_result: input.orchestration_result || null,
   intent_hint: input.intent_hint && typeof input.intent_hint === 'object' ? { create_document_after_analysis: input.intent_hint.create_document_after_analysis === true } : null,
   analysis_ids: Array.isArray(input.analysis_ids) ? input.analysis_ids.filter((id) => typeof id === 'string') : [],
@@ -149,6 +155,41 @@ function mergeContextRefs(primary, secondary) {
   }
   return merged.slice(0, 50);
 }
+const draftUuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function findDraftRef(value, depth = 0) {
+  if (depth > 6 || value === null || value === undefined) return null;
+  if (typeof value === 'string') { try { return findDraftRef(JSON.parse(value), depth + 1); } catch { return null; } }
+  if (typeof value !== 'object') return null;
+  if (Array.isArray(value)) {
+    for (let index = value.length - 1; index >= 0; index -= 1) {
+      const found = findDraftRef(value[index], depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  for (const key of ['draft', 'email_draft', 'emailDraft']) {
+    if (value[key] && typeof value[key] === 'object' && !Array.isArray(value[key])) return value[key];
+  }
+  for (const key of ['draft_id', 'email_draft_id', 'draftId']) {
+    if (typeof value[key] === 'string' && draftUuidRe.test(value[key])) return { draft_id: value[key] };
+  }
+  const identity = typeof value.draftIdentity === 'string' ? value.draftIdentity : typeof value.draft_identity === 'string' ? value.draft_identity : null;
+  if (identity) {
+    const id = identity.split('@')[0];
+    if (draftUuidRe.test(id)) return { draft_id: id };
+  }
+  for (const key of ['result', 'result_data', 'output_data', 'output_refs', 'outputRefs', 'data', 'refs']) {
+    const found = findDraftRef(value[key], depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+function agentSelectionUis(out) {
+  const candidates = (Array.isArray(out.uis) ? out.uis : []).filter((item) => item && typeof item === 'object' && item.type === 'selection_form');
+  const primary = out.ui && typeof out.ui === 'object' && out.ui.type === 'selection_form' ? out.ui : candidates[0] || null;
+  const extras = candidates.filter((item) => item !== primary);
+  return { primary, extras: extras.slice(0, 4) };
+}
 let outputData;
 if (turn.kind === 'orchestration_result') {
   const narrator = $('Narrator Agent').first().json;
@@ -186,6 +227,7 @@ if (turn.kind === 'orchestration_result') {
     request_status: 'completed',
     ui: null,
     uis: [],
+    draft: findDraftRef(results),
     task_results: results,
     creation_refs: creationRefs,
     context_refs: mergeContextRefs(out.context_refs, turn.context_refs),
@@ -225,7 +267,8 @@ if (turn.kind === 'orchestration_result') {
     turn_phase: running > 0 ? 'ack' : 'final',
     request_status: invalid ? 'completed' : blocked.length ? 'waiting_confirmation' : running > 0 ? 'executing' : 'completed',
     ui: blocked.length ? confirmationUi(Object.assign({ plan_id: body.plan_id }, blocked[0])) : null,
-    uis: blocked.slice(0, 5).map((task) => confirmationUi(Object.assign({ plan_id: body.plan_id }, task))),
+    uis: blocked.slice(1, 5).map((task) => confirmationUi(Object.assign({ plan_id: body.plan_id }, task))),
+    draft: null,
     task_results: [],
     creation_refs: [],
     context_refs: [],
@@ -260,6 +303,8 @@ if (turn.kind === 'orchestration_result') {
   const runningCount = tasks.filter((task) => task.status === 'running').length;
   const failedTasks = tasks.filter((task) => ['failed', 'blocked'].includes(task.status));
   const response = strip(out.response) || (blocked.length ? 'Necesito tu confirmación para continuar.' : 'No pude preparar una respuesta. ¿Puedes reformular tu solicitud?');
+  const selection = agentSelectionUis(out);
+  const agentDraft = out.draft && typeof out.draft === 'object' && !Array.isArray(out.draft) ? out.draft : (out.email_draft && typeof out.email_draft === 'object' && !Array.isArray(out.email_draft) ? out.email_draft : null);
   outputData = {
     contract_version: 'assistant.turn.v1',
     response,
@@ -268,8 +313,9 @@ if (turn.kind === 'orchestration_result') {
     turn_kind: 'user_message',
     turn_phase: plan && runningCount > 0 && !blocked.length ? 'ack' : 'final',
     request_status: blocked.length ? 'waiting_confirmation' : runningCount > 0 ? 'executing' : out.route === 'clarification' ? 'waiting_clarification' : 'completed',
-    ui: blocked.length ? confirmationUi(blocked[0]) : (out.ui && typeof out.ui === 'object' ? out.ui : null),
-    uis: blocked.slice(0, 5).map(confirmationUi),
+    ui: blocked.length ? confirmationUi(blocked[0]) : selection.primary,
+    uis: blocked.length ? blocked.slice(1, 5).map(confirmationUi) : selection.extras,
+    draft: agentDraft,
     task_results: [],
     creation_refs: [],
     context_refs: mergeContextRefs(out.context_refs, turn.context_refs),
@@ -315,7 +361,7 @@ PRINCIPIOS
 9. Formato y revisión: markdown breve; tablas de máximo 6 columnas; nunca muestres UUIDs, códigos de workflow, request_id ni etiquetas técnicas. Antes de responder, revisa ortografía, acentos y gramática en español; no dejes palabras incompletas.
 10. Contexto adjunto y referencias accionables: si el mensaje trae un bloque <contexto_adjunto> o la sección attached_context, esas entidades son el tema del mensaje: céntrate en ellas y menciona sus nombres reales (cliente, número de caso, estado, fechas). Siempre que menciones una entidad concreta (caso, cliente, seguimiento, aprobación, correo, documento, conversación) agrégala a context_refs como {type, id, label} con type ∈ case | follow_up | approval | conversation | email | document | contact; la interfaz las convierte en tarjetas con enlace, así que nunca omitas el id real. Cuando proceda, cierra la respuesta ofreciendo el siguiente paso concreto ("¿Abro el caso?", "¿Preparo la aprobación?", "¿Programo el seguimiento?", "¿Redacto el correo?"). No uses ui solo para ofrecer pasos: ui sigue reservado para aclaraciones con opciones concretas.
 
-SALIDA: entrega el JSON que pide el parser: response (texto final en español para el usuario), route (direct_response | clarification | orchestrator), intent_kind, context_refs (todas las entidades mencionadas o usadas: {type, id, label}) y ui (solo para aclaraciones con opciones concretas).`
+SALIDA: entrega el JSON que pide el parser: response (texto final en español para el usuario), route (direct_response | clarification | orchestrator), intent_kind, context_refs (todas las entidades mencionadas o usadas: {type, id, label}), ui (solo para aclaraciones con opciones concretas) y draft (cuando presentes un borrador de correo para validar: usa {draft_id} si el resultado ya lo trae, o {subject, recipients, body, status} si tienes los datos).`
 
 const narratorSystemMessage = `Eres Pulso. Recibiste el resultado real de una orquestación que ya se ejecutó. Redacta el mensaje final para el usuario en español.
 Reglas: informa qué se hizo y qué quedó pendiente según los datos reales del bloque orchestration_result; si una tarea falló, dilo con claridad y sugiere el siguiente paso; si se creó un documento, dilo y aclara que ya puede abrirse o descargarse; nunca inventes resultados; nunca muestres UUIDs, códigos de workflow ni etiquetas técnicas; máximo 6 frases.
