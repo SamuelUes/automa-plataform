@@ -103,6 +103,14 @@ function normalizeAssistantText(value: unknown): string {
   try {
     const candidate = cleaned.startsWith("{") ? cleaned : cleaned.slice(cleaned.indexOf("{"), cleaned.lastIndexOf("}") + 1);
     const parsed = JSON.parse(candidate) as Record<string, unknown>;
+    if (parsed.type === "assistant_form_submission") {
+      const labels = Array.isArray(parsed.selected_labels)
+        ? parsed.selected_labels.filter((label): label is string => typeof label === "string" && label.trim().length > 0)
+        : [];
+      if (labels.length) return labels.join("\n");
+      if (parsed.decision === "reject") return "Rechacé la acción.";
+      return "Confirmé la acción.";
+    }
     return formatStructuredAnswer(parsed.answer) || (typeof parsed.answer === "string" ? parsed.answer : typeof parsed.summary === "string" ? parsed.summary : value);
   } catch {
     return value;
