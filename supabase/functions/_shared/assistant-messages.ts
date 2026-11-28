@@ -107,7 +107,7 @@ export function assistantDraftFromRow(row: Record<string, unknown>): AssistantDr
 }
 
 export async function hydrateAssistantDraft(
-  admin: { from: (table: string) => { select: (columns: string) => { eq: (column: string, value: string) => { eq: (column: string, value: string) => { maybeSingle: () => Promise<{ data: unknown; error: unknown }> } } } } },
+  admin: { from: (table: string) => unknown },
   organizationId: string,
   outputData: unknown,
 ): Promise<AssistantDraftShape | null> {
@@ -115,8 +115,17 @@ export async function hydrateAssistantDraft(
   if (!ref) return null;
   const draftId = typeof ref.draft_id === "string" ? ref.draft_id : undefined;
   if (draftId) {
-    const { data } = await admin.from("email_drafts").select("*").eq("organization_id", organizationId).eq("id", draftId).maybeSingle();
-    if (data) return { ...assistantDraftFromRow(data as Record<string, unknown>), ...(typeof ref.draft_version === "number" ? { draft_version: ref.draft_version } : {}) };
+    const table = admin.from("email_drafts") as {
+      select: (columns: string) => {
+        eq: (column: string, value: string) => {
+          eq: (column: string, value: string) => {
+            maybeSingle: () => PromiseLike<{ data: Record<string, unknown> | null }>;
+          };
+        };
+      };
+    };
+    const { data } = await table.select("*").eq("organization_id", organizationId).eq("id", draftId).maybeSingle();
+    if (data) return { ...assistantDraftFromRow(data), ...(typeof ref.draft_version === "number" ? { draft_version: ref.draft_version } : {}) };
   }
   if (ref.subject || ref.body || ref.recipients || ref.to_address) return assistantDraftFromRow(ref);
   return null;

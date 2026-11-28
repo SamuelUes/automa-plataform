@@ -31,6 +31,7 @@ import { advancePlan, publicTaskView, type PlanContext } from "../_shared/assist
 import {
   acknowledgementToReplace,
   buildAssistantContentJson,
+  hydrateAssistantDraft,
   normalizeAssistantCreationRefs,
   resolveAssistantRequestStatus,
   shouldInsertAiMessage,
@@ -815,6 +816,8 @@ Deno.serve(async (req: Request) => {
         if (contextError) throw contextError;
         persistedContext = savedContext;
 
+        const hydratedDraft = await hydrateAssistantDraft(admin, body.organization_id, outputData);
+        if (hydratedDraft) outputData.draft = hydratedDraft;
         const syntheticConversationInput = body.workflow_code === "CREATOR01"
           || Boolean(inputData.orchestration_result || inputData.orchestration_workflow_code);
         const shouldInsertHumanMessage = !syntheticConversationInput && !existingHumanMessage;
