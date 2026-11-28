@@ -165,11 +165,13 @@ Deno.serve(async (req: Request) => {
 
     const admin = createClient(supabaseUrl, serviceKey);
     const executionSelect = "id,case_id,action_id,decision_id,command_id,workflow_code,input_data,parent_workflow_execution_id,orchestration_id,tool_call_id";
-    let { data: execution, error: executionError } = await admin
-      .from("workflow_executions")
-      .select(executionSelect)
-      .eq("id", body.workflow_execution_id)
-      .maybeSingle();
+    let { data: execution, error: executionError } = isUuid(body.workflow_execution_id)
+      ? await admin
+        .from("workflow_executions")
+        .select(executionSelect)
+        .eq("id", body.workflow_execution_id)
+        .maybeSingle()
+      : { data: null, error: null };
 
     if (executionError) throw executionError;
     if (!execution && body.request_id) {
@@ -178,6 +180,18 @@ Deno.serve(async (req: Request) => {
         .select(executionSelect)
         .eq("request_id", body.request_id)
         .eq("workflow_code", body.workflow_code)
+        .order("started_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      execution = fallback.data;
+      executionError = fallback.error;
+    }
+    if (executionError) throw executionError;
+    if (!execution && body.n8n_execution_id) {
+      const fallback = await admin
+        .from("workflow_executions")
+        .select(executionSelect)
+        .eq("n8n_execution_id", String(body.n8n_execution_id))
         .order("started_at", { ascending: false })
         .limit(1)
         .maybeSingle();
