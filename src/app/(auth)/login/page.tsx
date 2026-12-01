@@ -51,7 +51,7 @@ export default function LoginPage() {
           <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-white">
             <Logo className="h-5 w-5" />
           </div>
-          <span className="font-semibold">PulsoAI</span>
+          <span className="font-semibold">Pulso</span>
           </div>
       <p className="font-mono text-[11px] uppercase tracking-[.2em] text-muted-foreground mb-4">Centro de control
         </p>

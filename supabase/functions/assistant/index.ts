@@ -12,6 +12,33 @@ function conversationTitle(content: string) {
   return normalized.length > 56 ? `${normalized.slice(0, 53).trimEnd()}...` : normalized;
 }
 
+function isValidTimeZone(value: unknown): value is string {
+  if (typeof value !== "string" || !value) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function cookieTimeZone(req: Request): string | null {
+  const raw = (req.headers.get("cookie") || "").split(";").map((part) => part.trim()).find((part) => part.startsWith("tz="))?.slice(3);
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function resolveRequestTimeZone(...candidates: Array<unknown>): string {
+  for (const candidate of candidates) {
+    if (isValidTimeZone(candidate)) return candidate;
+  }
+  return "UTC";
+}
+
 export type ResolvedContextRef = {
   type: string;
   id: string;
@@ -118,6 +145,31 @@ export async function resolveContextRefs(client: RefClient, refs: Array<{ type: 
             detail: conv.conversation_type === "case" ? "conversación de caso" : "conversación del asistente",
             href: conv.conversation_type === "case" && conv.case_id ? `/cases/${conv.case_id}` : `/assistant/${conv.id}`,
             transcript: transcript || undefined,
+          });
+        }
+      } else if (ref.type === "event" || ref.type === "calendar_event") {
+        const { data } = await client.from("calendar_events")
+          .select("id,title,description,start_at,end_at,all_day,time_zone,location,status,case_id,attendees,calendars(name,calendar_type)")
+          .eq("id", ref.id).maybeSingle();
+        if (data) {
+          const calendar = first(data.calendars) as Record<string, unknown> | null;
+          const attendees = Array.isArray(data.attendees) ? data.attendees.length : 0;
+          resolved.push({
+            type: "event",
+            id: data.id,
+            case_id: data.case_id || null,
+            label: `Evento: ${bounded(data.title, 120) || "sin título"}`,
+            detail: [
+              data.start_at && `inicio ${bounded(data.start_at, 32)}`,
+              data.end_at && `fin ${bounded(data.end_at, 32)}`,
+              data.all_day === true && "todo el día",
+              calendar?.name && `calendario ${bounded(calendar.name, 60)}`,
+              data.location && `en ${bounded(data.location, 80)}`,
+              attendees > 0 && `${attendees} invitados`,
+              data.status && `estado ${data.status}`,
+            ].filter(Boolean).join(" · "),
+            href: `/calendar?eventId=${encodeURIComponent(data.id)}`,
+            excerpt: typeof data.description === "string" && data.description.trim() ? data.description : undefined,
           });
         }
       } else if (ref.type === "document" || ref.type === "document_analysis") {
@@ -316,6 +368,8 @@ Deno.serve(async (req: Request) => {
     });
     if (requestError) throw requestError;
     const settings = profile.settings && typeof profile.settings === "object" ? profile.settings as Record<string, unknown> : {};
+    const { data: organization } = await client.from("organizations").select("settings").eq("id", profile.organization_id).maybeSingle();
+    const organizationSettings = organization?.settings && typeof organization.settings === "object" ? organization.settings as Record<string, unknown> : {};
     const envelope = buildAssistantEnvelope({
       content,
       organizationId: profile.organization_id,
@@ -332,7 +386,7 @@ Deno.serve(async (req: Request) => {
       },
       analysisIds,
       analysisFiles,
-      userTimezone: typeof settings.timezone === "string" ? settings.timezone : null,
+      userTimezone: resolveRequestTimeZone(settings.timezone, cookieTimeZone(req), organizationSettings.timezone),
     });
     const workflowId = await workflowDefinitionIdForCatalog(admin, profile.organization_id, "PE08_V5");
     if (!workflowId) throw new Error("PE08_V5_WORKFLOW_NOT_CONFIGURED");

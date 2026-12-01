@@ -43,7 +43,7 @@ const providerConfig: Record<MailProvider, ProviderConfig> = {
   microsoft: {
     authorizeUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
     tokenUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
-    scope: "offline_access User.Read Mail.Read Mail.Read.Shared Mail.Send",
+    scope: "offline_access User.Read Mail.Read Mail.Read.Shared Mail.ReadWrite Mail.Send",
     extraAuthorize: {},
     clientIdEnv: "MICROSOFT_OAUTH_CLIENT_ID",
     clientSecretEnv: "MICROSOFT_OAUTH_CLIENT_SECRET",

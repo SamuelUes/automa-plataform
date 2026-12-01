@@ -59,7 +59,7 @@ export default function ForgotPasswordPage() {
           <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-white">
             <Logo className="h-5 w-5" />
           </div>
-          <span className="font-semibold tracking-tight">PulsoAI</span>
+          <span className="font-semibold tracking-tight">Pulso</span>
         </div>
 
         {sent ? (

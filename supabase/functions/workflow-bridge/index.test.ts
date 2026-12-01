@@ -1,6 +1,27 @@
 declare const Deno: { test(name: string, fn: () => void | Promise<void>): void };
 
-import { normalizeOrchestrationCalls, normalizeOrchestrationPlan, normalizePe08ActionRequest, taskRequiresApproval } from "./index.ts";
+import { assertSingleCalendarAction, normalizeOrchestrationCalls, normalizeOrchestrationPlan, normalizePe08ActionRequest, taskRequiresApproval } from "./index.ts";
+import { validateCalendarConnection } from "./assistant-plans.ts";
+
+Deno.test("calendar confirmation validates the actual active authorized calendar connection", async () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const actor = { role: "agent", department_id: null, is_active: true };
+  let connection: Record<string, unknown> | null = { status: "active", owner_type: "personal", user_id: id };
+  const admin = { from(table: string) {
+    const chain = { select: () => chain, eq: () => chain, maybeSingle: () => Promise.resolve({ data: table === "users" ? actor : connection, error: null }) };
+    return chain;
+  } };
+  await validateCalendarConnection(admin as never, id, id, id);
+  for (const invalid of [null, { status: "paused", owner_type: "personal", user_id: id }, { status: "active", owner_type: "personal", user_id: "other" }]) {
+    connection = invalid;
+    try {
+      await validateCalendarConnection(admin as never, id, id, id);
+      throw new Error("expected rejection");
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== "CALENDAR_CONNECTION_UNAVAILABLE") throw error;
+    }
+  }
+});
 
 function assertThrows(action: () => unknown, message: string) {
   try {
@@ -11,6 +32,13 @@ function assertThrows(action: () => unknown, message: string) {
   }
   throw new Error(`expected ${message}`);
 }
+
+Deno.test("calendar endpoint permits only one create or update action", () => {
+  assertSingleCalendarAction({ plan: { tasks: [{ action_type: "schedule_meeting" }] } });
+  assertSingleCalendarAction({ plan: { tasks: [{ action_type: "update_meeting" }] } });
+  assertThrows(() => assertSingleCalendarAction({ plan: { tasks: [{ action_type: "send_email" }] } }), "CALENDAR_ACTION_INVALID");
+  assertThrows(() => assertSingleCalendarAction({ plan: { tasks: [{ action_type: "schedule_meeting" }, { action_type: "update_meeting" }] } }), "CALENDAR_ACTION_INVALID");
+});
 
 Deno.test("normalizeOrchestrationCalls accepts operational calls and preserves routing metadata", () => {
   const calls = normalizeOrchestrationCalls([{

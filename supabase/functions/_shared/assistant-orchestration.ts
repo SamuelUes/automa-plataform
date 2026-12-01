@@ -53,7 +53,7 @@ async function finishTask(admin: Admin, task: TaskRow, status: "completed" | "fa
     ...(status === "completed" ? { result_data: data } : { error_data: data }),
     completed_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
-  }).eq("id", task.id);
+  }).eq("id", task.id).eq("status", "running");
   if (error) throw error;
 }
 
@@ -96,7 +96,7 @@ async function dispatchDomainTask(ctx: PlanContext, task: TaskRow, input: Record
       approval_id: isUuid(input.approval_id) ? input.approval_id : null,
       conversation_id: ctx.conversation_id,
       input_data: input,
-      assistant_confirmation: task.confirmation_status === "consumed" ? { consumed: true, plan_id: task.plan_id, task_id: task.task_id } : undefined,
+      assistant_confirmation: task.confirmation_status === "consumed" ? { consumed: true, plan_id: task.plan_id, task_id: task.task_id, source_channel: ctx.source_channel } : undefined,
     }),
   });
   const body = await response.json().catch(() => ({})) as Record<string, unknown>;
@@ -208,6 +208,9 @@ export async function dispatchTask(admin: Admin, ctx: PlanContext, task: TaskRow
   try {
     if (task.workflow_code === DOMAIN_TARGET) {
       const outcome = await dispatchDomainTask(ctx, task, input);
+      if (outcome.ok && ["schedule_meeting", "update_meeting"].includes(task.action_type || "")) {
+        return { task_id: task.task_id, status: "running", result: outcome.data };
+      }
       await finishTask(admin, task, outcome.ok ? "completed" : "failed", outcome.data);
       return { task_id: task.task_id, status: outcome.ok ? "completed" : "failed", ...(outcome.ok ? { result: outcome.data } : { error: outcome.data }) };
     }
@@ -252,11 +255,14 @@ export async function advancePlan(admin: Admin, ctx: PlanContext, planId: string
   const recordId = tasks.find((task) => task.plan_record_id)?.plan_record_id;
   if (recordId) {
     const terminal = ["completed", "partial", "failed", "cancelled"].includes(outcome);
-    await admin.from("assistant_orchestration_plans").update({
+    let planUpdate = admin.from("assistant_orchestration_plans").update({
       status: planStatusByOutcome[outcome],
       ...(terminal ? { completed_at: new Date().toISOString(), result_summary: { plan_id: planId, task_results: tasks.map(({ task_id, action_type, status, result_data, error_data }) => ({ task_id, action_type, status, result_data, error_data })) } } : {}),
       updated_at: new Date().toISOString(),
     }).eq("id", recordId).eq("organization_id", ctx.organization_id);
+    if (!terminal) planUpdate = planUpdate.in("status", ["draft", "analyzing", "awaiting_confirmation", "approved", "running", "waiting_dependency", "waiting_approval"]);
+    const { error } = await planUpdate;
+    if (error) throw error;
   }
   return { tasks, outcome, dispatched };
 }

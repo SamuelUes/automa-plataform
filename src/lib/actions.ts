@@ -47,7 +47,13 @@ export async function createAction(
       ...payload,
     },
   });
-  if (error) throw error;
+  if (error) {
+    if ("context" in error && error.context instanceof Response) {
+      const detail = await error.context.json().catch(() => null) as { error?: unknown } | null;
+      if (typeof detail?.error === "string" && detail.error) throw new Error(detail.error);
+    }
+    throw error;
+  }
   return data;
 }
 

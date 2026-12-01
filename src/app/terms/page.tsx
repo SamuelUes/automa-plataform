@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { LegalPage } from "@/components/legal/legal-page";
 
 export const metadata: Metadata = {
-  title: "Condiciones de servicio | PulsoAI",
-  description: "Condiciones que regulan el acceso y uso de PulsoAI, producto operado por ImpulsaTEC.",
+  title: "Condiciones de servicio | Pulso",
+  description: "Condiciones que regulan el acceso y uso de Pulso, producto operado por ImpulsaTEC.",
 };
 
 const sections = [
@@ -12,7 +12,7 @@ const sections = [
     title: "1. Quiénes celebran este acuerdo",
     content: (
       <>
-        <p>Estas Condiciones de servicio (&quot;Condiciones&quot;) regulan el acceso a PulsoAI (el &quot;Servicio&quot;), una plataforma operada por ImpulsaTEC (&quot;ImpulsaTEC&quot;, &quot;nosotros&quot; o &quot;nuestro&quot;). La persona que acepta estas Condiciones en nombre de una empresa declara que tiene autorización para obligarla.</p>
+        <p>Estas Condiciones de servicio (&quot;Condiciones&quot;) regulan el acceso a Pulso (el &quot;Servicio&quot;), una plataforma operada por ImpulsaTEC (&quot;ImpulsaTEC&quot;, &quot;nosotros&quot; o &quot;nuestro&quot;). La persona que acepta estas Condiciones en nombre de una empresa declara que tiene autorización para obligarla.</p>
         <p>La empresa que contrata o habilita el Servicio es el &quot;Cliente&quot;. Las personas a las que el Cliente permite acceder son sus &quot;Usuarios autorizados&quot;. El Cliente es responsable de sus Usuarios autorizados, de la información que cargue y de las instrucciones que configure.</p>
       </>
     ),
@@ -23,7 +23,11 @@ const sections = [
     content: (
       <>
         <p>El Servicio proporciona herramientas para organizar operaciones, gestionar casos, consultar y sincronizar correos y calendarios, coordinar tareas, ejecutar automatizaciones y usar funciones asistidas por inteligencia artificial. Las funciones disponibles pueden variar según el plan, la configuración del Cliente y las integraciones conectadas.</p>
-        <p>Podemos actualizar, sustituir o retirar funciones cuando sea necesario para mantener la seguridad, cumplir la ley, corregir errores o mejorar el Servicio. Procuraremos avisar con anticipación cuando un cambio reduzca de forma material una función contratada.</p>
+        <h3>Modalidades de contratación</h3>
+        <p>ImpulsaTEC puede vender la plataforma al Cliente o proporcionarla en arrendamiento. La modalidad, el alcance de la entrega y las condiciones de administración, soporte y mantenimiento se establecen en el acuerdo comercial.</p>
+        <p>En caso de venta, una vez entregada la plataforma, el Cliente es responsable de su operación, administración, seguridad, mantenimiento y datos, salvo los servicios que contrate expresamente con ImpulsaTEC y las responsabilidades que la ley no permita excluir.</p>
+        <p>En caso de arrendamiento, ImpulsaTEC administra y mantiene la plataforma conforme al acuerdo comercial y trata los datos del Cliente de manera confidencial, según la política de privacidad y la legislación aplicable. El Cliente sigue siendo responsable de sus usuarios, del contenido que incorpora y de sus instrucciones.</p>
+        <p>Cuando administremos el Servicio, podemos actualizar, sustituir o retirar funciones para mantener la seguridad, cumplir la ley, corregir errores o mejorar el Servicio. Si un cambio reduce materialmente una función contratada, avisaremos con anticipación razonable cuando sea posible y el Cliente podrá tratar con ImpulsaTEC una solución o la terminación conforme al acuerdo comercial y la ley aplicable.</p>
       </>
     ),
   },
@@ -33,7 +37,7 @@ const sections = [
     content: (
       <>
         <p>El Cliente debe proporcionar información correcta, mantenerla actualizada y proteger sus credenciales. Los accesos son individuales y no deben compartirse. El Cliente debe retirar de inmediato los permisos de cualquier persona que ya no necesite acceder.</p>
-        <p>El Cliente administra sus organizaciones, roles e integraciones. ImpulsaTEC puede suspender o limitar una cuenta si detecta un riesgo de seguridad, uso ilegal, incumplimiento de estas Condiciones o afectación a otros clientes. Cuando sea razonable, informaremos el motivo y la forma de resolverlo.</p>
+        <p>El Cliente administra sus organizaciones, roles e integraciones. Cuando ImpulsaTEC administre el Servicio, puede suspender o limitar una cuenta ante un riesgo de seguridad, uso ilegal, incumplimiento de estas Condiciones o afectación a otros clientes. La medida será proporcional al motivo; cuando sea posible, informaremos al Cliente y le daremos oportunidad de resolverlo. Ante un riesgo urgente, la suspensión puede ser inmediata y se notificará tan pronto como sea razonable.</p>
       </>
     ),
   },
@@ -44,11 +48,11 @@ const sections = [
       <>
         <p>El Cliente puede usar el Servicio únicamente para sus operaciones legítimas y de acuerdo con la ley. No puede:</p>
         <ul>
-          <li>usar el Servicio para cometer delitos, vulnerar derechos de terceros o enviar comunicaciones no autorizadas;</li>
-          <li>cargar malware, intentar acceder a cuentas ajenas, evadir controles o probar vulnerabilidades sin autorización escrita;</li>
-          <li>copiar, revender, sublicenciar o explotar el Servicio fuera de lo permitido por el acuerdo comercial;</li>
-          <li>usar automatizaciones o resultados de IA como única base para decisiones que requieran revisión humana o que produzcan efectos legales relevantes;</li>
-          <li>usar el Servicio para crear un producto que compita directamente con la plataforma, salvo autorización escrita.</li>
+          <li>Usar el Servicio para cometer delitos, vulnerar derechos de terceros o enviar comunicaciones no autorizadas;</li>
+          <li>Cargar malware, intentar acceder a cuentas ajenas, evadir controles o probar vulnerabilidades sin autorización escrita;</li>
+          <li>Copiar, revender, sublicenciar o explotar el Servicio fuera de lo permitido por el acuerdo comercial;</li>
+          <li>Usar automatizaciones o resultados de IA como única base para decisiones que requieran revisión humana o que produzcan efectos legales relevantes;</li>
+          <li>Usar el Servicio para crear un producto que compita directamente con la plataforma, salvo autorización escrita.</li>
         </ul>
       </>
     ),
@@ -69,7 +73,7 @@ const sections = [
     title: "6. Integraciones y funciones de IA",
     content: (
       <>
-        <p>Cuando el Cliente conecta un servicio externo, autoriza a PulsoAI a intercambiar la información necesaria para ejecutar la función seleccionada. El uso de ese servicio externo también está sujeto a sus propios términos y políticas. El Cliente debe revisar permisos, límites y configuraciones antes de habilitar una integración.</p>
+        <p>Cuando el Cliente conecta un servicio externo, autoriza a Pulso a intercambiar la información necesaria para ejecutar la función seleccionada. El uso de ese servicio externo también está sujeto a sus propios términos y políticas. El Cliente debe revisar permisos, límites y configuraciones antes de habilitar una integración.</p>
         <p>Las funciones de IA generan resultados probabilísticos y pueden contener errores, omisiones o información incompleta. El Cliente debe revisar los resultados y establecer controles adecuados antes de usarlos para comunicarse con terceros o ejecutar procesos de negocio. ImpulsaTEC no garantiza que un resultado generado sea exacto, completo o apropiado para una finalidad específica.</p>
       </>
     ),
@@ -79,7 +83,8 @@ const sections = [
     title: "7. Propiedad intelectual",
     content: (
       <>
-        <p>ImpulsaTEC y sus licenciantes conservan todos los derechos sobre el Servicio, su software, diseño, documentación, marcas y componentes. Estas Condiciones solo conceden al Cliente un derecho limitado, no exclusivo, no transferible y revocable para usar el Servicio durante la vigencia de su cuenta.</p>
+        <p>En el arrendamiento, ImpulsaTEC y sus licenciantes conservan los derechos sobre el Servicio, su software, diseño, documentación, marcas y componentes. El Cliente recibe un derecho limitado, no exclusivo, no transferible y revocable para usar el Servicio durante la vigencia de su cuenta.</p>
+        <p>En la venta, el acuerdo comercial identificará los entregables y determinará si se incluyen el código fuente, la documentación, las credenciales y los derechos para usar, modificar o transferir la plataforma. Los derechos sobre componentes de terceros seguirán sujetos a sus licencias.</p>
         <p>El Cliente conserva los derechos que tenga sobre su Contenido del Cliente. No usamos el nombre o las marcas del Cliente en materiales públicos sin autorización, salvo que el acuerdo comercial aplicable indique lo contrario.</p>
       </>
     ),
@@ -90,7 +95,7 @@ const sections = [
     content: (
       <>
         <p>Trabajamos para mantener el Servicio disponible, pero no prometemos que funcione sin interrupciones, retrasos o errores. Puede haber mantenimiento programado, fallas de proveedores, problemas de conectividad o eventos fuera de nuestro control. Los niveles de servicio, soporte y tiempos de respuesta aplicables se definen en la propuesta o acuerdo comercial del Cliente.</p>
-        <p>El Cliente debe mantener copias de la información que necesite conservar y configurar sus integraciones de forma responsable. El Servicio no sustituye los sistemas oficiales de registro, respaldo o continuidad de negocio del Cliente.</p>
+        <p>Antes de contratar un arrendamiento, el acuerdo comercial debe indicar el alcance del soporte, los respaldos, la recuperación y, cuando se pacten, los niveles de disponibilidad y sus compensaciones. El Cliente debe mantener las copias que le correspondan según ese acuerdo y configurar sus integraciones de forma responsable.</p>
       </>
     ),
   },
@@ -99,8 +104,8 @@ const sections = [
     title: "9. Planes, pagos y cancelación",
     content: (
       <>
-        <p>El Cliente pagará las tarifas, impuestos y cargos indicados en su propuesta, orden de compra o plan contratado. Salvo que se acuerde algo distinto, los pagos no son reembolsables y una falta de pago puede causar la suspensión del acceso.</p>
-        <p>Cualquiera de las partes puede terminar el Servicio conforme al acuerdo comercial aplicable. Al terminar, el Cliente debe dejar de usar la plataforma y puede solicitar la exportación de su información durante el periodo definido en su plan. Después de ese periodo, ImpulsaTEC podrá eliminarla, salvo cuando deba conservarla por ley o para resolver una disputa.</p>
+        <p>El Cliente pagará las tarifas, impuestos y cargos indicados en su propuesta, orden de compra o plan contratado. Los reembolsos y cambios de precio se rigen por el acuerdo comercial y la ley aplicable. Una falta de pago puede causar la suspensión del acceso, previo aviso y oportunidad de pago cuando corresponda.</p>
+        <p>Cualquiera de las partes puede terminar el Servicio conforme al acuerdo comercial aplicable. Al terminar un arrendamiento, el Cliente debe dejar de usar la plataforma y puede solicitar la exportación de su información. El acuerdo comercial debe definir el plazo para solicitarla, su alcance, formato, asistencia y posibles costos, así como las condiciones de eliminación y conservación. En una venta, la terminación y los derechos de uso posteriores se rigen por el acuerdo comercial.</p>
       </>
     ),
   },
@@ -110,7 +115,7 @@ const sections = [
     content: (
       <>
         <p>El Servicio se proporciona según su disponibilidad y conforme a la documentación aplicable. En la medida permitida por la ley, ImpulsaTEC excluye garantías implícitas de comerciabilidad, adecuación para un propósito particular, ausencia de infracción y disponibilidad continua.</p>
-        <p>ImpulsaTEC no responde por decisiones tomadas únicamente con resultados de IA, por el Contenido del Cliente, por servicios externos ni por usos que incumplan estas Condiciones. En la medida permitida por la ley, la responsabilidad total de ImpulsaTEC relacionada con el Servicio no excederá las tarifas pagadas por el Cliente durante los doce meses anteriores al hecho que originó la reclamación. Esta limitación no aplica cuando la ley prohíba limitar responsabilidad.</p>
+        <p>El Cliente es responsable de revisar los resultados de IA, de su contenido y de los servicios externos que elija. Esto no excluye la responsabilidad de ImpulsaTEC por sus propios incumplimientos. Los límites de responsabilidad y sus excepciones, incluidas las relativas a confidencialidad y datos, se definirán en el acuerdo comercial y estarán sujetos a la ley aplicable.</p>
       </>
     ),
   },
@@ -120,8 +125,10 @@ const sections = [
     content: (
       <>
         <p>Estas Condiciones, junto con la propuesta comercial, el plan contratado y cualquier acuerdo de tratamiento de datos aplicable, forman el acuerdo entre las partes. Si una disposición resulta inválida, las demás continuarán vigentes. El Cliente no puede transferir el acuerdo sin autorización escrita. ImpulsaTEC puede transferirlo como parte de una reorganización, fusión o transferencia de activos.</p>
-        <p>Podemos modificar estas Condiciones publicando una nueva versión. Si el cambio es material, informaremos con anticipación razonable. El uso continuado del Servicio después de la fecha de vigencia implica aceptación de la nueva versión, salvo que la ley o el acuerdo comercial dispongan otra cosa.</p>
-        <p>La ley aplicable, el foro y el domicilio legal de ImpulsaTEC deben completarse en el acuerdo comercial o antes de publicar estas Condiciones para cada mercado en el que se ofrezca el producto.</p>
+        <p>Podemos modificar estas Condiciones publicando una nueva versión. Si el cambio es material, informaremos con anticipación razonable y el Cliente podrá consultar las opciones de terminación previstas en su acuerdo comercial y en la ley. El uso continuado no sustituye el consentimiento cuando este sea exigido por la ley o el acuerdo comercial.</p>
+        <h3>Ley aplicable</h3>
+        <p>El acuerdo comercial precisará la ley aplicable y el foro para las controversias. Para operaciones vinculadas con Nicaragua pueden ser aplicables sus leyes de protección de datos, comercio electrónico y ciberdelitos; para operaciones internacionales también pueden aplicar leyes de otras jurisdicciones y acuerdos internacionales pertinentes.</p>
+        <p>La nacionalidad por sí sola no determina la legislación aplicable. La elección contractual no excluye las normas obligatorias que correspondan.</p>
       </>
     ),
   },
@@ -139,8 +146,8 @@ export default function TermsPage() {
     <LegalPage
       eyebrow="Servicio"
       title="Condiciones de servicio"
-      intro="Estas condiciones establecen las reglas para usar PulsoAI como plataforma operativa multiempresa, incluyendo cuentas, integraciones, automatizaciones y funciones asistidas por IA."
-      effectiveDate="23 de septiembre de 2026"
+      intro="Estas condiciones establecen las reglas para usar Pulso como plataforma operativa multiempresa, incluyendo cuentas, integraciones, automatizaciones y funciones asistidas por IA."
+      effectiveDate="29 de noviembre de 2026"
       sections={sections}
       otherDocument={{ href: "/privacy", label: "Ver política de privacidad" }}
     />

@@ -80,7 +80,7 @@ export default function ResetPasswordPage() {
             <Logo className="h-5 w-5" />
           </div>
           <span className="font-semibold tracking-tight">
-            PulsoAI
+            Pulso
             {/* <span className="text-muted-foreground">AI</span> */}
           </span>
         </div>

@@ -3,11 +3,17 @@ declare const Deno: {
   serve(handler: (request: Request) => Response | Promise<Response>): void;
 };
 
-// @ts-expect-error Deno resolves URL imports at Edge Function runtime.
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment -- TypeScript and Deno resolve URL imports differently.
+// @ts-ignore Deno resolves URL imports at Edge Function runtime.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { cors } from "../_shared/cors.ts";
 import { decryptSecret, encryptSecret } from "../_shared/calendarCrypto.ts";
 import { isMailProvider, refreshMailAccessToken } from "../_shared/emailOAuth.ts";
+import { buildGmailRawMessage, sendGraphMail, sendGraphWithAttachments } from "../_shared/email-attachment-delivery.ts";
+import { loadAuthorizedEmailAttachments } from "../_shared/email-attachment-authorization.ts";
+import { MANISA_EMAIL_TEMPLATE, MANISA_LOGO_CONTENT_ID, renderManisaEmail } from "../_shared/manisa-email-template.ts";
+import { MANISA_LOGO_BASE64 } from "../_shared/manisa-logo.ts";
+import type { AdminClient } from "../_shared/integration.ts";
 
 const MAX_MESSAGES_PER_RUN = 25;
 
@@ -94,7 +100,7 @@ async function providerPost(url: string, accessToken: string, payload: Record<st
   return data;
 }
 
-async function resolveAccessToken(admin: ReturnType<typeof createClient>, connection: Record<string, unknown>): Promise<string> {
+async function resolveAccessToken(admin: AdminClient, connection: Record<string, unknown>): Promise<string> {
   const accessToken = await decryptSecret(connection.access_token_encrypted as string | null);
   const expiresAt = connection.token_expires_at as string | null;
   const needsRefresh = !accessToken || !expiresAt || Date.parse(expiresAt) < Date.now() + 60_000;
@@ -387,11 +393,37 @@ Deno.serve(async (req: Request) => {
         return Response.json({ error: "Los buzones de departamento son de solo lectura; envía desde un buzón personal." }, { status: 409, headers: cors(req) });
       }
       const input = body.input_data && typeof body.input_data === "object" ? body.input_data as Record<string, unknown> : {};
+      if (typeof body.idempotency_key !== "string" || !body.idempotency_key.trim()) {
+        return Response.json({ error: "Se requiere la acción autorizada para enviar el correo." }, { status: 422, headers: cors(req) });
+      }
+      const { data: action, error: actionError } = await admin.from("actions")
+        .select("id,input_data,decision_id").eq("organization_id", body.organization_id)
+        .eq("action_type", "send_email").eq("idempotency_key", body.idempotency_key).maybeSingle();
+      if (actionError) throw actionError;
+      if (!action) return Response.json({ error: "No se encontró la acción de envío." }, { status: 403, headers: cors(req) });
+      const actionInput = action.input_data as Record<string, unknown>;
+      const authorizedInput = actionInput?.payload as Record<string, unknown> | undefined;
+      if (!authorizedInput || typeof authorizedInput !== "object") throw new Error("EMAIL_ACTION_INVALID");
+      let authorized = false;
+      if (authorizedInput.attachments !== undefined || authorizedInput.email_template !== undefined) {
+        const { data: decision, error: decisionError } = await admin.from("authority_decisions")
+          .select("authorized").eq("id", action.decision_id).eq("action_id", action.id)
+          .eq("organization_id", body.organization_id).maybeSingle();
+        if (decisionError) throw decisionError;
+        authorized = decision?.authorized === true;
+      }
+      const attachments = await loadAuthorizedEmailAttachments(authorizedInput, input, body.organization_id, body.connection_id, authorized, async (path) => {
+        const { data, error } = await admin.storage.from("email-send-attachments").download(path);
+        if (error || !data) throw new Error("EMAIL_ATTACHMENT_UNAVAILABLE");
+        return new Uint8Array(await data.arrayBuffer());
+      });
       const destination = text(input.destination, 2000);
       const subject = text(input.subject, 500);
       const rawMessageBody = text(input.body || input.message, 100000);
       const format = input.format === "html" ? "html" : "text";
-      const messageBody = format === "html" ? decodeHtmlEntities(rawMessageBody) : rawMessageBody;
+      if (authorizedInput.email_template !== undefined && authorizedInput.email_template !== MANISA_EMAIL_TEMPLATE) throw new Error("EMAIL_TEMPLATE_INVALID");
+      const useManisa = authorizedInput.email_template === MANISA_EMAIL_TEMPLATE;
+      const messageBody = format === "html" && !useManisa ? decodeHtmlEntities(rawMessageBody) : rawMessageBody;
       if (!destination || !subject || !messageBody) {
         return Response.json({ error: "destination, subject y body son obligatorios para enviar." }, { status: 422, headers: cors(req) });
       }
@@ -401,11 +433,19 @@ Deno.serve(async (req: Request) => {
       const ccRecipients = parseAddresses(input.cc);
       const bccRecipients = parseAddresses(input.bcc);
       if (!recipients.length) throw new Error("NO_VALID_RECIPIENTS");
+      const deliveryBody = useManisa ? renderManisaEmail(messageBody, format, `cid:${MANISA_LOGO_CONTENT_ID}`) : messageBody;
+      const deliveryFormat = useManisa ? "html" : format;
+      const inlineLogo = useManisa ? {
+        name: "manisa-logo.png",
+        contentType: "image/png",
+        contentId: MANISA_LOGO_CONTENT_ID,
+        bytes: Uint8Array.from(atob(MANISA_LOGO_BASE64), (character) => character.charCodeAt(0)),
+      } : undefined;
       let externalId = "";
       if (connection.provider === "google") {
         const boundary = "prologistica-mime-" + crypto.randomUUID();
-        const htmlPart = `--${boundary}\r\nContent-Type: text/html; charset="UTF-8"\r\n\r\n${messageBody}`;
-        const textPart = `--${boundary}\r\nContent-Type: text/plain; charset="UTF-8"\r\n\r\n${messageBody}`;
+        const htmlPart = `--${boundary}\r\nContent-Type: text/html; charset="UTF-8"\r\n\r\n${deliveryBody}`;
+        const textPart = `--${boundary}\r\nContent-Type: text/plain; charset="UTF-8"\r\n\r\n${deliveryBody}`;
         const lines = [
           `To: ${recipients.join(", ")}`,
           ...(ccRecipients.length ? [`Cc: ${ccRecipients.join(", ")}`] : []),
@@ -414,32 +454,22 @@ Deno.serve(async (req: Request) => {
           "MIME-Version: 1.0",
           `Content-Type: multipart/alternative; boundary="${boundary}"`,
           "",
-          format === "html" ? htmlPart : textPart,
+          deliveryFormat === "html" ? htmlPart : textPart,
           `--${boundary}--`,
         ];
-        const raw = encodeBase64Url(lines.join("\r\n"));
+        const raw = attachments.length || inlineLogo
+          ? buildGmailRawMessage({ to: recipients, cc: ccRecipients, bcc: bccRecipients, subject, body: deliveryBody, format: deliveryFormat, ...(useManisa && format === "text" ? { textBody: messageBody } : {}) }, attachments, boundary, inlineLogo)
+          : encodeBase64Url(lines.join("\r\n"));
         const data = await providerPost("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", accessToken, { raw });
         externalId = typeof data.id === "string" ? data.id : "gmail:sent";
+      } else if (attachments.length) {
+        externalId = await sendGraphWithAttachments(fetch, accessToken, {
+          to: recipients, cc: ccRecipients, bcc: bccRecipients, subject, body: deliveryBody, format: deliveryFormat,
+        }, attachments, inlineLogo);
       } else {
-        const response = await fetch("https://graph.microsoft.com/v1.0/me/sendMail", {
-          method: "POST",
-          headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
-          body: JSON.stringify({
-            message: {
-              subject,
-              body: { contentType: format === "html" ? "html" : "text", content: messageBody },
-              toRecipients: recipients.map((address) => ({ emailAddress: { address } })),
-              ...(ccRecipients.length ? { ccRecipients: ccRecipients.map((address) => ({ emailAddress: { address } })) } : {}),
-              ...(bccRecipients.length ? { bccRecipients: bccRecipients.map((address) => ({ emailAddress: { address } })) } : {}),
-            },
-            saveToSentItems: true,
-          }),
-        });
-        if (!response.ok) {
-          const detail = await response.text().catch(() => "");
-          throw new Error(`GRAPH_SEND_FAILED:${response.status}:${detail.slice(0, 200)}`);
-        }
-        externalId = "graph:sendMail";
+        externalId = await sendGraphMail(fetch, accessToken, {
+          to: recipients, cc: ccRecipients, bcc: bccRecipients, subject, body: deliveryBody, format: deliveryFormat,
+        }, inlineLogo);
       }
       await admin.from("emails").insert({
         organization_id: connection.organization_id,
@@ -450,7 +480,8 @@ Deno.serve(async (req: Request) => {
         cc: ccRecipients,
         subject,
         body_text: format === "html" ? messageBody.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : messageBody,
-        body_html: format === "html" ? messageBody : null,
+        body_html: deliveryFormat === "html" ? deliveryBody : null,
+        has_attachments: attachments.length > 0,
         received_at: new Date().toISOString(),
         sent_at: new Date().toISOString(),
         metadata: { source: "pe07_delivery", mailbox: connection.provider_account_email, owner_type: connection.owner_type },

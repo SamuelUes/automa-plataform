@@ -29,7 +29,7 @@ export function AuthBrandPanel({
       />
       <div className="relative z-10 hidden items-center gap-3 p-10 pb-0 lg:flex">
         <Image src="/manisa-logo.png" alt="MANISA" width={76} height={88} className="h-12 w-auto object-contain" />
-        <span className="text-sm font-semibold tracking-tight">PulsoAI</span>
+        <span className="text-sm font-semibold tracking-tight">Pulso</span>
       </div>
       <div className="relative z-10 hidden max-w-xl p-10 pt-0 xl:p-14 lg:block">
         <div aria-hidden="true" className="mb-5 h-1 w-10 rounded-full bg-primary" />

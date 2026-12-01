@@ -126,6 +126,7 @@ export async function getCaseBundle(adapter: QueryAdapter, scope: AccessScope, c
       limit: 20,
     }).then((data) => trimRows(data, { description: 1000, attendees: 1000 }))],
     ["contact", caseRow.contact_id ? query(adapter, "contacts", { select: "id,name,email,phone,company", filters: [org, ["id", "eq", caseRow.contact_id]], limit: 1 }).then((data) => data[0] || null) : Promise.resolve(null)],
+    ["assigned_user", caseRow.assigned_to ? query(adapter, "users", { select: "id,full_name", filters: [org, ["id", "eq", caseRow.assigned_to]], limit: 1 }).then((data) => data[0] || null) : Promise.resolve(null)],
   ]);
   const emails = Array.isArray(bundle.data.emails) ? bundle.data.emails as Array<Record<string, unknown>> : [];
   const emailIds = emails.map((email) => email.id).filter((id): id is string => typeof id === "string");
@@ -277,7 +278,7 @@ export async function searchContacts(adapter: QueryAdapter, scope: AccessScope, 
 
 export async function listCalendarEvents(adapter: QueryAdapter, scope: AccessScope, p: Record<string, unknown>, limit: number) {
   const org: QueryFilter = ["organization_id", "eq", scope.organizationId];
-  const includeDepartment = p.scope === "department" || scope.departmentId !== null;
+  const includeDepartment = p.scope === "department";
   const departmentCondition = scope.level === "organization" && p.scope === "department"
     ? "calendar_type.eq.department"
     : scope.departmentId && includeDepartment ? `and(calendar_type.eq.department,department_id.eq.${scope.departmentId})` : null;
@@ -295,14 +296,38 @@ export async function listCalendarEvents(adapter: QueryAdapter, scope: AccessSco
   ].filter(Boolean);
   if (!sourceConditions.length) return result([], 0, limit, "calendar_events");
   const from = typeof p.from === "string" ? p.from : new Date().toISOString();
-  const to = typeof p.to === "string" ? p.to : new Date(Date.now() + 7 * 86_400_000).toISOString();
+  const fromMs = Date.parse(from);
+  if (!Number.isFinite(fromMs)) throw new BrokerError("INVALID_CALENDAR_RANGE", "calendar_events", false);
+  const to = typeof p.to === "string" ? p.to : new Date(fromMs + 7 * 86_400_000).toISOString();
+  if (!Number.isFinite(Date.parse(to)) || Date.parse(to) <= fromMs) {
+    throw new BrokerError("INVALID_CALENDAR_RANGE", "calendar_events", false);
+  }
+  const filters: QueryFilter[] = [org, ["or", "or", sourceConditions.join(",")]];
+  if (typeof p.event_id === "string") {
+    filters.push(["id", "eq", p.event_id]);
+  } else {
+    filters.push(["end_at", "gte", from], ["start_at", "lte", to]);
+    if (!p.include_cancelled) filters.push(["status", "neq", "cancelled"]);
+    if (typeof p.query === "string") filters.push(["title", "ilike", `%${orSafe(p.query)}%`]);
+    if (typeof p.cursor === "string") {
+      const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d))\|([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(p.cursor);
+      if (!match || !Number.isFinite(Date.parse(match[1]))) throw new BrokerError("INVALID_CALENDAR_CURSOR", "calendar_events", false);
+      filters.push(["or", "or", `start_at.gt.${match[1]},and(start_at.eq.${match[1]},id.gt.${match[2]})`]);
+    }
+  }
   const data = await query(adapter, "calendar_events", {
-    select: "id,title,description,start_at,end_at,all_day,time_zone,location,status,attendees,meeting_url,case_id,calendar_id,connection_id,event_type",
-    filters: [org, ["or", "or", sourceConditions.join(",")], ["start_at", "gte", from], ["start_at", "lte", to], ["status", "neq", "cancelled"]],
-    order: [["start_at", true]],
-    limit,
+    select: "id,title,description,start_at,end_at,all_day,time_zone,location,status,attendees,meeting_url,meeting_provider,case_id,calendar_id,connection_id,event_type",
+    filters,
+    order: [["start_at", true], ["id", true]],
+    limit: typeof p.event_id === "string" ? 1 : limit + 1,
   });
-  return result(trimRows(data, { description: 500 }), data.length, limit, "calendar_events");
+  if (typeof p.event_id === "string" && !data.length) throw new BrokerError("CALENDAR_EVENT_NOT_FOUND", "calendar_events", false);
+  const page = data.slice(0, limit);
+  const last = page[page.length - 1];
+  const nextCursor = data.length > limit && last && typeof last.start_at === "string" && typeof last.id === "string"
+    ? `${last.start_at}|${last.id}` : null;
+  const visiblePage = typeof p.event_id === "string" ? page : trimRows(page, { description: 500 });
+  return { ...result(visiblePage, data.length > limit ? limit : 0, limit, "calendar_events"), next_cursor: nextCursor };
 }
 
 export async function listPendingWork(adapter: QueryAdapter, scope: AccessScope, p: Record<string, unknown>, limit: number) {

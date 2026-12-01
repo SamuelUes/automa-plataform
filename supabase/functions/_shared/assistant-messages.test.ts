@@ -33,6 +33,7 @@ Deno.test("ack and final phases allow replacement while duplicate phases are dro
   if (shouldInsertAiMessage(existing, "ack")) throw new Error("duplicate ack must be dropped");
   if (!shouldInsertAiMessage([], "ack")) throw new Error("first message");
   if (shouldInsertAiMessage([{ sender_type: "ai" }], "final")) throw new Error("legacy ai message counts as final");
+  if (shouldInsertAiMessage([{ sender_type: "ai", metadata: { turn_phase: "final" } }], "ack")) throw new Error("late ack must not replace a final message");
 });
 
 Deno.test("final narration reuses the existing acknowledgement row", () => {

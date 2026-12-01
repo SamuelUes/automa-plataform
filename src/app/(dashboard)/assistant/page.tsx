@@ -12,11 +12,12 @@ import { CreationCard } from "@/components/assistant/creation-card";
 import { ContextPickerPanel, ContextRefCard, ContextRefChip } from "@/components/assistant/context-picker";
 import { contextTargetKey, type ContextTargetKind } from "@/lib/context-targets";
 import { SelectionForm } from "@/components/assistant/selection-form";
-import { ConfirmationCard, type ConfirmationResolution } from "@/components/assistant/confirmation-card";
+import { ConfirmationCard, actionDescription, actionTypeLabel, type ConfirmationResolution } from "@/components/assistant/confirmation-card";
+import { EmailDraftCard } from "@/components/assistant/email-draft-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { AtSign, Bot, Check, CheckCircle2, ChevronDown, CircleAlert, CircleDashed, Clock3, Command, Expand, Loader2, MessageSquare, Minimize2, Moon, Paperclip, Plus, Send, ShieldCheck, Sparkles, Sun, UserRound, X } from "lucide-react";
+import { AtSign, Bot, Check, CheckCircle2, ChevronDown, CircleAlert, CircleDashed, Clock3, Command, Expand, Loader2, MessageSquare, Minimize2, Moon, Paperclip, Plus, Send, ShieldCheck, Sparkles, Sun, UserRound, X, XCircle } from "lucide-react";
 import { useCurrentUser } from "@/components/providers/current-user-context";
 import { useAssistantNav } from "@/components/providers/assistant-nav-context";
 import { useMobileNavigation } from "@/components/layout/app-shell";
@@ -52,7 +53,6 @@ function buildWelcomeMessages(firstName: string | null): AssistantMessage[] {
   return [{ id: "welcome", role: "assistant", content: `¡Hola${firstName ? `, ${firstName}` : ""}! Soy Pulso, tu asistente ejecutivo 👋.\n\nPuedo ayudarte a consultar la operación y preparar acciones. Las acciones sensibles siempre requieren tu confirmación.`, createdAt: "ahora" }];
 }
 
-const draftStatusLabels: Record<string, string> = { draft: "Borrador", pending_review: "Pendiente de revisión", approved: "Aprobado", rejected: "Rechazado", sent: "Enviado", discarded: "Descartado" };
 const quickCommands = [
   { label: "¿Qué requiere mi atención?", command: "¿Qué requiere mi atención?", icon: true },
   { label: "Seguimientos vencidos", command: "Muéstrame los seguimientos vencidos" },
@@ -72,10 +72,10 @@ function timelineDayLabel(timestamp: number) {
   return date.toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" });
 }
 
-const ATTACHABLE_REF_TYPES = new Set(["case", "follow_up", "approval", "conversation", "chat", "document", "document_analysis"]);
+const ATTACHABLE_REF_TYPES = new Set(["case", "follow_up", "approval", "conversation", "chat", "document", "document_analysis", "event", "calendar_event"]);
 
 type ProgressState = { status: string; label: string } | null;
-type PlanState = { id: string; created_at: string; status: string; intent_kind: string; current_step: string | null; tasks: Array<{ task_id: string; workflow_code: string; action_type?: string; status: string }> };
+type PlanState = { id: string; created_at: string; status: string; intent_kind: string; current_step: string | null; tasks: Array<{ plan_id?: string; task_id: string; workflow_code: string; action_type?: string; status: string; confirmation_status?: string; error_data?: { message?: string } }> };
 type ChatTimelineItem = { type: "message"; timestamp: number; message: AssistantMessage } | { type: "plan"; timestamp: number; plan: PlanState };
 
 function planStatusMeta(status: string) {
@@ -109,6 +109,20 @@ function taskStatusMeta(status: string) {
 }
 
 function ExecutionPlanCard({ plan }: { plan: PlanState }) {
+  const calendarTask = plan.tasks.length === 1 && ["schedule_meeting", "update_meeting"].includes(plan.tasks[0].action_type || "") ? plan.tasks[0] : null;
+  if (calendarTask) {
+    const meta = taskStatusMeta(calendarTask.status);
+    const Icon = meta.Icon;
+    const label = calendarTask.status === "waiting_approval" ? "Esperando confirmación"
+      : calendarTask.status === "completed" ? "Evento actualizado en el calendario"
+      : calendarTask.status === "cancelled" ? "Acción cancelada" : meta.label;
+    return <div className={`mx-auto mb-4 flex w-full max-w-[650px] items-start gap-3 rounded-xl border border-border/70 bg-card px-4 py-3 ${meta.tone}`} role="status">
+      <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${calendarTask.status === "running" ? "animate-spin" : ""}`} />
+      <div className="min-w-0 text-xs"><p className="font-semibold">{actionTypeLabel(calendarTask.action_type)} · {label}</p>
+        {calendarTask.status === "failed" && calendarTask.error_data?.message && <p className="mt-1 text-muted-foreground">{calendarTask.error_data.message}</p>}
+      </div>
+    </div>;
+  }
   const planMeta = planStatusMeta(plan.status);
   const completedTasks = plan.tasks.filter((task) => ["completed", "success"].includes(task.status)).length;
   const PlanIcon = planMeta.Icon;
@@ -327,7 +341,7 @@ export default function AssistantPage() {
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [contextPickerOpen]);
   function attachContextRef(ref: AssistantContextRef) {
-    const kind = ref.type === "chat" ? "conversation" : ref.type === "document_analysis" ? "document" : ref.type;
+    const kind = ref.type === "chat" ? "conversation" : ref.type === "document_analysis" ? "document" : ref.type === "calendar_event" ? "event" : ref.type;
     if (!ATTACHABLE_REF_TYPES.has(kind)) {
       setNotice("Esa referencia todavía no se puede adjuntar como contexto.");
       return;
@@ -427,7 +441,7 @@ export default function AssistantPage() {
       const { data: planRows } = await (createClient() as any).from("assistant_orchestration_plans").select("id,created_at,status,intent_kind,current_step,plan_json").eq("conversation_id", targetConversationId).order("created_at", { ascending: true });
       const planIds = (planRows || []).map((plan: { id: string }) => plan.id);
       const { data: taskRows } = planIds.length
-        ? await (createClient() as any).from("assistant_orchestration_tasks").select("plan_record_id,task_id,workflow_code,action_type,status,created_at").eq("conversation_id", targetConversationId).in("plan_record_id", planIds).order("created_at", { ascending: true })
+        ? await (createClient() as any).from("assistant_orchestration_tasks").select("plan_record_id,plan_id,task_id,workflow_code,action_type,status,confirmation_status,error_data,created_at").eq("conversation_id", targetConversationId).in("plan_record_id", planIds).order("created_at", { ascending: true })
         : { data: [] };
       const loadedPlans: PlanState[] = (planRows || []).map((plan: { id: string; created_at: string; status: string; intent_kind: string; current_step: string | null; plan_json: { tasks?: unknown } | null }) => {
         const persistedTasks = (taskRows || []).filter((task: { plan_record_id: string }) => task.plan_record_id === plan.id);
@@ -438,11 +452,14 @@ export default function AssistantPage() {
           status: plan.status,
           intent_kind: plan.intent_kind,
           current_step: plan.current_step,
-          tasks: tasks.filter((task: unknown): task is { task_id: string; workflow_code: string; action_type?: string; status: string } => Boolean(task && typeof task === "object" && typeof (task as { task_id?: unknown }).task_id === "string" && typeof (task as { workflow_code?: unknown }).workflow_code === "string")).map((task: { task_id: string; workflow_code: string; action_type?: string; status: string }) => ({
+          tasks: tasks.filter((task: unknown): task is { plan_id?: string; task_id: string; workflow_code: string; action_type?: string; status: string; confirmation_status?: string; error_data?: { message?: string } } => Boolean(task && typeof task === "object" && typeof (task as { task_id?: unknown }).task_id === "string" && typeof (task as { workflow_code?: unknown }).workflow_code === "string")).map((task: { plan_id?: string; task_id: string; workflow_code: string; action_type?: string; status: string; confirmation_status?: string; error_data?: { message?: string } }) => ({
+            plan_id: task.plan_id,
             task_id: task.task_id,
             workflow_code: task.workflow_code,
             action_type: task.action_type,
             status: task.status || "planned",
+            confirmation_status: task.confirmation_status,
+            error_data: task.error_data,
           })),
         };
       });
@@ -622,14 +639,13 @@ export default function AssistantPage() {
       parent_request_id: typeof inputData.request_id === "string" ? inputData.request_id : undefined,
       parent_plan_id: typeof inputData.plan_id === "string" ? inputData.plan_id : undefined,
     });
-    await sendAssistantContent(content);
-    setFormResolutions((current) => new Map(current).set(formId, decision === "reject" ? "rejected" : "confirmed"));
+    if (await sendAssistantContent(content)) setFormResolutions((current) => new Map(current).set(formId, decision === "reject" ? "rejected" : "confirmed"));
   }
 
   async function sendAssistantContent(content: string) {
     if (!content.trim()) return;
     setNotice(null);
-    const optimisticMessage = { id: crypto.randomUUID(), role: "user" as const, content, createdAt: "ahora", createdAtIso: new Date().toISOString() };
+    const optimisticMessage = { id: crypto.randomUUID(), role: "user" as const, content: getMessageText({ content, content_json: null }), createdAt: "ahora", createdAtIso: new Date().toISOString() };
     pendingMessagesRef.current.set(optimisticMessage.id, optimisticMessage);
     setMessages((current) => [...current, optimisticMessage]);
     beginAssistantRequest();
@@ -652,10 +668,12 @@ export default function AssistantPage() {
               ? "El plan terminó, pero no se recibió la respuesta final."
               : "La solicitud sigue en curso. El plan y sus tareas se actualizarán aquí.");
       }
+      return true;
     } catch (error) {
       pendingMessagesRef.current.delete(optimisticMessage.id);
       setMessages((current) => current.filter((message) => message.id !== optimisticMessage.id));
       setNotice(error instanceof Error && error.message ? error.message : "Error en la solicitud. No se pudo procesar la selección.");
+      return false;
     } finally { endAssistantRequest(); }
   }
 
@@ -812,6 +830,15 @@ export default function AssistantPage() {
   }, [newConversationSignal, resetConversationState]);
   const activeConversationTitle = recentConversations.find((conversation) => conversation.id === conversationId)?.title || null;
 
+  function confirmationResolution(form: NonNullable<AssistantMessage["form"]>, formId: string): ConfirmationResolution | null {
+    const input = form.action.input_data;
+    const task = plans.flatMap((plan) => plan.tasks).find((item) => item.plan_id === input?.plan_id && item.task_id === input?.task_id);
+    if (task?.confirmation_status === "consumed") return "confirmed";
+    if (task?.confirmation_status === "rejected") return "rejected";
+    const local = formResolutions.get(formId);
+    return local === "rejected" ? "rejected" : local ? "confirmed" : null;
+  }
+
   const handleBriefingPending = useCallback((count: number) => setBriefingPending(count), []);
   const timelineItems: ChatTimelineItem[] = [
     ...messages.map((message): ChatTimelineItem => ({ type: "message", timestamp: Date.parse(message.createdAtIso || "") || 0, message })),
@@ -922,33 +949,19 @@ export default function AssistantPage() {
               <div className={`rounded-xl px-4 py-3 text-sm leading-relaxed lg:px-[18px] lg:py-4 ${message.role === "user" ? "bg-primary text-primary-foreground lg:rounded-[15px_15px_4px_15px]" : "bg-muted/90 lg:rounded-[4px_15px_15px_15px] lg:border lg:border-border/70 lg:bg-card lg:shadow-sm"}`}>
                 {message.content ? <MarkdownMessage content={message.content} className={message.role === "user" ? "!text-primary-foreground [&_*]:!text-primary-foreground" : undefined} /> : null}
                 {message.form ? (message.form.decision === "confirm"
-                  ? <ConfirmationCard form={message.form} resolution={formResolutions.has(message.id) ? (formResolutions.get(message.id) === "rejected" ? "rejected" : "confirmed") : null} onConfirm={() => submitAssistantForm(message.form!, message.id, {}, "confirm")} onReject={() => submitAssistantForm(message.form!, message.id, {}, "reject")} />
+                  ? <ConfirmationCard form={message.form} resolution={confirmationResolution(message.form, message.id)} onConfirm={() => submitAssistantForm(message.form!, message.id, {}, "confirm")} onReject={() => submitAssistantForm(message.form!, message.id, {}, "reject")} />
                   : <SelectionForm form={message.form} submitted={formResolutions.has(message.id)} onSubmit={(values) => submitAssistantForm(message.form!, message.id, values)} />) : null}
                 {message.forms?.map((form, index) => {
                   const formId = `${message.id}:${index}`;
-                  const resolution = formResolutions.get(formId);
                   return form.decision === "confirm"
-                    ? <ConfirmationCard key={formId} form={form} resolution={resolution === "rejected" ? "rejected" : resolution ? "confirmed" : null} onConfirm={() => submitAssistantForm(form, formId, {}, "confirm")} onReject={() => submitAssistantForm(form, formId, {}, "reject")} />
+                    ? <ConfirmationCard key={formId} form={form} resolution={confirmationResolution(form, formId)} onConfirm={() => submitAssistantForm(form, formId, {}, "confirm")} onReject={() => submitAssistantForm(form, formId, {}, "reject")} />
                     : <SelectionForm key={formId} form={form} submitted={formResolutions.has(formId)} onSubmit={(values) => submitAssistantForm(form, formId, values)} />;
                 })}
                 {statusTasks.length ?
                 <div className="mt-3 grid gap-2" aria-label="Resultados de la solicitud">
                   {statusTasks.map((task) => <TaskResultRow key={task.taskId} task={task} />)}
                 </div> : null}
-                {message.draft ? <div className="mt-3 rounded-[15px] border border-border/60 bg-card px-[14px] py-3 text-xs" aria-label="Borrador de correo">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12.5px] font-bold">
-                      Borrador para validar
-                    </span>
-                    <Badge variant="secondary">{draftStatusLabels[message.draft.status || "pending_review"] || message.draft.status}</Badge>
-                  </div>
-                  {message.draft.recipients?.length ?
-                    <p className="mt-2 text-muted-foreground"><b className="font-semibold text-foreground">Para:</b> {message.draft.recipients.join(", ")}</p> : null}
-                  {message.draft.subject ?
-                    <p className="mt-1 text-muted-foreground"><b className="font-semibold text-foreground">Asunto:</b> {message.draft.subject}</p> : null}
-                  {message.draft.body ?
-                    <pre className="mt-2 overflow-x-auto whitespace-pre-wrap font-sans leading-relaxed text-muted-foreground">{message.draft.body}</pre> : null}
-                </div> : null}
+                {message.draft ? <EmailDraftCard draft={message.draft} conversationId={conversationId} /> : null}
                 {message.attachments?.length ? <div className="mt-3 grid gap-2 sm:grid-cols-2" aria-label="Archivos del mensaje">
                   {message.attachments.map((attachment) => <div key={attachment.id} className="flex min-w-0 items-center gap-2 rounded-lg border border-white/15 bg-background/20 px-3 py-2 text-xs shadow-sm">
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-background/30"><Paperclip className="h-3.5 w-3.5" /></span>
@@ -982,34 +995,47 @@ export default function AssistantPage() {
               </p>
               {message.action?.requiresConfirmation && (() => {
                 const resolved = resolvedActions.get(message.id);
-                return <section className={`mt-3 rounded-[18px] border p-3.5 ${resolved === "confirmed" ? "border-success/40 bg-success/10" : "border-warning/40 bg-warning/10"}`} aria-label="Confirmación requerida">
-                  <div className="flex items-start gap-2.5">
-                    <span className={`flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[9px] ${resolved === "confirmed" ? "bg-success/15 text-success" : "bg-warning/15 text-warning"}`}>
-                      <ShieldCheck className="h-4 w-4" />
+                return <section className={`mt-3 overflow-hidden rounded-2xl border ${resolved === "confirmed" ? "border-success/40 bg-success/[0.08]" : resolved === "rejected" ? "border-border/70 bg-muted/40" : "border-warning/40 bg-warning/[0.08]"}`} aria-label="Confirmación requerida">
+                  <div className="flex items-start gap-3 px-4 pt-4">
+                    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] ${resolved === "confirmed" ? "bg-success/15 text-success" : resolved === "rejected" ? "bg-muted text-muted-foreground" : "bg-warning/15 text-warning"}`}>
+                      <ShieldCheck className="h-[18px] w-[18px]" />
                     </span>
-                    <div className="min-w-0">
-                      <p className="text-[13px] font-bold">Confirmación requerida</p>
-                      <p className="mt-0.5 text-[11.5px] leading-[1.4] text-muted-foreground">{message.action.label}</p>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <p className="text-[13px] font-bold leading-tight">Confirmación requerida</p>
+                        <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${resolved === "confirmed" ? "border-success/30 bg-success/10 text-success" : resolved === "rejected" ? "border-border/70 bg-muted text-muted-foreground" : "border-warning/40 bg-warning/10 text-foreground"}`}>
+                          {actionTypeLabel(message.action.intent.toLowerCase())}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11.5px] leading-[1.45] text-muted-foreground">
+                        {actionDescription(message.action.label, message.action.intent)}{message.action.caseId ? " · Vinculada a un caso" : ""}
+                      </p>
                     </div>
                   </div>
-                  <div className="mt-2.5 rounded-[10px] border border-border/60 bg-background px-3 py-2.5 text-[11.5px] leading-[1.45] text-muted-foreground">
-                    <b className="font-semibold text-foreground">Acción:</b> {message.action.intent.replace(/_/g, " ")}{message.action.caseId ? " · vinculada a un caso" : ""}
+                  <div className="px-4 pb-4 pt-3">
+                    {resolved ? (
+                      <p className={`flex items-center gap-2 border-t pt-3 text-[12.5px] font-bold ${resolved === "confirmed" ? "border-success/25 text-success" : "border-border/60 text-muted-foreground"}`}>
+                        {resolved === "confirmed" ? <><CheckCircle2 className="h-4 w-4" />Confirmada y en ejecución</> : <><XCircle className="h-4 w-4" />Rechazada, no se aplicó</>}
+                      </p>
+                    ) : (
+                      <div className="flex gap-2">
+                        <Button
+                          className="h-10 flex-1 rounded-[10px] border-border bg-card text-xs font-bold normal-case tracking-normal hover:bg-destructive/10 hover:text-destructive"
+                          variant="outline" onClick={() => { setResolvedActions((current) => new Map(current).set(message.id, "rejected")); setNotice("Acción rechazada. No se realizó ningún cambio."); }} disabled={confirming === message.id}
+                        >
+                          Rechazar
+                        </Button>
+                        <Button
+                          className="h-10 flex-[1.6] rounded-[10px] text-xs font-bold normal-case tracking-normal"
+                          onClick={() => confirmAction(message)} disabled={confirming === message.id}
+                        >
+                          {confirming === message.id ? <Loader2 className="animate-spin" /> : <Check />}
+                          {confirming === message.id ? "Creando acción..." : "Confirmar"}
+                        </Button>
+                      </div>
+                    )}
+                    {!resolved && <p className="mt-2 text-[10.5px] leading-[1.4] text-muted-foreground">No se aplicará ningún cambio hasta que confirmes.</p>}
                   </div>
-                  {resolved ? (
-                    <p className={`mt-3 flex items-center gap-2 text-[12.5px] font-bold ${resolved === "confirmed" ? "text-success" : "text-muted-foreground"}`}>
-                      {resolved === "confirmed" ? <><Check className="h-4 w-4" />Acción confirmada y enviada al flujo</> : <><X className="h-4 w-4" />Acción rechazada</>}
-                    </p>
-                  ) : (
-                    <div className="mt-3 grid gap-2">
-                      <Button className="h-[46px] w-full rounded-xl" onClick={() => confirmAction(message)} disabled={confirming === message.id}>
-                        {confirming === message.id ? <Loader2 className="animate-spin" /> : <Check />}
-                        {confirming === message.id ? "Creando acción..." : "Confirmar acción"}
-                      </Button>
-                      <Button className="h-[46px] w-full rounded-xl" variant="outline" onClick={() => { setResolvedActions((current) => new Map(current).set(message.id, "rejected")); setNotice("Acción rechazada. No se realizó ningún cambio."); }} disabled={confirming === message.id}>
-                        Rechazar
-                      </Button>
-                    </div>
-                  )}
                 </section>;
               })()}
           </div>

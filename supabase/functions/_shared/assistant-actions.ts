@@ -13,6 +13,16 @@ const uuid = z.string().uuid();
 const isoDate = z.string().trim().min(10).max(40).refine((value: string) => !Number.isNaN(Date.parse(value)), "fecha ISO inválida");
 const text = (max: number) => z.string().trim().min(1).max(max);
 const reason = text(2000).optional();
+const meetingUrl = z.string().trim().max(2000).regex(/^https:\/\//i, "debe ser un enlace https");
+const meetingProvider = z.enum(["google_meet", "zoom", "teams", "other"]);
+const meetingReminders = z.object({
+  email_minutes: z.number().int().min(0).max(40320).nullable(),
+  notify_attendees: z.boolean().optional(),
+}).strict();
+const meetingAttendee = z.union([
+  z.string().email(),
+  z.object({ email: z.string().email(), name: text(240).optional(), user_id: uuid.optional() }).strict(),
+]);
 
 export type AssistantActionDefinition = {
   action_type: string;
@@ -231,10 +241,14 @@ const definitions: AssistantActionDefinition[] = [
       title: text(500),
       start_at: isoDate,
       end_at: isoDate,
+      all_day: z.boolean().optional(),
       description: text(4000).optional(),
       location: text(1000).optional(),
-      attendees: z.array(z.string().email()).max(50).optional(),
+      attendees: z.array(meetingAttendee).max(50).optional(),
       time_zone: text(120).optional(),
+      meeting_url: meetingUrl.optional(),
+      meeting_provider: meetingProvider.optional(),
+      reminders: meetingReminders.optional(),
       case_id: uuid.optional(),
     }).strict(),
     summary: (input) => `Agendar ${quote(input.title, "la reunión")} (${String(input.start_at || "").slice(0, 16)})`,
@@ -250,9 +264,14 @@ const definitions: AssistantActionDefinition[] = [
       title: text(500).optional(),
       start_at: isoDate.optional(),
       end_at: isoDate.optional(),
+      all_day: z.boolean().optional(),
+      time_zone: text(120).optional(),
       description: text(4000).optional(),
       location: text(1000).optional(),
-      attendees: z.array(z.string().email()).max(50).optional(),
+      attendees: z.array(meetingAttendee).max(50).optional(),
+      meeting_url: meetingUrl.optional(),
+      meeting_provider: meetingProvider.optional(),
+      reminders: meetingReminders.optional(),
     }).strict(),
     summary: () => "Actualizar la reunión",
   }),

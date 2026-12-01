@@ -160,7 +160,7 @@ export function shouldInsertAiMessage(existing: Array<{ sender_type?: string; me
   return !existing.some((message) => {
     if (message.sender_type !== "ai") return false;
     const storedPhase = (message.metadata?.turn_phase || message.content_json?.turn_phase) as TurnPhase | undefined;
-    return (storedPhase || "final") === phase;
+    return phase === "ack" || (storedPhase || "final") === phase;
   });
 }
 
@@ -181,4 +181,3 @@ export function resolveAssistantRequestStatus(
     ? requested as RequestStatus
     : "completed";
 }
-

@@ -1,6 +1,7 @@
 declare const Deno: { env: { get(name: string): string | undefined } };
 
-// @ts-expect-error Deno resolves URL imports at Edge Function runtime.
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment -- TypeScript and Deno resolve URL imports differently.
+// @ts-ignore Deno resolves URL imports at Edge Function runtime.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 export async function getAuthedClient(req: Request) {

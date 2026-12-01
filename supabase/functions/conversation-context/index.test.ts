@@ -100,6 +100,18 @@ Deno.test("broker rejects a case that does not belong to the conversation", asyn
 const USER = "00000000-0000-4000-8000-000000000006";
 const DEPT = "00000000-0000-4000-8000-000000000007";
 
+Deno.test("calendar connections tool returns calendar connections without mailboxes", async () => {
+  const adapter: QueryAdapter = { async query(source) {
+    if (source === "conversations") return { data: [{ id: CONVERSATION, organization_id: ORG, user_id: USER, case_id: null, conversation_type: "assistant" }] };
+    if (source === "users") return { data: [{ id: USER, organization_id: ORG, role: "agent", department_id: DEPT, is_active: true }] };
+    if (source === "calendar_connections") return { data: [{ id: "calendar-id", status: "active" }] };
+    return { data: [] };
+  } };
+  const result = await executeContextBroker(adapter, { ...request("get_calendar_connections"), user_id: USER, case_id: null });
+  const data = result.data as { calendars: Array<{ id: string }>; mailboxes?: unknown };
+  if (data.calendars?.[0]?.id !== "calendar-id" || "mailboxes" in data) throw new Error("expected only calendar connections");
+});
+
 type Recorded = { source: string; filters: Array<[string, string, unknown]> };
 
 function scopedAdapter(options: { role?: string; conversationUserId?: string | null; conversationCaseId?: string | null; caseRow?: Record<string, unknown>; documents?: Record<string, unknown>[]; emailDrafts?: Record<string, unknown>[]; calendarEvents?: Record<string, unknown>[]; documentAnalyses?: Record<string, unknown>[]; creations?: Record<string, unknown>[]; emails?: Record<string, unknown>[]; emailCaseLinks?: Record<string, unknown>[]; fail?: string } = {}) {
@@ -146,6 +158,57 @@ async function expectBrokerError(action: () => Promise<unknown>, code: string) {
   }
   throw new Error(`expected ${code}`);
 }
+
+Deno.test("calendar personal scope excludes departmental calendars and includes overlapping events", async () => {
+  const { adapter, recorded } = scopedAdapter();
+  const base = adapter.query.bind(adapter);
+  adapter.query = async (source, spec) => {
+    if (source === "calendars") {
+      recorded.push({ source, filters: spec.filters || [] });
+      return { data: [{ id: CASE_A }] };
+    }
+    return base(source, spec);
+  };
+  await executeContextBroker(adapter, scopedRequest("list_calendar_events", { scope: "me", from: "2026-11-01T00:00:00Z", to: "2026-11-02T00:00:00Z" }));
+  const calendars = recorded.find((entry) => entry.source === "calendars");
+  const sourceFilter = String(calendars?.filters.find(([column]) => column === "or")?.[2]);
+  if (sourceFilter.includes("department") || !sourceFilter.includes(USER)) throw new Error("personal scope must not include department");
+  const events = recorded.find((entry) => entry.source === "calendar_events");
+  if (!events?.filters.some(([column, op]) => column === "end_at" && op === "gte") ||
+      !events.filters.some(([column, op]) => column === "start_at" && op === "lte")) throw new Error("expected overlap filters");
+});
+
+Deno.test("calendar detail remains scoped and includes cancelled events", async () => {
+  const { adapter, recorded } = scopedAdapter({ calendarEvents: [{ id: CASE_A, description: "complete details" }] });
+  const base = adapter.query.bind(adapter);
+  adapter.query = async (source, spec) => source === "calendars" ? { data: [{ id: CASE_B }] } : base(source, spec);
+  const response = await executeContextBroker(adapter, scopedRequest("list_calendar_events", { event_id: CASE_A, scope: "me" }));
+  if ((response.data as Array<{ description: string }>)[0]?.description !== "complete details") throw new Error("detail missing");
+  const filters = recorded.find((entry) => entry.source === "calendar_events")?.filters || [];
+  if (!filters.some(([column, op, value]) => column === "id" && op === "eq" && value === CASE_A) ||
+      !filters.some(([column]) => column === "or") || filters.some(([column]) => column === "status")) throw new Error("detail must use ownership and id filters");
+});
+
+Deno.test("calendar pagination returns and accepts a stable cursor", async () => {
+  const { adapter, recorded } = scopedAdapter();
+  const base = adapter.query.bind(adapter);
+  adapter.query = async (source, spec) => {
+    if (source === "calendars") return { data: [{ id: CASE_B }] };
+    if (source === "calendar_events") {
+      recorded.push({ source, filters: spec.filters || [] });
+      return { data: [
+        { id: CASE_A, start_at: "2026-11-01T09:00:00.123456+00:00" },
+        { id: CASE_B, start_at: "2026-11-01T10:00:00+00:00" },
+      ] };
+    }
+    return base(source, spec);
+  };
+  const first = await executeContextBroker(adapter, scopedRequest("list_calendar_events", { from: "2026-11-01T00:00:00Z", limit: 1 })) as { next_cursor?: string };
+  if (first.next_cursor !== `2026-11-01T09:00:00.123456+00:00|${CASE_A}`) throw new Error("cursor must retain timestamp precision");
+  await executeContextBroker(adapter, scopedRequest("list_calendar_events", { from: "2026-11-01T00:00:00Z", limit: 1, cursor: first.next_cursor }));
+  const filters = recorded.filter((entry) => entry.source === "calendar_events")[1]?.filters || [];
+  if (!filters.some(([column, , value]) => column === "or" && String(value).includes("start_at.gt.2026-11-01T09:00:00.123456+00:00"))) throw new Error("cursor must advance from the last event");
+});
 
 Deno.test("v3 rejects conversations owned by another user", async () => {
   const { adapter } = scopedAdapter({ conversationUserId: "00000000-0000-4000-8000-00000000000f" });
@@ -199,6 +262,14 @@ Deno.test("v3 get_case_bundle returns related sources for visible cases", async 
   const { adapter } = scopedAdapter({ caseRow: { id: CASE_A, organization_id: ORG, department_id: DEPT, assigned_to: null, contact_id: null } });
   const bundle = await executeContextBroker(adapter, scopedRequest("get_case_bundle", { case_id: CASE_A })) as { data: Record<string, unknown> };
   for (const key of ["case", "emails", "email_drafts", "follow_ups", "approvals", "evaluations", "documents", "document_analyses", "creations", "calendar_events"]) if (!(key in bundle.data)) throw new Error(`missing ${key}`);
+});
+
+Deno.test("case bundle resolves the assigned user within the organization", async () => {
+  const { adapter, recorded } = scopedAdapter({ caseRow: { id: CASE_A, organization_id: ORG, department_id: DEPT, assigned_to: USER, contact_id: null } });
+  const bundle = await executeContextBroker(adapter, scopedRequest("get_case_bundle", { case_id: CASE_A })) as { data: Record<string, unknown> };
+  if ((bundle.data.assigned_user as { full_name?: string })?.full_name !== "Ana") throw new Error("missing assigned user name");
+  const lookup = recorded.find((entry) => entry.source === "users" && entry.filters.some(([column, , value]) => column === "id" && value === USER));
+  if (!lookup?.filters.some(([column, , value]) => column === "organization_id" && value === ORG)) throw new Error("assigned user lookup must be scoped to organization");
 });
 
 Deno.test("v3 case snapshot includes case documents, analyses, drafts and calendar events", async () => {

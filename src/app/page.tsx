@@ -68,7 +68,7 @@ export default function Home() {
             Correos, casos y seguimientos en un solo espacio de trabajo.
           </h1>
           <p className="mt-6 max-w-2xl text-base leading-7 text-white/70 sm:text-lg">
-            PulsoAI ayuda a los equipos a coordinar bandejas de correo, calendarios, casos y automatizaciones con asistencia de inteligencia artificial y controles de revisión.
+            Pulso ayuda a los equipos a coordinar bandejas de correo, calendarios, casos y automatizaciones con asistencia de inteligencia artificial y controles de revisión.
           </p>
           <Link href="/login" className="mt-9 inline-flex items-center gap-2 rounded-sm bg-primary px-7 py-3.5 text-[13px] font-semibold uppercase tracking-wider text-primary-foreground shadow-sm transition-colors hover:bg-primary/90">
             Acceder a la plataforma <ArrowRight className="h-4 w-4" />
@@ -151,7 +151,7 @@ export default function Home() {
         </div>
         <div className="border-t border-white/10">
           <div className="mx-auto flex max-w-6xl flex-col gap-2 px-6 py-5 text-[11px] text-white/45 sm:flex-row sm:items-center sm:justify-between lg:px-10">
-            <p>PulsoAI · Operado por ImpulsaTEC · Copyright © MANISA</p>
+            <p>Pulso · Operado por ImpulsaTEC · Copyright © MANISA</p>
             <nav className="flex gap-4">
               <Link href="/privacy" className="transition-colors hover:text-white">Política de privacidad</Link>
               <Link href="/terms" className="transition-colors hover:text-white">Condiciones de servicio</Link>

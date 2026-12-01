@@ -37,6 +37,7 @@ Deno.test("context broker exposes exactly the approved operations", () => {
     "list_case_followups",
     "get_related_activity",
     "get_user_profile",
+    "get_calendar_connections",
     "get_department_overview",
     "get_briefing",
     "get_case_bundle",

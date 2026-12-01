@@ -3,7 +3,6 @@ declare const Deno: {
   serve(handler: (request: Request) => Response | Promise<Response>): void;
 };
 
-// @ts-expect-error Deno resolves URL imports at Edge Function runtime.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { cors } from "../_shared/cors.ts";
 import {
@@ -380,6 +379,9 @@ Deno.serve(async (req: Request) => {
           : typeof p.connection_id === "string" ? p.connection_id : null;
         const externalId = typeof outputData.external_event_id === "string" ? outputData.external_event_id
           : typeof p.external_event_id === "string" ? p.external_event_id : null;
+        if (execution.input_data?.plan_id && (!calAction || !connectionId || !externalId)) {
+          throw new Error("CALENDAR_EVENT_DATA_MISSING");
+        }
         let logicalCalendarId: string | null = null;
         if (connectionId) {
           const { data: connection } = await admin.from("calendar_connections")
@@ -405,7 +407,7 @@ Deno.serve(async (req: Request) => {
               .eq("calendar_event_id", cancelledEvent.id).eq("connection_id", connectionId);
           }
         } else if (connectionId && externalId && typeof p.start_at === "string" && typeof p.end_at === "string") {
-          await admin.from("calendar_events").upsert({
+          const { error: calendarSaveError } = await admin.from("calendar_events").upsert({
             organization_id: body.organization_id,
             calendar_id: logicalCalendarId,
             event_type: "manual",
@@ -427,9 +429,20 @@ Deno.serve(async (req: Request) => {
             raw: {},
             idempotency_key: `cal01-callback:${execution.action_id}:${externalId}`,
           }, { onConflict: "connection_id,external_event_id" });
+          if (calendarSaveError) throw calendarSaveError;
+        } else if (execution.input_data?.plan_id && ["schedule_meeting", "update_meeting"].includes(calAction?.action_type || "")) {
+          throw new Error("CALENDAR_EVENT_DATA_MISSING");
         }
       } catch (calendarError) {
         console.error("calendar_events immediate upsert failed", calendarError);
+        if (execution.input_data?.plan_id) {
+          status = "failed";
+          errorData = { code: "CALENDAR_EVENT_SAVE_FAILED", message: "El proveedor respondió, pero no se pudo guardar el evento en la plataforma." };
+          const { error: executionError } = await admin.from("workflow_executions").update({ status, error_data: errorData }).eq("id", execution.id);
+          if (executionError) throw executionError;
+          const { error: actionError } = await admin.from("actions").update({ status, error_data: errorData }).eq("id", execution.action_id).eq("organization_id", body.organization_id);
+          if (actionError) throw actionError;
+        }
       }
     }
 
@@ -495,7 +508,7 @@ Deno.serve(async (req: Request) => {
       else if (outputData.dispatch && typeof outputData.dispatch === "object") responseContent = "Preparé la solicitud de borrador y la envié a PE03 para generar la respuesta.";
     }
     const creationRefs = normalizeAssistantCreationRefs(outputData.creation_refs, creationId ? { creation_id: creationId, creation_type: outputData.creation_type || outputData.kind || null } : null);
-    const sourceChannel = inputData.source_channel === "whatsapp" || inputData.channel === "whatsapp" || body.source_channel === "whatsapp"
+    const sourceChannel = execution.input_data?.source_channel === "whatsapp" || inputData.source_channel === "whatsapp" || inputData.channel === "whatsapp" || body.source_channel === "whatsapp"
       ? "whatsapp"
       : "dashboard";
     if (sourceChannel === "whatsapp" && conversationId && responseContent && creationRefs.length) {
@@ -547,7 +560,7 @@ Deno.serve(async (req: Request) => {
     const orchestrationTaskId = typeof execution.input_data?.task_id === "string" ? execution.input_data.task_id : null;
     const orchestrationPlanId = typeof execution.input_data?.plan_id === "string" ? execution.input_data.plan_id : null;
     const isAssistantPlan = isAssistantPlanId(orchestrationPlanId);
-    if (orchestrationTaskId && orchestrationPlanId && execution.parent_workflow_execution_id) {
+    if (orchestrationTaskId && orchestrationPlanId && execution.parent_workflow_execution_id && terminalStatuses.includes(status)) {
       const taskStatus: TaskStatus = status === "success" ? "completed" : status === "cancelled" ? "cancelled" : "failed";
       const { data: currentTask, error: currentTaskError } = await admin.from("assistant_orchestration_tasks").select("status").eq("organization_id", body.organization_id).eq("plan_id", orchestrationPlanId).eq("task_id", orchestrationTaskId).maybeSingle();
       if (currentTaskError) throw currentTaskError;
@@ -591,7 +604,7 @@ Deno.serve(async (req: Request) => {
         }
       } else if (task && taskStatus === "completed") {
         const { data: waitingTasks, error: waitingError } = await admin.from("assistant_orchestration_tasks")
-          .select("id,task_id,plan_id,workflow_code,action_type,input_data,depends_on,status,tool_call_id")
+          .select("id,task_id,plan_id,workflow_code,action_type,input_data,depends_on,status,tool_call_id,conversation_id")
           .eq("organization_id", body.organization_id)
           .eq("parent_workflow_execution_id", execution.parent_workflow_execution_id)
           .eq("status", "planned");
@@ -732,7 +745,7 @@ Deno.serve(async (req: Request) => {
       const { data: existingFailure } = await admin.from("messages")
         .select("id,sender_type")
         .eq("conversation_id", conversationId)
-        .contains("metadata", { request_id: requestId })
+        .eq("request_id", requestId)
         .limit(10);
       const hasFailureAi = existingFailure?.some((message: { sender_type?: string }) => message.sender_type === "ai");
       const hasFailureHuman = existingFailure?.some((message: { sender_type?: string }) => message.sender_type === "human");
@@ -780,7 +793,7 @@ Deno.serve(async (req: Request) => {
         .from("messages")
         .select("id,sender_type,context_id,metadata,content_json")
         .eq("conversation_id", conversationId)
-        .contains("metadata", { request_id: requestId })
+        .eq("request_id", requestId)
         .limit(10);
       if (existingMessagesError) throw existingMessagesError;
       const existingHumanMessage = existingMessages?.find((message: { sender_type?: string }) => message.sender_type === "human");
@@ -824,7 +837,7 @@ Deno.serve(async (req: Request) => {
         };
         const { data: savedContext, error: contextError } = await admin
           .from("context")
-          .upsert(currentContext?.id ? { id: currentContext.id, ...contextPayload } : contextPayload, { onConflict: "conversation_id" })
+          .upsert(currentContext?.id ? { id: currentContext.id, ...contextPayload } as typeof contextPayload : contextPayload, { onConflict: "conversation_id" })
           .select("id,version")
           .single();
         if (contextError) throw contextError;
@@ -888,8 +901,26 @@ Deno.serve(async (req: Request) => {
           if (updatedAiMessage) persistedMessages.push(updatedAiMessage);
         } else {
           const { data: insertedMessages, error: messageError } = await admin.from("messages").insert(messageRows).select("id,sender_type");
-          if (messageError) throw messageError;
-          persistedMessages = insertedMessages || [];
+          if (messageError) {
+            if (messageError.code !== "23505" || !messageError.message?.includes("messages_conversation_request_sender_idx") || !requestId) throw messageError;
+            const { data: concurrentMessages, error: concurrentError } = await admin.from("messages")
+              .select("id,sender_type,metadata,content_json").eq("conversation_id", conversationId).eq("request_id", requestId);
+            if (concurrentError) throw concurrentError;
+            if (messageRows.some((row) => row.sender_type === "human") &&
+              !(concurrentMessages || []).some((message: { sender_type?: string }) => message.sender_type === "human")) throw messageError;
+            const concurrentAck = acknowledgementToReplace(concurrentMessages || [], turnPhase);
+            if (concurrentAck?.id && aiMessage) {
+              const { data: updated, error: updateError } = await admin.from("messages").update(aiMessage)
+                .eq("id", concurrentAck.id).eq("conversation_id", conversationId)
+                .contains("metadata", { turn_phase: "ack" }).select("id,sender_type").maybeSingle();
+              if (updateError) throw updateError;
+              if (updated) persistedMessages.push(updated);
+            } else if (!(concurrentMessages || []).some((message: { sender_type?: string }) => message.sender_type === "ai")) {
+              throw messageError;
+            }
+          } else {
+            persistedMessages = insertedMessages || [];
+          }
         }
         const responseMessageId = persistedMessages.find((message) => message.sender_type === "ai")?.id;
         const sourceMessageId = persistedMessages.find((message) => message.sender_type === "human")?.id || existingHumanMessage?.id || null;
@@ -914,7 +945,7 @@ Deno.serve(async (req: Request) => {
           await updateWhatsAppDeliveryMetadata(admin, responseMessageId, { pending: false, status: "delivered_in_session" });
           await clearPendingWhatsAppDelivery(admin, conversationId, responseMessageId);
         }
-        if (requestId) {
+        if (requestId && responseMessageId) {
           await admin.from("assistant_requests").update({ source_message_id: sourceMessageId, response_message_id: responseMessageId || null, completed_at: responseMessageId ? new Date().toISOString() : null, updated_at: new Date().toISOString() }).eq("request_id", requestId).eq("organization_id", body.organization_id);
         }
         const { error: conversationStatusError } = await admin

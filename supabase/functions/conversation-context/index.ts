@@ -3,13 +3,6 @@ declare const Deno: {
   serve(handler: (request: Request) => Response | Promise<Response>): void;
 };
 
-declare global {
-  interface ImportMeta {
-    readonly main?: boolean;
-  }
-}
-
-// @ts-expect-error Deno resolves URL imports at Edge Function runtime.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { cors } from "../_shared/cors.ts";
 import {
@@ -36,7 +29,7 @@ import {
   searchContacts,
   searchEmails,
 } from "./operations/records.ts";
-import { getBriefing, getDepartmentOverview, getUserProfile, loadDepartment } from "./operations/workspace.ts";
+import { getBriefing, getCalendarConnections, getDepartmentOverview, getUserProfile, loadDepartment } from "./operations/workspace.ts";
 
 export { BrokerError };
 export type { QueryAdapter, QuerySpec };
@@ -243,6 +236,7 @@ async function executeScopedOperation(adapter: QueryAdapter, request: ContextBro
   switch (request.operation) {
     case "get_context_snapshot": return scopedSnapshot(adapter, request, conversation, access);
     case "get_user_profile": return getUserProfile(adapter, access);
+    case "get_calendar_connections": return getCalendarConnections(adapter, access);
     case "get_department_overview": return getDepartmentOverview(adapter, access);
     case "get_briefing": return getBriefing(adapter, access, conversation.id, p);
     case "get_case_bundle": {
@@ -358,12 +352,12 @@ async function executeLegacyOperation(adapter: QueryAdapter, request: ContextBro
   }
 }
 
-const notFoundCodes = new Set(["CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_OWNED", "CASE_NOT_FOUND", "EMAIL_NOT_FOUND", "DOCUMENT_NOT_FOUND"]);
+const notFoundCodes = new Set(["CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_OWNED", "CASE_NOT_FOUND", "EMAIL_NOT_FOUND", "DOCUMENT_NOT_FOUND", "CALENDAR_EVENT_NOT_FOUND"]);
 
 export function brokerErrorStatus(code: string) {
   if (notFoundCodes.has(code)) return 404;
   if (["USER_NOT_IN_ORGANIZATION", "USER_INACTIVE"].includes(code)) return 403;
-  if (["CONVERSATION_CASE_MISMATCH", "CONVERSATION_SCOPE_MISMATCH", "USER_ID_REQUIRED"].includes(code)) return 422;
+  if (["CONVERSATION_CASE_MISMATCH", "CONVERSATION_SCOPE_MISMATCH", "USER_ID_REQUIRED", "INVALID_CALENDAR_RANGE", "INVALID_CALENDAR_CURSOR"].includes(code)) return 422;
   return 500;
 }
 

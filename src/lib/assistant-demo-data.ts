@@ -35,7 +35,7 @@ export type AssistantMessage = {
   taskResults?: Array<{ taskId: string; label?: string; status: string; actionType?: string; creationId?: string; summary?: string; analysis?: string; error?: string }>;
   creationRefs?: Array<{ creation_id: string; task_id?: string }>;
   contextRefs?: AssistantContextRef[];
-  draft?: { subject?: string; recipients?: string[]; body?: string; caseId?: string; status?: string };
+  draft?: { draftId?: string; subject?: string; recipients?: string[]; body?: string; caseId?: string; status?: string };
   attachments?: AssistantAttachment[];
 };
 

@@ -130,9 +130,15 @@ function Sidebar({
     
   return (
   <aside className={cn("sticky top-0 hidden h-dvh shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar text-sidebar-foreground p-3 transition-[width] duration-200 lg:flex", collapsed ? "w-18" : "w-61")}>
+    <div className={cn("mb-3 flex shrink-0 items-center", collapsed ? "flex-col gap-2" : "h-12 justify-between px-1")}>
+      {collapsed ? <Logo className="h-9 w-9" /> : <Image src="/manisa-logo.png" alt="MANISA" width={76} height={88} className="h-11 w-auto object-contain object-left" />}
+      <button type="button" aria-label={collapsed ? "Expandir menú lateral" : "Minimizar menú lateral"} title={collapsed ? "Expandir menú lateral" : "Minimizar menú lateral"} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sidebar-foreground/65 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <PanelLeft className="h-4 w-4" />
+      </button>
+    </div>
     {pulsoMode
-      ? <PulsoNav collapsed={collapsed} badges={badges} role={currentUser.role} />
-      : <NavContent collapsed={collapsed} badges={badges} role={currentUser.role} />}
+      ? <PulsoNav collapsed={collapsed} badges={badges} role={currentUser.role} showLogo={false} />
+      : <NavContent collapsed={collapsed} badges={badges} role={currentUser.role} showLogo={false} />}
     <div className="mt-auto">
       <div className={cn("border-t border-sidebar-border pt-3", collapsed && "flex flex-col items-center")}>
         <button className={cn("w-full flex items-center gap-3 rounded-md px-2 py-2.5 text-left hover:bg-sidebar-accent transition-colors", collapsed && "justify-center")}>
@@ -142,7 +148,7 @@ function Sidebar({
           </Avatar>
           {!collapsed && <div className="min-w-0"><div className="text-xs font-medium truncate">{currentUser.fullName}</div><div className="text-[11px] text-sidebar-foreground/55 truncate">{roleLabel(currentUser.role)}</div></div>}
         </button>
-        {!collapsed && <div className="flex items-center gap-2 px-3 mt-3 text-[11px] text-sidebar-foreground/55">
+        {!collapsed && !pulsoMode && <div className="flex items-center gap-2 px-3 mt-3 text-[11px] text-sidebar-foreground/55">
           <span className="h-1.5 w-1.5 rounded-full bg-success" /> Conectado <span className="ml-auto font-mono text-[10px]">v0.1</span>
         </div>}
         <button onClick={signOut} title="Cerrar sesión" className={cn("mt-2 flex items-center gap-2 text-xs text-sidebar-foreground/55 hover:text-sidebar-foreground px-2 py-2", collapsed && "justify-center")}>
@@ -151,9 +157,6 @@ function Sidebar({
         </button>
       </div>
     </div>
-    <button aria-label={collapsed ? "Expandir sidebar" : "Colapsar sidebar"} onClick={() => setCollapsed(!collapsed)} className="absolute -right-3 top-14 h-6 w-6 rounded-full border bg-background flex items-center justify-center shadow-sm hover:bg-accent">
-      <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", !collapsed && "rotate-180")} />
-    </button>
   </aside>
   );
 }
@@ -244,7 +247,7 @@ export function AppShell({
               <footer className={cn("mt-12 border-t border-border/70 pt-5 pb-1", isAssistant && "hidden")}>
                 <div className="flex flex-col gap-3 text-[11px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="font-medium text-foreground/75">PulsoAI</span>
+                    <span className="font-medium text-foreground/75">Pulso</span>
                     <span aria-hidden="true" className="text-border">·</span>
                     <span>Operado por ImpulsaTEC</span>
                     <span className="hidden font-mono text-[10px] text-muted-foreground/65 sm:inline">v0.1</span>

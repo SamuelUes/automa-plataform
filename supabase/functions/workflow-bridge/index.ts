@@ -147,6 +147,15 @@ export function normalizePe08ActionRequest(value: unknown): OrchestrationCall {
   }])[0];
 }
 
+export function assertSingleCalendarAction(input: Record<string, unknown>) {
+  const plan = input.plan && typeof input.plan === "object" && !Array.isArray(input.plan) ? input.plan as Record<string, unknown> : {};
+  const tasks = Array.isArray(plan.tasks) ? plan.tasks : [];
+  const task = tasks[0] && typeof tasks[0] === "object" && !Array.isArray(tasks[0]) ? tasks[0] as Record<string, unknown> : {};
+  if (tasks.length !== 1 || !["schedule_meeting", "update_meeting"].includes(String(task.action_type))) {
+    throw new AssistantPlanHttpError(422, "CALENDAR_ACTION_INVALID");
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
   const secret = Deno.env.get("N8N_INGRESS_SECRET");
@@ -160,6 +169,10 @@ Deno.serve(async (req: Request) => {
     const body = await req.json();
     const assistantHandlers: Record<string, (admin: ReturnType<typeof adminClient>, body: Record<string, unknown>) => Promise<Record<string, unknown>>> = {
       submit_assistant_plan: submitAssistantPlan,
+      submit_calendar_action: async (admin, input) => {
+        assertSingleCalendarAction(input);
+        return submitAssistantPlan(admin, input);
+      },
       confirm_orchestration_task: confirmAssistantTask,
       reject_orchestration_task: rejectAssistantTask,
     };

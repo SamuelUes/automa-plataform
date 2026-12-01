@@ -3,7 +3,7 @@ import { statusLabels } from "@/components/cases/status-badge";
 import { ACTION_LABELS, humanize } from "@/lib/action-labels";
 import type { CaseStatus } from "@/types/database";
 
-export type ContextTargetKind = "case" | "follow_up" | "approval" | "conversation" | "document";
+export type ContextTargetKind = "case" | "follow_up" | "approval" | "conversation" | "document" | "event";
 
 export type ContextTarget = {
   kind: ContextTargetKind;
@@ -22,6 +22,7 @@ export const CONTEXT_TARGET_LABELS: Record<ContextTargetKind, string> = {
   approval: "Aprobación",
   conversation: "Chat",
   document: "Documento",
+  event: "Evento",
 };
 
 function first<T>(value: T | T[] | null | undefined): T | null {
@@ -34,13 +35,23 @@ function shortDate(value: string | null | undefined) {
   return Number.isNaN(parsed) ? null : new Date(parsed).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
 }
 
+function shortDateTime(value: string | null | undefined, allDay: boolean) {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) return null;
+  const date = new Date(parsed);
+  return allDay
+    ? date.toLocaleDateString("es-ES", { day: "numeric", month: "short" })
+    : date.toLocaleDateString("es-ES", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+}
+
 export function contextTargetKey(target: Pick<ContextTarget, "kind" | "id">) {
   return `${target.kind}:${target.id}`;
 }
 
 export async function loadContextTargets(currentConversationId: string | null): Promise<ContextTargetGroups> {
   const client = createClient() as any;
-  const [casesResult, followUpsResult, approvalsResult, conversationsResult] = await Promise.all([
+  const [casesResult, followUpsResult, approvalsResult, conversationsResult, eventsResult] = await Promise.all([
     client.from("cases")
       .select("id,case_number,title,status,priority,updated_at,contacts(name,company)")
       .order("updated_at", { ascending: false })
@@ -61,6 +72,12 @@ export async function loadContextTargets(currentConversationId: string | null): 
       .in("conversation_type", ["case", "assistant"])
       .order("updated_at", { ascending: false })
       .limit(10),
+    client.from("calendar_events")
+      .select("id,title,start_at,end_at,all_day,status,case_id,calendars(name,calendar_type)")
+      .neq("status", "cancelled")
+      .gte("end_at", new Date().toISOString())
+      .order("start_at", { ascending: true })
+      .limit(8),
   ]);
 
   const cases: ContextTarget[] = (casesResult.data || []).map((row: any) => {
@@ -116,5 +133,18 @@ export async function loadContextTargets(currentConversationId: string | null): 
       href: row.conversation_type === "case" && row.case_id ? `/cases/${row.case_id}` : `/assistant/${row.id}`,
     }));
 
-  return { case: cases, follow_up: followUps, approval: approvals, conversation: conversations, document: [] };
+  const events: ContextTarget[] = (eventsResult.data || []).map((row: any) => {
+    const calendar = first(row.calendars);
+    const when = shortDateTime(row.start_at, row.all_day === true);
+    return {
+      kind: "event",
+      id: row.id,
+      title: row.title || "Evento sin título",
+      detail: [when, calendar?.name, row.status === "tentative" ? "provisional" : null].filter(Boolean).join(" · ") || undefined,
+      caseId: row.case_id || null,
+      href: `/calendar?eventId=${encodeURIComponent(row.id)}`,
+    };
+  });
+
+  return { case: cases, follow_up: followUps, approval: approvals, conversation: conversations, document: [], event: events };
 }

@@ -1,4 +1,4 @@
-import { buildAssistantEnvelope } from "./index.ts";
+import { buildAssistantEnvelope, resolveContextRefs } from "./index.ts";
 
 declare const Deno: { test(name: string, fn: () => void | Promise<void>): void };
 
@@ -116,4 +116,48 @@ Deno.test("envelope without context refs keeps the bare user content", () => {
   if (envelope.input_data.content !== "Hola") throw new Error("content was modified without refs");
   const refs = envelope.input_data.context_refs as unknown[];
   if (!Array.isArray(refs) || refs.length) throw new Error("unexpected context refs");
+});
+
+Deno.test("resolveContextRefs resolves calendar events by id with scoped detail", async () => {
+  const eventId = "00000000-0000-4000-8000-000000000007";
+  const rows: Record<string, Record<string, unknown> | null> = {
+    calendar_events: {
+      id: eventId,
+      title: "Reunión con Manisa",
+      description: "Agenda del trimestre",
+      start_at: "2026-12-03T16:00:00.000Z",
+      end_at: "2026-12-03T19:00:00.000Z",
+      all_day: false,
+      time_zone: "America/Managua",
+      location: "Oficina",
+      status: "confirmed",
+      case_id: caseId,
+      attendees: [{ email: "a@b.co" }],
+      calendars: { name: "Personal", calendar_type: "personal" },
+    },
+  };
+  const builder = (table: string, filters: Record<string, unknown> = {}): Record<string, unknown> => ({
+    select() { return builder(table, filters); },
+    eq(field: string, value: unknown) { return builder(table, { ...filters, [field]: value }); },
+    order() { return builder(table, filters); },
+    limit() { return Promise.resolve({ data: [] }); },
+    maybeSingle() {
+      const row = rows[table];
+      return Promise.resolve({ data: row && row.id === filters.id ? row : null });
+    },
+  });
+  const client = { from: (table: string) => builder(table) } as unknown as Parameters<typeof resolveContextRefs>[0];
+
+  const resolved = await resolveContextRefs(client, [
+    { type: "event", id: eventId },
+    { type: "event", id: "00000000-0000-4000-8000-000000000008" },
+  ], conversationId);
+
+  if (resolved.length !== 1) throw new Error("missing or hidden events must be skipped");
+  const ref = resolved[0];
+  if (ref.type !== "event" || ref.id !== eventId) throw new Error("event identity was not preserved");
+  if (!ref.label.includes("Reunión con Manisa")) throw new Error("event title missing from label");
+  if (ref.case_id !== caseId) throw new Error("linked case was not propagated");
+  if (!ref.detail?.includes("Oficina") || !ref.detail.includes("Personal")) throw new Error("event detail incomplete");
+  if (ref.excerpt !== "Agenda del trimestre") throw new Error("description excerpt missing");
 });

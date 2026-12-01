@@ -43,6 +43,8 @@ const requestTransitions: Record<RequestStatus, RequestStatus[]> = {
     "cancelled"],
   waiting_confirmation: [ 
     "executing", 
+    "completed", 
+    "failed", 
     "cancelled"],
   executing: [ 
     "completed", 

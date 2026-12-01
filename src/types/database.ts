@@ -904,6 +904,7 @@ export type Database = {
           organizer: Json;
           attendees: Json;
           meeting_url: string | null;
+          meeting_provider: string | null;
           recurrence: string | null;
           case_id: string | null;
           follow_up_id: string | null;
@@ -933,6 +934,7 @@ export type Database = {
           organizer?: Json;
           attendees?: Json;
           meeting_url?: string | null;
+          meeting_provider?: string | null;
           recurrence?: string | null;
           case_id?: string | null;
           follow_up_id?: string | null;
@@ -954,6 +956,7 @@ export type Database = {
           organizer?: Json;
           attendees?: Json;
           meeting_url?: string | null;
+          meeting_provider?: string | null;
           recurrence?: string | null;
           case_id?: string | null;
           follow_up_id?: string | null;

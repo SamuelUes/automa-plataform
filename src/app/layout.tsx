@@ -9,7 +9,7 @@ const montserrat = Montserrat({ subsets: ["latin"], variable: "--font-montserrat
 const mono = IBM_Plex_Mono({ subsets: ["latin"], variable: "--font-mono", weight: ["400", "500"] });
 
 export const metadata: Metadata = {
-  title: "MANISA · PulsoAI",
+  title: "MANISA · Pulso",
   description: "Centro de control ejecutivo para agentes IA y automatizaciones.",
   icons: {
     icon: [

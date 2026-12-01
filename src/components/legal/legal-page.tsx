@@ -30,7 +30,7 @@ export function LegalPage({ eyebrow, title, intro, effectiveDate, sections, othe
               <Logo className="h-5 w-5" />
             </span>
             <span className="text-sm font-semibold tracking-tight">
-              Prologistica- <span className="font-normal text-muted-foreground">IA</span>
+              Impulsa- <span className="font-normal text-muted-foreground">IA</span>
             </span>
           </Link>
           <Link href="/login" className="inline-flex items-center gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground">
@@ -65,13 +65,13 @@ export function LegalPage({ eyebrow, title, intro, effectiveDate, sections, othe
             </div>
             <p className="mb-4 font-mono text-[11px] uppercase tracking-[.2em] text-muted-foreground">{eyebrow} · ImpulsaTEC</p>
             <h1 className="max-w-3xl text-4xl font-semibold tracking-[-.045em] text-foreground sm:text-5xl">{title}</h1>
-            <p className="mt-6 max-w-2xl text-base leading-8 text-muted-foreground">{intro}</p>
+            <p className="mt-6 max-w-2xl text-justify text-base leading-8 text-muted-foreground">{intro}</p>
             <p className="mt-6 font-mono text-[10px] uppercase tracking-[.14em] text-muted-foreground/80">Última actualización: {effectiveDate}</p>
           </div>
 
           <div className="space-y-12 text-[15px] leading-8 text-muted-foreground [&_a]:font-medium [&_a]:text-foreground [&_a]:underline [&_a]:underline-offset-4 [&_h2]:mb-4 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:leading-tight [&_h2]:tracking-[-.02em] [&_h2]:text-foreground [&_h3]:mb-2 [&_h3]:mt-6 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-foreground [&_li]:pl-2 [&_ol]:list-decimal [&_ol]:space-y-2 [&_ol]:pl-6 [&_p]:mb-4 [&_p:last-child]:mb-0 [&_strong]:font-medium [&_strong]:text-foreground [&_ul]:list-disc [&_ul]:space-y-2 [&_ul]:pl-6">
             {sections.map((section) => (
-              <section key={section.id} id={section.id} className="scroll-mt-8">
+              <section key={section.id} id={section.id} className="scroll-mt-8 [&_li]:text-justify [&_p]:text-justify">
                 <h2>{section.title}</h2>
                 {section.content}
               </section>

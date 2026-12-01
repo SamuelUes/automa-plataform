@@ -39,6 +39,17 @@ export async function getUserProfile(adapter: QueryAdapter, scope: AccessScope) 
   return { ...profile, data: { user: publicProfile(scope), ...profile.data } };
 }
 
+export async function getCalendarConnections(adapter: QueryAdapter, scope: AccessScope) {
+  const ownership = [`and(owner_type.eq.personal,user_id.eq.${scope.userId})`, scope.departmentId ? `and(owner_type.eq.department,department_id.eq.${scope.departmentId})` : null].filter(Boolean).join(",");
+  return composite([
+    ["calendars", query(adapter, "calendar_connections", {
+      select: "id,owner_type,department_id,provider,provider_account_email,status,last_synced_at",
+      filters: [["organization_id", "eq", scope.organizationId], ["or", "or", ownership]],
+      limit: 20,
+    })],
+  ]);
+}
+
 export async function getDepartmentOverview(adapter: QueryAdapter, scope: AccessScope) {
   const org: QueryFilter = ["organization_id", "eq", scope.organizationId];
   const departmentFilter: QueryFilter[] = scope.departmentId ? [["department_id", "eq", scope.departmentId]] : caseVisibilityFilters(scope);

@@ -27,6 +27,7 @@ type NormalizedEvent = {
   organizer: Record<string, unknown>;
   attendees: unknown[];
   meeting_url: string | null;
+  meeting_provider: string | null;
   recurrence: string | null;
   case_id: string | null;
   created_by_action_id: string | null;
@@ -44,12 +45,25 @@ function isoDate(value: unknown): string | null {
   return Number.isNaN(parsed) ? null : new Date(parsed).toISOString();
 }
 
+const meetingProviders = new Set(["google_meet", "zoom", "teams", "other"]);
+
+function normalizeMeetingProvider(value: unknown, meetingUrl: string | null): string | null {
+  if (typeof value === "string" && meetingProviders.has(value)) return value;
+  if (!meetingUrl) return null;
+  const url = meetingUrl.toLowerCase();
+  if (url.includes("meet.google.com")) return "google_meet";
+  if (url.includes("zoom.us") || url.includes("zoomgov.com")) return "zoom";
+  if (url.includes("teams.microsoft.com") || url.includes("teams.live.com")) return "teams";
+  return "other";
+}
+
 function normalizeEvent(raw: unknown): NormalizedEvent | null {
   if (!raw || typeof raw !== "object") return null;
   const source = raw as Record<string, unknown>;
   const externalId = text(source.external_event_id, 1024);
   if (!externalId) return null;
   const status = eventStatuses.has(String(source.status)) ? String(source.status) : "confirmed";
+  const meetingUrl = text(source.meeting_url, 2000);
   return {
     external_event_id: externalId,
     external_calendar_id: text(source.external_calendar_id, 1024),
@@ -63,7 +77,8 @@ function normalizeEvent(raw: unknown): NormalizedEvent | null {
     status,
     organizer: source.organizer && typeof source.organizer === "object" ? source.organizer as Record<string, unknown> : {},
     attendees: Array.isArray(source.attendees) ? source.attendees : [],
-    meeting_url: text(source.meeting_url, 2000),
+    meeting_url: meetingUrl,
+    meeting_provider: normalizeMeetingProvider(source.meeting_provider, meetingUrl),
     recurrence: text(source.recurrence, 2000),
     case_id: isUuid(source.case_id) ? source.case_id : null,
     created_by_action_id: isUuid(source.created_by_action_id) ? source.created_by_action_id : null,

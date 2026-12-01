@@ -83,3 +83,11 @@ export function canAccessSettingsSection(
   }
   return hasRole(role, "agent");
 }
+
+/**
+ * Alcance del directorio de personas para invitar a eventos:
+ * admin/owner ven toda la organización; el resto solo su departamento.
+ */
+export function directoryScopeForRole(role: string): "organization" | "department" {
+  return hasRole(role, "admin") ? "organization" : "department";
+}

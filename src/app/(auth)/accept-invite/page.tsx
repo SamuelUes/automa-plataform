@@ -181,7 +181,7 @@ export default function AcceptInvitePage() {
             <Logo className="h-5 w-5" />
           </div>
           <span className="font-semibold tracking-tight">
-            PulsoAI
+            Pulso
           </span>
         </div>
 

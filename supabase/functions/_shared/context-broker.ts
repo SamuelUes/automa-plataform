@@ -16,6 +16,7 @@ export const legacyContextBrokerOperations = [
 /** Operations that only exist in conversation-context.v3 and always require user_id (role-scoped). */
 export const scopedContextBrokerOperations = [
   "get_user_profile",
+  "get_calendar_connections",
   "get_department_overview",
   "get_briefing",
   "get_case_bundle",
@@ -134,7 +135,16 @@ const empty = z.object({}).strict();
 const briefingParameters = z.object({ scope: z.enum(["me", "department"]).optional(), date }).strict();
 const caseBundleParameters = z.object({ case_id: uuid, limit: boundedLimit }).strict();
 const contactParameters = z.object({ query, limit: boundedLimit }).strict();
-const calendarParameters = z.object({ from: date, to: date, scope: z.enum(["me", "department"]).optional(), limit: boundedLimit }).strict();
+const calendarParameters = z.object({
+  from: date,
+  to: date,
+  scope: z.enum(["me", "department"]).optional(),
+  event_id: uuid.optional(),
+  query,
+  include_cancelled: z.boolean().optional(),
+  cursor,
+  limit: boundedLimit,
+}).strict();
 const pendingWorkParameters = z.object({ kind: z.enum(["approvals", "follow_ups", "delegations", "drafts", "all"]).optional(), limit: boundedLimit }).strict();
 const documentListParameters = z.object({ kind: z.enum(["creations", "analyses"]).optional(), query, limit: boundedLimit }).strict();
 const documentParameters = z.object({ kind: z.enum(["creations", "analyses"]), id: uuid }).strict();
@@ -172,6 +182,7 @@ export const contextBrokerRequestSchema = z.discriminatedUnion("operation", [
   requestSchema("list_case_followups", caseListParameters),
   requestSchema("get_related_activity", relatedActivityParameters),
   scopedRequestSchema("get_user_profile", empty),
+  scopedRequestSchema("get_calendar_connections", empty),
   scopedRequestSchema("get_department_overview", empty),
   scopedRequestSchema("get_briefing", briefingParameters),
   scopedRequestSchema("get_case_bundle", caseBundleParameters),

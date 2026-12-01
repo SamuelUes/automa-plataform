@@ -5,18 +5,42 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { createAction, getOperationError } from "@/lib/actions";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
-import { CalendarView, type CalendarViewMode } from "@/components/dashboard/calendar-view";
-import { CalendarEventDialog, CalendarApprovalDialog, type CalendarApprovalRequest, type CalendarEventFormValues } from "@/components/dashboard/calendar-event-dialog";
+import { CalendarView, type CalendarViewMode } from "@/components/dashboard/calendar/calendar-view";
+import { CalendarEventDialog, CalendarApprovalDialog, type CalendarApprovalRequest, type CalendarEventFormValues } from "@/components/dashboard/calendar/calendar-event-dialog";
 import { useRealtimeTable } from "@/lib/supabase/realtime";
-import { monthRange, type Calendar, type CalendarConnection, type CalendarEvent } from "@/lib/calendar";
-import { CalendarDays, Plus, RefreshCw } from "lucide-react";
+import { dayKey, detectMeetingProvider, monthRange, type Calendar, type CalendarConnection, type CalendarEvent, type DirectoryUser } from "@/lib/calendar";
+import { directoryScopeForRole } from "@/lib/permissions";
+import { Building2, CalendarDays, Globe, Plus, RefreshCw, User, Video } from "lucide-react";
 import { toast } from "sonner";
 
 type LinkableCase = { id: string; case_number: number; title: string };
-const calendarEventSelect = "id,calendar_id,event_type,connection_id,external_event_id,external_calendar_id,title,description,location,start_at,end_at,all_day,time_zone,status,organizer,attendees,meeting_url,recurrence,case_id,follow_up_id,created_by_action_id";
+
+type DirectoryRow = {
+  id: string;
+  full_name: string | null;
+  email: string | null;
+  avatar_url: string | null;
+  role: string | null;
+  department_id: string | null;
+  departments: { name: string } | { name: string }[] | null;
+};
+
+function mapDirectoryRows(rows: DirectoryRow[]): DirectoryUser[] {
+  return rows.map((row) => ({
+    id: row.id,
+    full_name: row.full_name,
+    email: row.email,
+    avatar_url: row.avatar_url,
+    role: row.role,
+    department_id: row.department_id,
+    department_name: Array.isArray(row.departments) ? row.departments[0]?.name || null : row.departments?.name || null,
+  }));
+}
+const calendarEventSelect = "id,calendar_id,event_type,connection_id,external_event_id,external_calendar_id,title,description,location,start_at,end_at,all_day,time_zone,status,organizer,attendees,meeting_url,meeting_provider,recurrence,case_id,follow_up_id,created_by_action_id";
 
 export default function CalendarPage() {
   const router = useRouter();
@@ -30,6 +54,8 @@ export default function CalendarPage() {
   const [myUserId, setMyUserId] = useState("");
   const [myDepartmentId, setMyDepartmentId] = useState<string | null>(null);
   const [role, setRole] = useState("viewer");
+  const [directory, setDirectory] = useState<DirectoryUser[]>([]);
+  const [formDate, setFormDate] = useState<string | null>(null);
   const [cursor, setCursor] = useState(() => new Date());
   const [view, setView] = useState<CalendarViewMode>("month");
   const [loading, setLoading] = useState(true);
@@ -46,7 +72,7 @@ export default function CalendarPage() {
     const range = monthRange(cursor);
     const { data: { user } } = await client.auth.getUser();
     if (!user) throw new Error("No autenticado");
-    const [{ data: profile, error: profileError }, { data: eventRows, error: eventsError }, { data: calendarRows, error: calendarsError }, { data: connectionRows, error: connectionsError }] = await Promise.all([
+    const [{ data: profile, error: profileError }, { data: eventRows, error: eventsError }, { data: calendarRows, error: calendarsError }, { data: connectionRows, error: connectionsError }, { data: directoryRows }] = await Promise.all([
       client.from("users").select("role,department_id").eq("id", user.id).maybeSingle(),
       client
         .from("calendar_events")
@@ -60,6 +86,7 @@ export default function CalendarPage() {
         .from("calendar_connections")
         .select("id,owner_type,user_id,department_id,provider,provider_account_email,calendars,status,last_synced_at,last_error,created_at")
         .order("created_at", { ascending: true }),
+      client.from("users").select("id,full_name,email,avatar_url,role,department_id,departments(name)").eq("is_active", true).order("full_name"),
     ]);
     if (profileError) throw profileError;
     if (eventsError) throw eventsError;
@@ -67,10 +94,18 @@ export default function CalendarPage() {
     if (connectionsError) throw connectionsError;
     setMyUserId(user.id);
     setMyDepartmentId(profile?.department_id || null);
-    setRole(String(profile?.role || "viewer"));
+    const nextRole = String(profile?.role || "viewer");
+    setRole(nextRole);
     setEvents(eventRows || []);
     setCalendars(calendarRows || []);
     setConnections(connectionRows || []);
+    // directorio de personas: admin/owner → toda la organización; otros → su departamento
+    const allDirectory = mapDirectoryRows((directoryRows || []) as DirectoryRow[]);
+    setDirectory(
+      directoryScopeForRole(nextRole) === "organization"
+        ? allDirectory
+        : allDirectory.filter((entry) => entry.department_id === profile?.department_id),
+    );
     setError(null);
     setLoading(false);
   }, [cursor]);
@@ -162,17 +197,16 @@ export default function CalendarPage() {
   }
 
   function buildInput(values: CalendarEventFormValues) {
-    const attendees = values.attendees
-      .split(",")
-      .map((email) => email.trim())
-      .filter((email) => email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
-      .map((email) => ({ email }));
+    const meetingUrl = values.meeting_mode === "custom" ? values.meeting_url.trim() : "";
     return {
       connection_id: values.connection_id,
       title: values.title.trim(),
       ...buildTimes(values),
       all_day: values.all_day,
-      attendees,
+      attendees: values.attendees,
+      reminders: { email_minutes: values.reminder_minutes, notify_attendees: values.notify_attendees },
+      meeting_url: values.meeting_mode === "custom" ? meetingUrl : null,
+      meeting_provider: values.meeting_mode === "generate" ? "google_meet" : values.meeting_mode === "custom" ? detectMeetingProvider(meetingUrl) : null,
       location: values.location.trim() || undefined,
       description: values.description.trim() || undefined,
       case_id: values.case_id || undefined,
@@ -281,6 +315,21 @@ export default function CalendarPage() {
   }
 
   const canSeeAll = role === "owner" || role === "admin";
+  const myDepartmentName = directory.find((entry) => entry.id === myUserId)?.department_name ?? null;
+  const activeCount = connections.filter((connection) => connection.status === "active").length;
+  const lastSyncedAt = connections.reduce<string | null>((latest, connection) => {
+    const stamp = connection.last_synced_at;
+    return stamp && (!latest || stamp > latest) ? stamp : latest;
+  }, null);
+  const syncLabel = (() => {
+    if (!lastSyncedAt) return "Sin sincronizar aún";
+    const minutes = Math.max(0, Math.round((new Date().getTime() - new Date(lastSyncedAt).getTime()) / 60000));
+    if (minutes < 1) return "Sincronizado ahora";
+    if (minutes < 60) return `Sincronizado hace ${minutes} min`;
+    const hours = Math.floor(minutes / 60);
+    return `Sincronizado hace ${hours} h`;
+  })();
+  const todayLabel = new Intl.DateTimeFormat("es", { weekday: "long", day: "numeric", month: "long" }).format(new Date());
   const visibleCalendarIds = new Set(calendars.filter((calendar) => {
     if (calendarScope === "all") return canSeeAll;
     if (calendarScope === "department") return calendar.calendar_type === "department" && calendar.department_id === myDepartmentId;
@@ -298,33 +347,30 @@ export default function CalendarPage() {
             Centro de control / Calendario
           </p>
           <h1 className="text-3xl font-semibold tracking-[-.04em]">Calendario</h1>
-          <p className="text-muted-foreground mt-1.5">
-            Vista unificada de tus calendarios conectados. Crear o editar eventos pasa por aprobación.
+          <p className="text-muted-foreground mt-1.5 text-sm">
+            <span className="font-semibold text-emerald-600 dark:text-emerald-400">●</span> {activeCount} calendario{activeCount === 1 ? "" : "s"} conectado{activeCount === 1 ? "" : "s"} · <b className="font-semibold text-foreground capitalize">hoy {todayLabel}</b>
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={refreshing}>
-            <RefreshCw className={refreshing ? "mr-1.5 h-4 w-4 animate-spin" : "mr-1.5 h-4 w-4"} />
-            Actualizar
-          </Button>
-          <Button size="sm" onClick={() => { setSelectedEvent(null); setDialogOpen(true); }} disabled={!hasActive}>
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            disabled={refreshing}
+            title="Actualizar ahora"
+            className="hidden h-8 items-center gap-1.5 rounded-full border border-border/60 bg-card px-3 text-[11px] font-semibold text-muted-foreground transition-colors hover:border-border hover:text-foreground disabled:opacity-60 sm:inline-flex"
+          >
+            <RefreshCw className={cn("h-3 w-3", refreshing && "animate-spin")} />
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            {syncLabel}
+          </button>
+          <Button size="sm" onClick={() => { setSelectedEvent(null); setFormDate(null); setDialogOpen(true); }} disabled={!hasActive} className="max-sm:hidden">
             <Plus className="mr-1.5 h-4 w-4" />
             Nuevo evento
           </Button>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1 rounded-md border p-1 w-fit">
-        {([
-          ["mine", "Mi calendario"],
-          ["department", "Mi departamento"],
-          ...(canSeeAll ? [["all", "Toda la organización"]] : []),
-        ] as Array<["mine" | "department" | "all", string]>).map(([value, label]) => (
-          <button key={value} type="button" onClick={() => setCalendarScope(value)} className={`rounded px-3 py-1.5 text-xs ${calendarScope === value ? "bg-muted font-medium" : "text-muted-foreground hover:text-foreground"}`}>
-            {label}
-          </button>
-        ))}
-      </div>
+    
 
       {loading && <Card><LoadingState label="Cargando calendario…" /></Card>}
       {error && !loading && <Card><ErrorState message={error} onRetry={() => void loadData()} /></Card>}
@@ -346,24 +392,80 @@ export default function CalendarPage() {
         </Card>
       )}
 
+        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5">
+          {([
+            ["mine", "Mío", User],
+            ["department", "Departamento", Building2],
+            ...(canSeeAll ? [["all", "Organización", Globe] as const] : []),
+          ] as Array<readonly ["mine" | "department" | "all", string, typeof User]>).map(([value, label, Icon]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setCalendarScope(value)}
+              aria-pressed={calendarScope === value}
+              className={cn(
+                "inline-flex min-h-7 items-center gap-1.5 rounded-md px-3 text-[11px] font-semibold transition-colors",
+                calendarScope === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Icon className="h-3 w-3" />{label}
+            </button>
+          ))}
+        </div>
+        {/* leyenda: proveedor (punto) · alcance (icono) · enlace */}
+        <div className="ml-auto hidden items-center gap-x-3.5 text-[10px] text-muted-foreground sm:flex">
+          <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-blue-500" />Google Calendar</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-cyan-500" />Outlook</span>
+          <span className="h-3 w-px bg-border" />
+          <span className="inline-flex items-center gap-1"><User className="h-3 w-3" />Mío</span>
+          <span className="inline-flex items-center gap-1"><Building2 className="h-3 w-3" />Depto</span>
+          <span className="inline-flex items-center gap-1"><Globe className="h-3 w-3" />Org</span>
+          <span className="inline-flex items-center gap-1"><Video className="h-3 w-3" />Con enlace</span>
+        </div>
+      </div>
+
       {!loading && !error && hasConnections && (
         <CalendarView
           events={visibleEvents}
           connections={connections}
+          calendars={calendars}
+          cases={cases}
+          myUserId={myUserId}
           cursor={cursor}
           view={view}
           onCursorChange={setCursor}
           onViewChange={setView}
-          onSelectEvent={(event) => { setSelectedEvent(event); setDialogOpen(true); }}
+          onSelectEvent={(event) => { setSelectedEvent(event); setFormDate(null); setDialogOpen(true); }}
+          onNewEvent={(day) => { setSelectedEvent(null); setFormDate(dayKey(day)); setDialogOpen(true); }}
         />
       )}
 
+      {/* FAB móvil: el botón de cabecera se oculta en pantallas pequeñas */}
+      {!loading && !error && hasConnections && hasActive && (
+        <button
+          type="button"
+          aria-label="Nuevo evento"
+          onClick={() => { setSelectedEvent(null); setFormDate(null); setDialogOpen(true); }}
+          className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 z-40 grid h-14 w-14 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-[0_8px_22px_rgb(204_90_13/0.45),0_2px_6px_rgb(204_90_13/0.3)] transition-transform active:scale-90 sm:hidden"
+        >
+          <Plus className="h-6 w-6" />
+        </button>
+      )}
+
+
       <CalendarEventDialog
         open={dialogOpen}
-        onOpenChange={(open) => { setDialogOpen(open); if (!open) setSelectedEvent(null); }}
+        onOpenChange={(open) => { setDialogOpen(open); if (!open) { setSelectedEvent(null); setFormDate(null); } }}
         event={selectedEvent}
         connections={connections}
+        calendars={calendars}
         cases={cases}
+        defaultDate={formDate}
+        directory={directory}
+        directoryScope={directoryScopeForRole(role)}
+        myDepartmentName={myDepartmentName}
+        myUserId={myUserId}
         saving={saving}
         onSubmit={(values) => void submit(values)}
         onCancelEvent={(event) => void cancelEvent(event)}

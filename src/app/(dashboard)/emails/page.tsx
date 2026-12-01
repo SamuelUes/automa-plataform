@@ -115,6 +115,7 @@ export default function EmailsPage() {
   const [availableCases, setAvailableCases] = useState<LinkableCase[]>([]);
   const [composeMode, setComposeMode] = useState<"new" | "reply" | "forward">("new");
   const [sending, setSending] = useState(false);
+  const [preparingEmail, setPreparingEmail] = useState(false);
   const [creatingDraft, setCreatingDraft] = useState(false);
   const [discardingDraft, setDiscardingDraft] = useState(false);
   const [usingDraft, setUsingDraft] = useState(false);
@@ -669,13 +670,16 @@ export default function EmailsPage() {
       </div>
     </OperationDialogContent>
   </OperationDialog>
-  <OperationDialog open={composeOpen} onOpenChange={setComposeOpen}>
-    <OperationDialogContent className="max-h-[90dvh] max-w-4xl">
-      <OperationDialogHeader>
-        <OperationDialogTitle>{composeMode === "reply" ? "Responder correo" : composeMode === "forward" ? "Reenviar correo" : "Redactar correo"}</OperationDialogTitle>
-        <OperationDialogDescription>
-          Envía una respuesta desde el centro de operaciones.
-        </OperationDialogDescription>
+  <OperationDialog open={composeOpen} onOpenChange={(open) => { if (!sending && !preparingEmail) setComposeOpen(open); }}>
+    <OperationDialogContent className="max-h-[90dvh] max-w-2xl">
+      <OperationDialogHeader className="rounded-lg border border-primary/15 bg-primary/5 p-4 pr-12">
+        <div className="flex items-start gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><Mail className="size-4" aria-hidden="true" /></span>
+          <div className="min-w-0">
+            <OperationDialogTitle className="text-base">{composeMode === "reply" ? "Responder correo" : composeMode === "forward" ? "Reenviar correo" : "Redactar correo"}</OperationDialogTitle>
+            <OperationDialogDescription className="mt-0.5 text-xs text-muted-foreground">Correo sin enviar</OperationDialogDescription>
+          </div>
+        </div>
       </OperationDialogHeader>
       <EmailComposeForm
         key={`${selected?.id || "email"}:${composeMode}:${usingDraft ? selectedDraft?.id || "draft" : "empty"}`}
@@ -685,6 +689,8 @@ export default function EmailsPage() {
         onFromChange={setFromConnectionId}
         onSubmit={sendEmail}
         onCancel={() => { setUsingDraft(false); setComposeOpen(false); }}
+        onPreparingChange={setPreparingEmail}
+        simulate={isDemoId(selected?.id)}
         submitting={sending}
       />
     </OperationDialogContent>
@@ -1054,4 +1060,3 @@ export default function EmailsPage() {
       </>
     );
   }
-

@@ -264,10 +264,11 @@ export function getAssistantDraft(message: Pick<ConversationMessage, "content_js
   if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return undefined;
   const draft = candidate as Record<string, unknown>;
   return {
+    draftId: typeof draft.draft_id === "string" ? draft.draft_id : undefined,
     subject: typeof draft.subject === "string" ? draft.subject : undefined,
     recipients: Array.isArray(draft.recipients) ? draft.recipients.filter((item): item is string => typeof item === "string") : undefined,
     body: typeof draft.body === "string" ? draft.body : undefined,
-    caseId: typeof draft.case_id === "string" ? draft.case_id : undefined,
+    caseId: typeof draft.case_id === "string" ? draft.case_id : typeof draft.caseId === "string" ? draft.caseId : undefined,
     status: typeof draft.status === "string" ? draft.status : undefined,
   };
 }

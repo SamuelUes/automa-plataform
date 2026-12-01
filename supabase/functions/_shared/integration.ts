@@ -1,7 +1,11 @@
 declare const Deno: { env: { get(name: string): string | undefined } };
 
-// @ts-expect-error Deno resolves URL imports at Edge Function runtime.
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment -- TypeScript and Deno resolve URL imports differently.
+// @ts-ignore Deno resolves URL imports at Edge Function runtime.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- These functions query several untyped tables.
+export type AdminClient = ReturnType<typeof createClient<any>>;
 
 export type Decision = {
   authorized: boolean;
@@ -42,6 +46,8 @@ export type IntegrationEnvelope = {
   action_id?: string | null;
   workflow_execution_id?: string | null;
   parent_workflow_execution_id?: string | null;
+  plan_id?: string | null;
+  task_id?: string | null;
   orchestration_id?: string | null;
   tool_call_id?: string | null;
   source_channel?: "dashboard" | "whatsapp";
@@ -50,7 +56,7 @@ export type IntegrationEnvelope = {
   input_data?: Record<string, unknown>;
 };
 
-export function adminClient(): ReturnType<typeof createClient> {
+export function adminClient(): AdminClient {
   const url = Deno.env.get("SUPABASE_URL");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !key) throw new Error("SUPABASE_ADMIN_NOT_CONFIGURED");
@@ -78,7 +84,7 @@ export function conversationContextUrl() {
   return `${url.replace(/\/$/, "")}/functions/v1/conversation-context`;
 }
 
-export async function workflowDefinitionIdForCatalog(admin: ReturnType<typeof createClient>, organizationId: string, catalogKey: string) {
+export async function workflowDefinitionIdForCatalog(admin: AdminClient, organizationId: string, catalogKey: string) {
   const { data, error } = await admin.from("workflow_definitions")
     .select("id,configuration")
     .eq("organization_id", organizationId)
@@ -89,7 +95,7 @@ export async function workflowDefinitionIdForCatalog(admin: ReturnType<typeof cr
   return definition?.id || null;
 }
 
-export async function createExecution(admin: ReturnType<typeof createClient>, payload: IntegrationEnvelope, workflowId?: string | null) {
+export async function createExecution(admin: AdminClient, payload: IntegrationEnvelope, workflowId?: string | null) {
   const { data, error } = await admin.from("workflow_executions").insert({
     workflow_id: workflowId || null,
     case_id: payload.case_id || null,
@@ -127,7 +133,7 @@ const progressLabels: Record<string, string> = {
 };
 
 export async function startConversationActivity(
-  admin: ReturnType<typeof createClient>,
+  admin: AdminClient,
   params: { conversation_id: string; organization_id: string; source_workflow: string; timer_minutes?: number },
 ) {
   const timerId = crypto.randomUUID();
@@ -150,7 +156,7 @@ export async function startConversationActivity(
 }
 
 export async function persistPendingIntent(
-  admin: ReturnType<typeof createClient>,
+  admin: AdminClient,
   params: { conversation_id: string; organization_id: string; intent: Record<string, unknown> | null },
 ) {
   const { error } = await admin.from("conversations").update({ pending_intent: params.intent || {} }).eq("id", params.conversation_id).eq("organization_id", params.organization_id);
@@ -158,7 +164,7 @@ export async function persistPendingIntent(
 }
 
 export async function recordAssistantProgress(
-  admin: ReturnType<typeof createClient>,
+  admin: AdminClient,
   params: {
     organization_id: string;
     conversation_id: string;
@@ -190,7 +196,7 @@ export async function recordAssistantProgress(
 }
 
 export async function createCommand(
-  admin: ReturnType<typeof createClient>,
+  admin: AdminClient,
   params: {
     organization_id: string;
     action_id?: string | null;
@@ -249,7 +255,7 @@ export function workflowExternalEffects(workflowCode: string, outputData: Record
   return effects;
 }
 
-export async function verifyOrganization(admin: ReturnType<typeof createClient>, organizationId: string, caseId?: string | null) {
+export async function verifyOrganization(admin: AdminClient, organizationId: string, caseId?: string | null) {
   if (!isUuid(organizationId)) throw new Error("INVALID_ORGANIZATION_ID");
   if (!caseId) return;
   requireUuid(caseId, "case_id");

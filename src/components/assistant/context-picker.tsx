@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { Briefcase, Check, Clock3, FileCheck2, FileText, Loader2, Mail, MessagesSquare, Plus, Search, ShieldCheck, UserRound, X, type LucideIcon } from "lucide-react";
+import { Briefcase, CalendarDays, Check, Clock3, FileCheck2, FileText, Loader2, Mail, MessagesSquare, Plus, Search, ShieldCheck, UserRound, X, type LucideIcon } from "lucide-react";
 import type { AssistantContextRef } from "@/lib/assistant-demo-data";
 import { useState } from "react";
 import { CONTEXT_TARGET_LABELS, contextTargetKey, type ContextTarget, type ContextTargetGroups, type ContextTargetKind } from "@/lib/context-targets";
 
-const KIND_ORDER: ContextTargetKind[] = ["case", "follow_up", "approval", "conversation"];
+const KIND_ORDER: ContextTargetKind[] = ["case", "event", "follow_up", "approval", "conversation"];
 
 export const CONTEXT_REF_ICONS: Record<string, LucideIcon> = {
   case: Briefcase,
@@ -18,6 +18,8 @@ export const CONTEXT_REF_ICONS: Record<string, LucideIcon> = {
   email: Mail,
   document: FileText,
   document_analysis: FileText,
+  event: CalendarDays,
+  calendar_event: CalendarDays,
 };
 
 const EXTRA_REF_LABELS: Record<string, string> = {
@@ -26,6 +28,7 @@ const EXTRA_REF_LABELS: Record<string, string> = {
   email: "Correo",
   document: "Documento",
   document_analysis: "Análisis de documento",
+  calendar_event: "Evento",
 };
 
 export function contextRefLabel(type: string) {
@@ -86,13 +89,13 @@ export function ContextPickerPanel({ groups, loading, selectedKeys, onSelect, co
   }
   const hasItems = groups && KIND_ORDER.some((kind) => groups[kind].length > 0);
   if (!hasItems) {
-    return <p className="p-4 text-xs text-muted-foreground">No hay casos, seguimientos, aprobaciones ni chats disponibles.</p>;
+    return <p className="p-4 text-xs text-muted-foreground">No hay casos, eventos, seguimientos, aprobaciones ni chats disponibles.</p>;
   }
   return (
     <div className={`flex min-h-0 flex-col ${compact ? "max-h-[55vh]" : "max-h-[62dvh]"}`}>
       <div className={`mb-2.5 flex shrink-0 items-center gap-2 border px-3 ${compact ? "h-[35px] rounded-[9px] border-border bg-card" : "h-[40px] rounded-[10px] border-border bg-card"}`}>
         <Search className={`shrink-0 text-muted-foreground ${compact ? "h-3.5 w-3.5" : "h-4 w-4"}`} />
-        <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar caso, seguimiento…" aria-label="Buscar contexto" className={`min-w-0 flex-1 border-0 bg-transparent outline-none placeholder:text-muted-foreground ${compact ? "text-[11px]" : "text-xs"}`} />
+        <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar caso, evento, seguimiento…" aria-label="Buscar contexto" className={`min-w-0 flex-1 border-0 bg-transparent outline-none placeholder:text-muted-foreground ${compact ? "text-[11px]" : "text-xs"}`} />
       </div>
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto scrollbar-thin">
       {KIND_ORDER.map((kind) => {

@@ -2,6 +2,7 @@ import { advancePlan, loadPlanTasks, planResponse, type PlanContext } from "../_
 import { ASSISTANT_PLAN_PREFIX, buildAssistantPlan, buildCaseAssistantPlan, CONFIRMATION_TTL_MS, ensureDocumentAnalysisCreationPlan, initialTaskStatus, isAssistantPlanId, PlanError } from "../_shared/assistant-plan.ts";
 import { adminClient, isUuid, recordAssistantProgress } from "../_shared/integration.ts";
 import { assertLinkableSource, canAccessCaseForDocumentLink, type LinkableSource, type LinkDocumentInput } from "../_shared/case-document-link.ts";
+import { canUseCalendarConnection } from "../_shared/action-access.ts";
 
 type Admin = ReturnType<typeof adminClient>;
 
@@ -14,6 +15,20 @@ export class AssistantPlanHttpError extends Error {
 function requireUuids(body: Record<string, unknown>, fields: string[]) {
   const invalid = fields.filter((field) => !isUuid(body[field]));
   if (invalid.length) throw new AssistantPlanHttpError(422, "INVALID_ASSISTANT_PLAN_REQUEST", { fields: invalid });
+}
+
+export async function validateCalendarConnection(admin: Admin, organizationId: string, userId: string, connectionId: unknown) {
+  if (!isUuid(connectionId)) throw new AssistantPlanHttpError(422, "CALENDAR_CONNECTION_INVALID");
+  const { data: actor, error: actorError } = await admin.from("users")
+    .select("id,role,department_id,is_active").eq("organization_id", organizationId).eq("id", userId).maybeSingle();
+  if (actorError) throw actorError;
+  const { data: connection, error: connectionError } = await admin.from("calendar_connections")
+    .select("id,status,owner_type,user_id,department_id").eq("organization_id", organizationId).eq("id", connectionId).maybeSingle();
+  if (connectionError) throw connectionError;
+  if (!actor || actor.is_active === false || !connection || connection.status !== "active"
+    || !canUseCalendarConnection({ userId, role: actor.role, departmentId: actor.department_id }, connection)) {
+    throw new AssistantPlanHttpError(422, "CALENDAR_CONNECTION_UNAVAILABLE", { hint: "Consulta las conexiones de calendario activas y usa el ID de calendario, no el del correo." });
+  }
 }
 
 async function loadOwnedConversation(admin: Admin, organizationId: string, conversationId: string, userId: string) {
@@ -200,6 +215,9 @@ export async function submitAssistantPlan(admin: Admin, body: Record<string, unk
     if (error instanceof PlanError) throw new AssistantPlanHttpError(422, error.message, { task_id: error.task_id, hint: "Corrige la tarea indicada y vuelve a enviar el plan completo." });
     throw error;
   }
+  if (body.operation === "submit_calendar_action" && plan.tasks[0]?.action_type === "schedule_meeting") {
+    await validateCalendarConnection(admin, organizationId, String(body.user_id), plan.tasks[0].input_data.connection_id);
+  }
   if (isCaseAssistant) {
     await validateCaseActionResources(admin, organizationId, String(body.user_id), conversation.id, conversation.case_id as string, plan.tasks);
   } else {
@@ -321,6 +339,15 @@ async function loadOwnedPlan(admin: Admin, body: Record<string, unknown>) {
   return { planId, taskId: String(body.task_id), ctx, summaries: summariesOf(record.plan_json), caseAssistant: parent.workflow_code === "PE13" };
 }
 
+async function syncRequestStatus(admin: Admin, ctx: PlanContext, outcome: string) {
+  const target = outcome === "waiting_approval" ? "waiting_confirmation" : outcome === "cancelled" ? "cancelled" : "executing";
+  const now = new Date().toISOString();
+  await admin.from("assistant_requests")
+    .update({ status: target, ...(target === "cancelled" ? { completed_at: now } : {}), updated_at: now })
+    .eq("organization_id", ctx.organization_id).eq("request_id", ctx.request_id)
+    .in("status", ["waiting_confirmation", "executing"]);
+}
+
 export async function confirmAssistantTask(admin: Admin, body: Record<string, unknown>) {
   const { planId, taskId, ctx, summaries, caseAssistant } = await loadOwnedPlan(admin, body);
   if (typeof body.confirmation_challenge !== "string" || !body.confirmation_challenge) throw new AssistantPlanHttpError(422, "CONFIRMATION_CHALLENGE_REQUIRED");
@@ -344,7 +371,15 @@ export async function confirmAssistantTask(admin: Admin, body: Record<string, un
     throw new AssistantPlanHttpError(409, "CONFIRMATION_CHALLENGE_INVALID");
   }
   const advanced = await advancePlan(admin, ctx, planId);
-  return { confirmed_task_id: taskId, ...planResponse(planId, advanced.tasks, advanced.outcome, summaries, advanced.dispatched) };
+  await syncRequestStatus(admin, ctx, advanced.outcome);
+  const response = planResponse(planId, advanced.tasks, advanced.outcome, summaries, advanced.dispatched);
+  const failedCalendar = advanced.tasks.find((task) => task.task_id === taskId && task.status === "failed"
+    && ["schedule_meeting", "update_meeting"].includes(task.action_type || ""));
+  return {
+    confirmed_task_id: taskId,
+    ...response,
+    ...(failedCalendar ? { error: typeof failedCalendar.error_data.message === "string" ? failedCalendar.error_data.message : "No se pudo ejecutar la acción de calendario." } : {}),
+  };
 }
 
 export async function rejectAssistantTask(admin: Admin, body: Record<string, unknown>) {
@@ -358,5 +393,6 @@ export async function rejectAssistantTask(admin: Admin, body: Record<string, unk
   if (error) throw error;
   if (!rejected) throw new AssistantPlanHttpError(409, "TASK_NOT_PENDING");
   const advanced = await advancePlan(admin, ctx, planId);
+  await syncRequestStatus(admin, ctx, advanced.outcome);
   return { rejected_task_id: taskId, ...planResponse(planId, advanced.tasks, advanced.outcome, summaries, advanced.dispatched) };
 }

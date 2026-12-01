@@ -11,7 +11,7 @@ import { isDemoId } from "@/components/dashboard/action-feedback";
 import { CaseEditForm, type CaseEditFormValues } from "@/components/dashboard/case-edit-form";
 import { DelegationForm, type DelegationFormValues } from "@/components/dashboard/delegation-form";
 import { FollowUpForm, type FollowUpFormValues } from "@/components/dashboard/follow-up-form";
-import { CalendarApprovalDialog, type CalendarApprovalRequest } from "@/components/dashboard/calendar-event-dialog";
+import { CalendarApprovalDialog, type CalendarApprovalRequest } from "@/components/dashboard/calendar/calendar-event-dialog";
 import { ActionCenter } from "@/components/dashboard/action-center";
 import { MarkdownMessage } from "@/components/format-message";
 import { SelectionForm, type AssistantSelectionForm } from "@/components/assistant/selection-form";

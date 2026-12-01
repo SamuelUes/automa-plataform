@@ -10,9 +10,7 @@ import { type ContextTargetKind } from "@/lib/context-targets";
 import { canAccessPath } from "@/lib/permissions";
 import { Logo } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
-import { ArrowUpRight, BriefcaseBusiness, CalendarDays, ChevronDown, FileCheck2, Inbox, Layers, LayoutDashboard, MessageSquare, Plus, Search, Sparkles, UserRound, Workflow, X } from "lucide-react";
-
-const conversationStatusLabels: Record<string, string> = { active: "En curso", paused: "Pausada", closed: "Finalizada" };
+import { ArrowUpRight, BriefcaseBusiness, CalendarDays, ChevronDown, FileCheck2, Inbox, Layers, LayoutDashboard, Plus, Search, Sparkles, UserRound, Workflow, X } from "lucide-react";
 
 function conversationGroup(iso: string): "Hoy" | "Esta semana" | "Anteriores" {
   const date = new Date(iso);
@@ -38,17 +36,11 @@ function conversationTimeLabel(iso: string) {
 function ConversationRow({ conversation, active, onOpen, onDelete, mobile }: { conversation: ConversationSummary; active: boolean; onOpen: (conversation: ConversationSummary) => void; onDelete: (conversation: ConversationSummary) => void; mobile?: boolean }) {
   return (
     <div className="group flex items-center gap-1">
-      <button type="button" onClick={() => onOpen(conversation)} className={cn("flex min-w-0 flex-1 items-center gap-3 rounded-[9px] px-[7px] py-[9px] text-left transition-colors", mobile ? "min-h-12 hover:bg-muted" : "hover:bg-sidebar-accent/70", active && (mobile ? "bg-primary/10" : "bg-sidebar-accent"))}>
-        <span className={cn("flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px]", active ? "bg-primary/10 text-primary" : mobile ? "bg-muted text-muted-foreground" : "bg-sidebar-foreground/10 text-sidebar-foreground/60")}>
-          <MessageSquare className="h-3.5 w-3.5" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className={cn("block truncate font-semibold", mobile ? "text-[13px]" : "text-[11px]")}>{conversation.title || "Conversación sin título"}</span>
-          <span className={cn("block truncate text-muted-foreground", mobile ? "text-[11px]" : "mt-[3px] text-[9px]")}>{conversationStatusLabels[conversation.status || ""] || "Conversación"}</span>
-        </span>
-        <span className={cn("shrink-0 tabular-nums text-muted-foreground", mobile ? "text-[10px]" : "text-[9px]")}>{conversationTimeLabel(conversation.updated_at)}</span>
+      <button type="button" onClick={() => onOpen(conversation)} aria-current={active ? "page" : undefined} title={conversation.title || "Conversación sin título"} className={cn("flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 text-left transition-colors", mobile ? "min-h-11 hover:bg-muted" : "h-9 hover:bg-sidebar-accent/70", active && (mobile ? "bg-primary/10" : "bg-sidebar-accent"))}>
+        <span className={cn("min-w-0 flex-1 truncate", mobile ? "text-[13px]" : "text-xs", active && "font-semibold")}>{conversation.title || "Conversación sin título"}</span>
+        <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">{conversationTimeLabel(conversation.updated_at)}</span>
       </button>
-      <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-muted-foreground/70 hover:text-destructive" aria-label="Borrar conversación" onClick={() => onDelete(conversation)}>
+      <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0 text-muted-foreground/70 hover:text-destructive lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100" aria-label={`Borrar ${conversation.title || "conversación sin título"}`} onClick={() => onDelete(conversation)}>
         <X className="h-3.5 w-3.5" />
       </Button>
     </div>
@@ -75,6 +67,7 @@ export function PulsoNav({ collapsed = false, mobile = false, onNavigate, role, 
   const nav = useAssistantNav();
   const [search, setSearch] = useState("");
   const [quickAccessOpen, setQuickAccessOpen] = useState<ContextTargetKind | null>(null);
+  const [navigationOpen, setNavigationOpen] = useState(false);
 
   const modules = moduleRail.filter((item) => canAccessPath(role, item.href));
   const visibleQuickAccess = quickAccess.filter((item) => canAccessPath(role, item.href));
@@ -140,10 +133,13 @@ export function PulsoNav({ collapsed = false, mobile = false, onNavigate, role, 
         <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar conversación..." aria-label="Buscar conversación" className={cn("w-full rounded-[9px] border bg-sidebar-foreground/[0.04] pl-9 pr-3 text-sidebar-foreground outline-none placeholder:text-sidebar-foreground/40 focus:ring-2 focus:ring-ring", mobile ? "h-11 text-base" : "h-[35px] text-[11px]")} />
       </div>
 
-      <div className={cn("mt-3 flex flex-col gap-4 overflow-y-auto scrollbar-thin", mobile ? "max-h-[38dvh]" : "min-h-0 flex-1")}>
+      <div className="mt-4 flex items-center justify-between px-1">
+        <span className="text-[14px] font-bold text-sidebar-foreground/70">Conversaciones</span>
+      </div>
+      <div className={cn("mt-2 flex flex-col gap-3 overflow-y-auto scrollbar-thin", mobile ? "max-h-[45dvh]" : "min-h-0 flex-1")}>
         {groups.length ? groups.map((group) => (
           <section key={group.name}>
-            <p className={cn("mb-1 px-1 uppercase text-muted-foreground", mobile ? "text-[10px] tracking-[.15em]" : "text-[9px] font-bold tracking-[.13em]")}>{group.name}</p>
+            <p className={cn("mb-1 px-1 uppercase text-muted-foreground", mobile ? "text-[12px] tracking-[.15em]" : "text-[11px] font-bold tracking-[.13em]")}>{group.name}</p>
             <div className="space-y-0.5">
               {group.items.map((conversation) => (
                 <ConversationRow key={conversation.id} conversation={conversation} active={conversation.id === nav.activeConversationId} mobile={mobile} onOpen={openConversation} onDelete={(target) => void nav.deleteConversation(target)} />
@@ -154,6 +150,11 @@ export function PulsoNav({ collapsed = false, mobile = false, onNavigate, role, 
       </div>
 
       <div className="mt-3 border-t border-sidebar-border pt-1">
+        <button type="button" aria-expanded={navigationOpen} onClick={() => setNavigationOpen(!navigationOpen)} className={cn("flex w-full items-center justify-between rounded-lg px-1 py-2.5 text-left text-xs font-semibold text-sidebar-foreground/75 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground", mobile && "min-h-11")}>
+          Explorar plataforma
+          <ChevronDown className={cn("h-4 w-4 transition-transform", navigationOpen && "rotate-180")} />
+        </button>
+        {navigationOpen && <div className={cn("overflow-y-auto", mobile ? "max-h-[40dvh]" : "max-h-[30dvh]")}>
         <p className={cn("mb-1 mt-2 px-1 uppercase text-muted-foreground", mobile ? "text-[10px] tracking-[.15em]" : "text-[9px] font-bold tracking-[.13em]")}>Accesos rápidos</p>
         <div>
           {visibleQuickAccess.map(({ kind, label, href }) => {
@@ -196,8 +197,6 @@ export function PulsoNav({ collapsed = false, mobile = false, onNavigate, role, 
             </Link>
           )}
         </div>
-      </div>
-
       <div className={cn("border-t border-sidebar-border pt-2", mobile ? "mt-3" : "mt-2")}>
         <p className={cn("mb-1.5 px-1 uppercase text-muted-foreground", mobile ? "text-[10px] tracking-[.15em]" : "text-[9px] font-bold tracking-[.13em]")}>Módulos</p>
         <div className="grid grid-cols-2 gap-1.5">
@@ -212,6 +211,8 @@ export function PulsoNav({ collapsed = false, mobile = false, onNavigate, role, 
             );
           })}
         </div>
+      </div>
+        </div>}
       </div>
     </div>
   );

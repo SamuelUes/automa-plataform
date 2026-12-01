@@ -1,4 +1,5 @@
-// @ts-expect-error Deno resolves URL imports at Edge Function runtime.
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment -- TypeScript and Deno resolve URL imports differently.
+// @ts-ignore Deno resolves URL imports at Edge Function runtime.
 import { z } from "https://esm.sh/zod@3.25.76";
 
 export { z };
@@ -47,7 +48,7 @@ export const assistantInputSchema = z.object({
   conversation_id: z.string().uuid().optional().nullable(),
   case_id: z.string().uuid().optional().nullable(),
   context_refs: z.array(z.object({
-    type: z.enum(["case", "follow_up", "approval", "conversation", "document", "document_analysis"]),
+    type: z.enum(["case", "follow_up", "approval", "conversation", "document", "document_analysis", "event", "calendar_event"]),
     id: z.string().uuid(),
     label: z.string().max(240).optional(),
   })).max(5).optional().default([]),
