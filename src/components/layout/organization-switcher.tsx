@@ -9,6 +9,10 @@ import { organizationSwitchPath, orgPath } from "@/lib/org-path";
 import { cn } from "@/lib/utils";
 import type { OrganizationMembershipSummary } from "@/lib/organization-context";
 
+function writeLastOrganizationCookie(slug: string) {
+  document.cookie = `last_org_slug=${slug}; path=/; max-age=${60 * 60 * 24 * 180}; samesite=lax`;
+}
+
 export function OrganizationSwitcher({
   activeSlug,
   activeName,
@@ -25,7 +29,7 @@ export function OrganizationSwitcher({
   const [open, setOpen] = useState(false);
 
   function selectOrganization(slug: string, role: string) {
-    document.cookie = `last_org_slug=${slug}; path=/; max-age=${60 * 60 * 24 * 180}; samesite=lax`;
+    writeLastOrganizationCookie(slug);
     setOpen(false);
     router.push(organizationSwitchPath(slug, pathname, role));
     router.refresh();
