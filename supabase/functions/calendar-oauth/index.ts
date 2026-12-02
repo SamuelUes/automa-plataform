@@ -32,6 +32,13 @@ function errorRedirect(code: string): Response {
   return frontendRedirect({ calendar_error: code.slice(0, 120) });
 }
 
+// SHA-256 hex of the one-time finalization token. Only the hash is stored;
+// the plaintext token travels once in the post-callback redirect to the app.
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
 
@@ -95,6 +102,8 @@ Deno.serve(async (req: Request) => {
       encryptSecret(tokens.access_token),
       encryptSecret(tokens.refresh_token),
     ]);
+    const finalizeToken = crypto.randomUUID() + crypto.randomUUID().replace(/-/g, "");
+    const finalizeTokenHash = await sha256Hex(finalizeToken);
 
     const connectionPayload = {
       organization_id: state.org_id,
@@ -109,17 +118,30 @@ Deno.serve(async (req: Request) => {
       token_expires_at: expiresAt,
       oauth_scope: tokens.scope,
       calendars,
-      status: "active",
+      // SECURITY: the connection stays in `pending` until the initiating user
+      // finalizes it from an authenticated app session with the one-time token.
+      // This blocks OAuth account-linking CSRF, where a victim is tricked into
+      // consenting with their own account on a flow the attacker initiated.
+      status: "pending",
+      oauth_initiated_by: state.user_id,
+      oauth_finalize_token_hash: finalizeTokenHash,
       last_error: null,
       sync_cursor: null,
       idempotency_key: `oauth:${state.org_id}:${ownerType}:${departmentId || state.user_id}:${state.provider}:${identity.email}`,
     };
-    const write = existing?.id
-      ? await admin.from("calendar_connections").update(connectionPayload).eq("id", existing.id)
-      : await admin.from("calendar_connections").insert(connectionPayload);
-    if (write.error) throw write.error;
+    let connectionId: string | null = null;
+    if (existing?.id) {
+      const { error: updateError } = await admin.from("calendar_connections").update(connectionPayload).eq("id", existing.id);
+      if (updateError) throw updateError;
+      connectionId = existing.id;
+    } else {
+      const { data: inserted, error: insertError } = await admin.from("calendar_connections").insert(connectionPayload).select("id").single();
+      if (insertError) throw insertError;
+      connectionId = (inserted as { id: string } | null)?.id || null;
+    }
+    if (!connectionId) throw new Error("OAUTH_CONNECTION_NOT_CREATED");
 
-    return frontendRedirect({ calendar: "connected", provider: state.provider });
+    return frontendRedirect({ calendar: "pending", provider: state.provider, finalize_id: connectionId, finalize_token: finalizeToken });
   } catch (error) {
     const code = error instanceof Error ? error.message : "oauth_callback_failed";
     return errorRedirect(code.startsWith("OAUTH_") ? code.slice(0, 80) : "oauth_callback_failed");

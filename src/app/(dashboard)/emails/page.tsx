@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { sanitizeEmailHtml } from "@/lib/sanitize-html";
 import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import { demoEmails, type DemoEmail, type EmailDraftSummary } from "@/lib/email-demo-data";
 import { formatRelativeTime } from "@/lib/utils";
@@ -44,22 +45,6 @@ function parseJsonValue<T>(value: unknown, fallback: T): T {
   } catch {
     return fallback;
   }
-}
-
-function sanitizeEmailHtml(html: string) {
-  if (typeof DOMParser === "undefined") return "";
-  const document = new DOMParser().parseFromString(html, "text/html");
-  document.querySelectorAll("script, iframe, object, embed, form, meta, link, style").forEach((element) => element.remove());
-  document.querySelectorAll("*").forEach((element) => {
-    Array.from(element.attributes).forEach((attribute) => {
-      const name = attribute.name.toLowerCase();
-      const value = attribute.value.trim();
-      if (name.startsWith("on") || ((name === "href" || name === "src") && /^(javascript|data):/i.test(value))) {
-        element.removeAttribute(attribute.name);
-      }
-    });
-  });
-  return document.body.innerHTML;
 }
 
 function formatEmailBody(body: string) {

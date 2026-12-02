@@ -3,6 +3,7 @@ declare const Deno: { env: { get(name: string): string | undefined } };
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment -- TypeScript and Deno resolve URL imports differently.
 // @ts-ignore Deno resolves URL imports at Edge Function runtime.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { timingSafeEqual } from "./secrets.ts";
 
 export async function getAuthedClient(req: Request) {
   const authHeader = req.headers.get("Authorization");
@@ -33,7 +34,7 @@ export async function getAuthedClient(req: Request) {
 export async function getActingClient(req: Request) {
   const secret = Deno.env.get("N8N_INGRESS_SECRET");
   const actingUserId = req.headers.get("x-acting-user-id");
-  if (secret && actingUserId && req.headers.get("x-prologistica-secret") === secret) {
+  if (secret && actingUserId && timingSafeEqual(req.headers.get("x-prologistica-secret"), secret)) {
     if (!/^[0-9a-f-]{36}$/i.test(actingUserId)) throw new Error("UNAUTHORIZED");
     const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     const { data } = await admin.from("users").select("id,is_active").eq("id", actingUserId).maybeSingle();

@@ -90,7 +90,7 @@ export function buildAttachedContext(refs: ResolvedContextRef[]): string {
     const excerpt = ref.excerpt ? `\n  Extracto: ${bounded(ref.excerpt, 800)}` : "";
     return `${head}${detail}${transcript}${excerpt}`;
   });
-  return `\n\n<contexto_adjunto>\nEl usuario adjuntó estas referencias como contexto de este mensaje. Céntrate en ellas al responder, menciona nombres reales (cliente, número de caso, fechas) y propón el siguiente paso si procede. Usa tus herramientas para profundizar (get_case_bundle, list_pending_work, search_messages, get_email_thread).\n${lines.join("\n")}\n</contexto_adjunto>`;
+  return `\n\n<contexto_adjunto>\nEl usuario adjuntó estas referencias como contexto de este mensaje. Céntrate en ellas al responder, menciona nombres reales (cliente, número de caso, fechas) y propón el siguiente paso si procede. Si la referencia es un usuario o departamento de la organización, úsalo para delegaciones, asignaciones o invitaciones (el id ya está resuelto). Usa tus herramientas para profundizar (get_case_bundle, list_pending_work, search_messages, get_email_thread, search_contacts, list_calendar_events).\n${lines.join("\n")}\n</contexto_adjunto>`;
 }
 
 type RefClient = Awaited<ReturnType<typeof getAuthedClient>>["client"];
@@ -198,6 +198,51 @@ export async function resolveContextRefs(client: RefClient, refs: Array<{ type: 
             case_id: creation.case_id || null,
             label: `Documento: ${bounded(creation.title || creation.creation_type || "documento", 120)}`,
             detail: [creation.creation_type && `tipo ${bounded(creation.creation_type, 40)}`, creation.status && `estado ${bounded(creation.status, 40)}`].filter(Boolean).join(" · "),
+          });
+        }
+      } else if (ref.type === "contact") {
+        const { data } = await client.from("contacts").select("id,name,email,phone,company").eq("id", ref.id).maybeSingle();
+        if (data) resolved.push({
+          type: "contact",
+          id: data.id,
+          case_id: null,
+          label: `Contacto: ${bounded(data.name || data.company || data.email || "sin nombre", 120)}`,
+          detail: [data.company && `empresa ${bounded(data.company, 80)}`, data.email && `email ${bounded(data.email, 120)}`, data.phone && `tel ${bounded(data.phone, 40)}`].filter(Boolean).join(" · "),
+          href: "/contacts",
+        });
+      } else if (ref.type === "user") {
+        const { data } = await client.from("users").select("id,full_name,email,role,department_id,departments(name)").eq("id", ref.id).maybeSingle();
+        const dept = first(data?.departments) as { name?: string } | null;
+        if (data) resolved.push({
+          type: "user",
+          id: data.id,
+          case_id: null,
+          label: `Usuario: ${bounded(data.full_name || data.email || "sin nombre", 120)}`,
+          detail: [data.role && `rol ${bounded(data.role, 40)}`, data.email && `email ${bounded(data.email, 120)}`, dept?.name && `depto ${bounded(dept.name, 60)}`].filter(Boolean).join(" · "),
+          href: "/settings",
+        });
+      } else if (ref.type === "department") {
+        const { data } = await client.from("departments").select("id,name,description,users(count)").eq("id", ref.id).maybeSingle();
+        const memberCount = (first(data?.users) as { count?: number } | null)?.count;
+        if (data) resolved.push({
+          type: "department",
+          id: data.id,
+          case_id: null,
+          label: `Departamento: ${bounded(data.name, 120)}`,
+          detail: [typeof memberCount === "number" && `${memberCount} miembros`, data.description && bounded(data.description, 140)].filter(Boolean).join(" · ") || undefined,
+          href: "/settings",
+        });
+      } else if (ref.type === "email") {
+        const { data } = await client.from("emails").select("id,subject,sender,received_at,case_id,body_text").eq("id", ref.id).maybeSingle();
+        if (data) {
+          const sender = typeof data.sender === "object" && data.sender ? data.sender as { name?: string; email?: string } : { name: typeof data.sender === "string" ? data.sender : null, email: null };
+          resolved.push({
+            type: "email",
+            id: data.id,
+            case_id: data.case_id || null,
+            label: `Correo: ${bounded(data.subject || "sin asunto", 120)}`,
+            detail: [(sender.name || sender.email) && `de ${bounded(sender.name || sender.email, 100)}`, data.received_at && `recibido ${bounded(data.received_at, 32)}`].filter(Boolean).join(" · "),
+            excerpt: typeof data.body_text === "string" && data.body_text.trim() ? data.body_text.slice(0, 600) : undefined,
           });
         }
       }

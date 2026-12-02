@@ -48,7 +48,7 @@ export const assistantInputSchema = z.object({
   conversation_id: z.string().uuid().optional().nullable(),
   case_id: z.string().uuid().optional().nullable(),
   context_refs: z.array(z.object({
-    type: z.enum(["case", "follow_up", "approval", "conversation", "document", "document_analysis", "event", "calendar_event"]),
+    type: z.enum(["case", "follow_up", "approval", "conversation", "document", "document_analysis", "event", "calendar_event", "contact", "user", "department", "email"]),
     id: z.string().uuid(),
     label: z.string().max(240).optional(),
   })).max(5).optional().default([]),

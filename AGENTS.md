@@ -15,6 +15,14 @@
 - En Server Components, todas las fechas deben formatearse con la zona resuelta: `formatDate`, `formatTime`, `formatDateTime`, `formatRelativeTime` y `getGreeting` aceptan `timeZone` como segundo argumento. Sin él renderizan en UTC del servidor.
 - Para límites de día ("hoy") en consultas usar `startOfDayInTimeZone(tz)` y comparar contra `timestamptz`; no usar `setHours(0,0,0,0)` en el servidor.
 
+## Seguridad
+
+- OAuth de correo/calendario: el callback crea la conexión en `pending` con `oauth_initiated_by` + hash de token; solo se activa con `finalize_oauth_connection` (edge `settings`) desde la sesión del mismo usuario que la inició (anti account-linking CSRF). No escribir `status: "active"` directamente en `calendar_connections`/`email_connections`.
+- `accept-invite` exige JWT cuyo email coincide con la cuenta; usuarios sin sesión usan el enlace firmado (recovery) que `create_user_without_invite` devuelve como `manual_invite_link`. Nunca reintroducir un reset de contraseña sin autenticación.
+- Bucket `avatars` es privado; las imágenes se sirven por `/api/avatars/<org>/<user>/<archivo>` (proxy autenticado). Guardar esa ruta en `users.avatar_url`, no URLs públicas.
+- HTML de emails se sanitiza con DOMPurify (`src/lib/sanitize-html.ts`); no usar sanitizadores caseros.
+- Secretos de ingreso n8n/Twilio se comparan con `timingSafeEqual` de `supabase/functions/_shared/secrets.ts`.
+
 ## n8n (MCP `sam-n8n-mcp`)
 
 Orden obligatorio: `get_workflow_sdk_reference` → `get_workflow_best_practices` → `search_nodes` →

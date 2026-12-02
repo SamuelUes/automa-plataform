@@ -4,6 +4,7 @@ declare const Deno: {
 };
 
 import { cors } from "../_shared/cors.ts";
+import { timingSafeEqual } from "../_shared/secrets.ts";
 import { ASSISTANT_CONTEXT_CONTRACT, parseAssistantFormSubmission } from "../_shared/assistant-contracts.ts";
 import { adminClient, conversationContextUrl, createExecution, recordAssistantProgress, startConversationActivity, workflowDefinitionIdForCatalog } from "../_shared/integration.ts";
 import { triggerWorkflow } from "../_shared/n8n/client.ts";
@@ -123,7 +124,7 @@ async function isValidTwilioSignature(req: Request, params: Record<string, strin
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(authToken), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
   const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
   const expected = btoa(String.fromCharCode(...new Uint8Array(signature)));
-  return req.headers.get("x-twilio-signature") === expected;
+  return timingSafeEqual(req.headers.get("x-twilio-signature"), expected);
 }
 
 Deno.serve(async (req: Request) => {

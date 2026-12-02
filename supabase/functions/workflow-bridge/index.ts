@@ -1,6 +1,7 @@
 declare const Deno: { env: { get(name: string): string | undefined }; serve(handler: (request: Request) => Response | Promise<Response>): void };
 
 import { cors } from "../_shared/cors.ts";
+import { timingSafeEqual } from "../_shared/secrets.ts";
 import { adminClient, createExecution, recordAssistantProgress } from "../_shared/integration.ts";
 import { triggerWorkflow } from "../_shared/n8n/client.ts";
 import { validateOrchestrationPlan } from "../_shared/validation.ts";
@@ -159,7 +160,7 @@ export function assertSingleCalendarAction(input: Record<string, unknown>) {
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
   const secret = Deno.env.get("N8N_INGRESS_SECRET");
-  if (!secret || req.headers.get("x-prologistica-secret") !== secret) 
+  if (!secret || !timingSafeEqual(req.headers.get("x-prologistica-secret"), secret)) 
     return Response.json({ error: "No autorizado" }, 
       { status: 401, headers: cors(req) });
   if (req.method !== "POST") 

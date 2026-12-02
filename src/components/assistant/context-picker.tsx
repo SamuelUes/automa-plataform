@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { Briefcase, CalendarDays, Check, Clock3, FileCheck2, FileText, Loader2, Mail, MessagesSquare, Plus, Search, ShieldCheck, UserRound, X, type LucideIcon } from "lucide-react";
+import { Briefcase, Building2, CalendarDays, Check, Clock3, FileCheck2, FileText, Loader2, Mail, MessagesSquare, Plus, Search, ShieldCheck, UserRound, Users, X, type LucideIcon } from "lucide-react";
 import type { AssistantContextRef } from "@/lib/assistant-demo-data";
 import { useState } from "react";
 import { CONTEXT_TARGET_LABELS, contextTargetKey, type ContextTarget, type ContextTargetGroups, type ContextTargetKind } from "@/lib/context-targets";
 
-const KIND_ORDER: ContextTargetKind[] = ["case", "event", "follow_up", "approval", "conversation"];
+const KIND_ORDER: ContextTargetKind[] = ["case", "event", "follow_up", "approval", "conversation", "contact", "user", "department", "email", "document"];
 
 export const CONTEXT_REF_ICONS: Record<string, LucideIcon> = {
   case: Briefcase,
@@ -15,6 +15,8 @@ export const CONTEXT_REF_ICONS: Record<string, LucideIcon> = {
   conversation: MessagesSquare,
   chat: MessagesSquare,
   contact: UserRound,
+  user: Users,
+  department: Building2,
   email: Mail,
   document: FileText,
   document_analysis: FileText,
@@ -89,7 +91,7 @@ export function ContextPickerPanel({ groups, loading, selectedKeys, onSelect, co
   }
   const hasItems = groups && KIND_ORDER.some((kind) => groups[kind].length > 0);
   if (!hasItems) {
-    return <p className="p-4 text-xs text-muted-foreground">No hay casos, eventos, seguimientos, aprobaciones ni chats disponibles.</p>;
+    return <p className="p-4 text-xs text-muted-foreground">No hay casos, eventos, seguimientos, aprobaciones, chats, contactos, usuarios, departamentos, correos ni documentos disponibles.</p>;
   }
   return (
     <div className={`flex min-h-0 flex-col ${compact ? "max-h-[55vh]" : "max-h-[62dvh]"}`}>

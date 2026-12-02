@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { createClient } from "@/lib/supabase/client";
 import { cn, formatDate, formatRelativeTime, formatTime, getGreeting } from "@/lib/utils";
-import { ArrowUpRight, Bot, BriefcaseBusiness, CalendarDays } from "lucide-react";
+import { ArrowUpRight, BriefcaseBusiness, CalendarDays } from "lucide-react";
+
+export type BriefingPulse = { narrative: string; chips: { label: string; command: string }[] };
 
 type Summary = { approvals: number | null; followUps: number | null; urgent: number | null; emails: number | null };
 type AttentionCase = { id: string; title: string; priority: string | null; updated_at: string };
@@ -22,7 +24,7 @@ function upcomingLabel(iso: string) {
   return `${date.toLocaleDateString("es-ES", { weekday: "short", day: "numeric" }).replace(".", "")} · ${formatTime(date)}`;
 }
 
-export function MobileBriefing({ firstName, onChoose, onPending }: { firstName: string | null; onChoose: (command: string) => void; onPending?: (count: number) => void }) {
+export function MobileBriefing({ firstName, onChoose, onPending, onPulse }: { firstName: string | null; onChoose: (command: string) => void; onPending?: (count: number) => void; onPulse?: (pulse: BriefingPulse | null) => void }) {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [attention, setAttention] = useState<AttentionCase[]>([]);
   const [agenda, setAgenda] = useState<AgendaEvent[]>([]);
@@ -97,74 +99,77 @@ export function MobileBriefing({ firstName, onChoose, onPending }: { firstName: 
   }, [onPending]);
 
   const items = [
-    { count: summary?.approvals, label: "Aprobaciones pendientes", command: "¿Qué aprobaciones están pendientes?" },
-    { count: summary?.followUps, label: "Seguimientos vencidos", command: "Muéstrame los seguimientos vencidos" },
-    { count: summary?.urgent, label: "Casos urgentes", command: "Resume los casos urgentes" },
+    { count: summary?.approvals, label: "Aprobaciones", command: "¿Qué aprobaciones están pendientes?" },
+    { count: summary?.followUps, label: "Seguimientos", command: "Muéstrame los seguimientos vencidos" },
+    { count: summary?.urgent, label: "Urgentes", command: "Resume los casos urgentes" },
     { count: summary?.emails, label: "Correos hoy", command: "¿Qué correos llegaron hoy?" },
   ];
 
-  const pendingParts = [
-    summary?.approvals ? `${summary.approvals} ${summary.approvals === 1 ? "aprobación pendiente" : "aprobaciones pendientes"}` : null,
-    summary?.followUps ? `${summary.followUps} ${summary.followUps === 1 ? "seguimiento vencido" : "seguimientos vencidos"}` : null,
-    summary?.urgent ? `${summary.urgent} ${summary.urgent === 1 ? "caso urgente" : "casos urgentes"}` : null,
-  ].filter(Boolean);
-  const narrative = pendingParts.length
-    ? `Tienes ${pendingParts.join(", ").replace(/, ([^,]*)$/, " y $1")}.${agenda[0] ? ` Tu próximo compromiso es "${agenda[0].title || "evento"}" ${upcomingLabel(agenda[0].start_at)}.` : ""} ¿Por dónde empezamos?`
+  const pendingParts = useMemo(() => [
+    summary?.approvals ? `**${summary.approvals}** ${summary.approvals === 1 ? "aprobación pendiente" : "aprobaciones pendientes"}` : null,
+    summary?.followUps ? `**${summary.followUps}** ${summary.followUps === 1 ? "seguimiento vencido" : "seguimientos vencidos"}` : null,
+    summary?.urgent ? `**${summary.urgent}** ${summary.urgent === 1 ? "caso urgente" : "casos urgentes"}` : null,
+  ].filter(Boolean) as string[], [summary]);
+  const narrative = useMemo(() => (pendingParts.length
+    ? `Tienes ${pendingParts.join(", ").replace(/, ([^,]*)$/, " y $1")}.${agenda[0] ? ` Tu próximo compromiso es "${agenda[0].title || "evento"}" **${upcomingLabel(agenda[0].start_at)}**.` : ""} ¿Por dónde empezamos?`
     : agenda[0]
-      ? `Todo bajo control. Tu próximo compromiso es "${agenda[0].title || "evento"}" ${upcomingLabel(agenda[0].start_at)}. ¿Qué necesitas?`
-      : "Todo bajo control por ahora. ¿Qué necesitas?";
-  const chips = [
+      ? `Todo bajo control. Tu próximo compromiso es "${agenda[0].title || "evento"}" *${upcomingLabel(agenda[0].start_at)}*. ¿Qué necesitas?`
+      : "Todo bajo control por ahora. ¿Qué necesitas?"), [pendingParts, agenda]);
+  const chips = useMemo(() => ([
     summary?.approvals ? { label: "Ver aprobaciones", command: "¿Qué aprobaciones están pendientes?" } : null,
     summary?.followUps ? { label: "Ver seguimientos", command: "Muéstrame los seguimientos vencidos" } : null,
     summary?.urgent ? { label: "Ver casos urgentes", command: "Resume los casos urgentes" } : null,
     agenda.length ? { label: "Mi agenda", command: "¿Qué tengo programado esta semana?" } : null,
     !pendingParts.length && !agenda.length ? { label: "¿Qué requiere mi atención?", command: "¿Qué requiere mi atención?" } : null,
-  ].filter(Boolean) as { label: string; command: string }[];
+  ].filter(Boolean) as { label: string; command: string }[]), [summary, agenda, pendingParts]);
 
-  return <motion.section initial={reducedMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }} className="mx-auto max-w-[650px] rounded-[20px] border bg-card p-4 shadow-sm lg:max-w-none lg:p-5" aria-label="Resumen operativo">
-    <p className="mb-2 hidden font-mono text-[10px] font-bold uppercase tracking-[.13em] text-primary lg:block">Tu pulso de hoy</p>
-    <h2 className="text-base font-bold tracking-tight lg:text-[22px]">{getGreeting()}{firstName ? `, ${firstName}` : ""}</h2>
-    <p className="mt-1 text-xs leading-relaxed text-muted-foreground"><span className="lg:hidden">Tu pulso de hoy. Toca un indicador para consultarlo.</span><span className="hidden lg:inline">Un vistazo a lo que requiere tu atención. Selecciona un indicador para consultarlo.</span></p>
-    <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:mt-5 lg:gap-2.5">
-      {items.map((item) => <button key={item.label} type="button" onClick={() => onChoose(item.command)} className="min-h-20 min-w-0 rounded-xl border bg-muted/20 p-2.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/5 lg:min-h-[78px] lg:bg-card lg:p-[13px_15px] lg:shadow-sm">
-        <span className="block text-xl font-bold tabular-nums text-primary">{item.count == null ? "—" : item.count}</span>
-        <span className="mt-1 block text-[11px] leading-tight text-muted-foreground">{item.label}</span>
+  useEffect(() => {
+    onPulse?.(summary ? { narrative, chips } : null);
+  }, [onPulse, summary, narrative, chips]);
+
+  return <motion.section initial={reducedMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }} className="mx-auto max-w-[650px] rounded-[20px] border bg-card px-4 py-3.5 shadow-sm lg:max-w-none" aria-label="Resumen operativo">
+    <p className="font-mono text-[11px] font-bold uppercase tracking-[.13em] text-primary">Tu pulso de hoy</p>
+    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+      <h2 className="text-[22px] font-bold tracking-tight">{getGreeting()}{firstName ? `, ${firstName}` : ""}</h2>
+    </div>
+    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+      <span className="lg:hidden">Tu pulso de hoy. Toca un indicador para consultarlo.</span>
+      <span className="hidden lg:inline">Un vistazo a lo que requiere tu atención. Selecciona un indicador para consultarlo.</span>
+    </p>
+    <div className="mt-2.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+      {items.map((item) => <button key={item.label} type="button" onClick={() => onChoose(item.command)} className="flex min-w-0 items-baseline gap-1.5 rounded-lg border bg-muted/20 px-2.5 py-3 text-left transition-colors hover:border-primary/50 hover:bg-primary/5">
+        <span className="text-base font-bold tabular-nums text-primary">{item.count == null ? "—" : item.count}</span>
+        <span className="min-w-0 flex-1 truncate text-[11.5px] leading-tight text-muted-foreground">{item.label}</span>
       </button>)}
     </div>
-    {summary && Object.values(summary).some((value) => value === null) && <p className="mt-2 text-[11px] text-muted-foreground">Algunos indicadores no están disponibles.</p>}
+    {summary && Object.values(summary).some((value) => value === null) && <p className="mt-1.5 text-[11px] text-muted-foreground">Algunos indicadores no están disponibles.</p>}
 
-    {attention.length ? <div className="mt-4">
-      <p className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[.13em] text-muted-foreground"><BriefcaseBusiness className="h-3 w-3" />Requiere atención</p>
-      <div className="space-y-1.5">
-        {attention.map((item) => <button key={item.id} type="button" onClick={() => onChoose(`Resume el caso "${item.title}"`)} className="group flex w-full min-w-0 items-center gap-2.5 rounded-xl border bg-muted/40 px-3 py-2.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/5">
-          <span className={cn("h-2 w-2 shrink-0 rounded-full", (priorityWeight[item.priority || ""] ?? 0) >= 4 ? "bg-destructive" : (priorityWeight[item.priority || ""] ?? 0) === 3 ? "bg-warning" : "bg-muted-foreground/40")} />
-          <span className="min-w-0 flex-1 truncate text-xs font-medium">{item.title}</span>
-          <span className="shrink-0 text-[10px] text-muted-foreground">{formatRelativeTime(item.updated_at)}</span>
-          <ArrowUpRight className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-        </button>)}
-      </div>
-    </div> : null}
+    {attention.length + agenda.length ? <div className="mt-3 grid gap-x-4 gap-y-3 lg:grid-cols-2">
+      {attention.length ? <div className="min-w-0">
+        <p className="mb-1 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[.13em] text-muted-foreground">
+          <BriefcaseBusiness className="h-3 w-3" />Requiere atención
+        </p>
+        <div className="space-y-1">
+          {attention.map((item) => <button key={item.id} type="button" onClick={() => onChoose(`Resume el caso "${item.title}"`)} className="group flex w-full min-w-0 items-center gap-2 rounded-lg border bg-muted/40 px-2.5 py-1.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/5">
+            <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", (priorityWeight[item.priority || ""] ?? 0) >= 4 ? "bg-destructive" : (priorityWeight[item.priority || ""] ?? 0) === 3 ? "bg-warning" : "bg-muted-foreground/40")} />
+            <span className="min-w-0 flex-1 truncate text-xs font-medium">{item.title}</span>
+            <span className="shrink-0 text-[10px] text-muted-foreground">{formatRelativeTime(item.updated_at)}</span>
+            <ArrowUpRight className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+          </button>)}
+        </div>
+      </div> : null}
 
-    {agenda.length ? <div className="mt-4">
-      <p className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[.13em] text-muted-foreground"><CalendarDays className="h-3 w-3" />Agenda</p>
-      <div className="space-y-1.5">
-        {agenda.map((event) => <button key={event.id} type="button" onClick={() => onChoose(`Muéstrame mi agenda del ${formatDate(event.start_at)}`)} className="group flex w-full min-w-0 items-center gap-2.5 rounded-xl border bg-muted/40 px-3 py-2.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/5">
-          <span className="h-2 w-2 shrink-0 rounded-full bg-info" />
-          <span className="min-w-0 flex-1 truncate text-xs font-medium">{event.title || "Evento"}</span>
-          <span className="shrink-0 text-[10px] text-muted-foreground">{upcomingLabel(event.start_at)}</span>
-          <ArrowUpRight className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-        </button>)}
-      </div>
-    </div> : null}
-
-    {summary ? <div className="mt-4 flex gap-3 border-t pt-4">
-      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground"><Bot className="h-3.5 w-3.5" /></span>
-      <div className="min-w-0">
-        <p className="text-xs leading-relaxed text-muted-foreground"><span className="font-semibold text-foreground">Pulso · </span>{narrative}</p>
-        {chips.length ? <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {chips.map((chip) => <button key={chip.label} type="button" onClick={() => onChoose(chip.command)} className="rounded-full border bg-muted/40 px-3 py-1.5 text-[11px] font-medium transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-primary">{chip.label}</button>)}
-        </div> : null}
-      </div>
+      {agenda.length ? <div className="min-w-0">
+        <p className="mb-1 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[.13em] text-muted-foreground"><CalendarDays className="h-3 w-3" />Agenda</p>
+        <div className="space-y-1">
+          {agenda.map((event) => <button key={event.id} type="button" onClick={() => onChoose(`Muéstrame mi agenda del ${formatDate(event.start_at)}`)} className="group flex w-full min-w-0 items-center gap-2 rounded-lg border bg-muted/40 px-2.5 py-1.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/5">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-info" />
+            <span className="min-w-0 flex-1 truncate text-xs font-medium">{event.title || "Evento"}</span>
+            <span className="shrink-0 text-[10px] text-muted-foreground">{upcomingLabel(event.start_at)}</span>
+            <ArrowUpRight className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+          </button>)}
+        </div>
+      </div> : null}
     </div> : null}
   </motion.section>;
 }

@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -189,6 +190,7 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [manualInvite, setManualInvite] = useState<{ email: string; name: string } | null>(null);
+  const [manualInviteLink, setManualInviteLink] = useState<string | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -389,7 +391,12 @@ export default function SettingsPage() {
     setInviteEmail("");
     setInviteName("");
     setManualInvite(null);
-    setMessage("Usuario creado. Comparte el correo y abre /accept-invite para completar su registro.");
+    setManualInviteLink(typeof response?.manual_invite_link === "string" ? response.manual_invite_link : null);
+    setMessage(
+      typeof response?.manual_invite_link === "string"
+        ? "Usuario creado. Comparte el enlace de activación de un solo uso que aparece abajo."
+        : "Usuario creado, pero no se pudo generar el enlace de activación; el usuario puede recuperar su acceso desde /forgot-password."
+    );
   }
 
   async function deleteUser(userId: string) {
@@ -511,11 +518,9 @@ export default function SettingsPage() {
       return null;
     }
 
-    const { data: publicUrlData } = client.storage
-      .from("avatars")
-      .getPublicUrl(filePath);
-
-    return publicUrlData.publicUrl;
+    // The avatars bucket is private: store the authenticated proxy path
+    // instead of a public object URL.
+    return `/api/avatars/${filePath}`;
   }
 
   async function handleAvatarUpload(file: File) {
@@ -629,6 +634,8 @@ export default function SettingsPage() {
               setInviteName={setInviteName}
               onInvite={() => void inviteUser()}
               manualInvite={manualInvite}
+              manualInviteLink={manualInviteLink}
+              onDismissManualInviteLink={() => setManualInviteLink(null)}
               onCreateWithoutInvite={() => void createUserWithoutInvite()}
               onDelete={(userId) => void deleteUser(userId)}
               currentUserId={data.profile.id}
@@ -937,6 +944,8 @@ function UsersSection({
   setInviteName,
   onInvite,
   manualInvite,
+  manualInviteLink,
+  onDismissManualInviteLink,
   onCreateWithoutInvite,
   onDelete,
   currentUserId,
@@ -952,6 +961,8 @@ function UsersSection({
   setInviteName: (value: string) => void;
   onInvite: () => void;
   manualInvite: { email: string; name: string } | null;
+  manualInviteLink: string | null;
+  onDismissManualInviteLink: () => void;
   onCreateWithoutInvite: () => void;
   onDelete: (userId: string) => void;
   currentUserId: string;
@@ -1111,7 +1122,7 @@ function UsersSection({
               <div className="rounded-md border border-warning/30 bg-warning/10 p-3 text-xs">
                 <p className="font-medium">No se pudo enviar el correo a {manualInvite.email}.</p>
                 <p className="mt-1 text-muted-foreground">
-                  Puedes crear el usuario de todos modos y compartirle manualmente el acceso a <code>/accept-invite</code>.
+                  Puedes crear el usuario de todos modos y compartirle manualmente un enlace de activación de un solo uso.
                 </p>
                 <Button
                   type="button"
@@ -1121,6 +1132,31 @@ function UsersSection({
                 >
                   Crear usuario sin enviar correo
                 </Button>
+              </div>
+            ) : null}
+
+            {manualInviteLink ? (
+              <div className="rounded-md border border-success/30 bg-success/10 p-3 text-xs">
+                <p className="font-medium">Enlace de activación (un solo uso):</p>
+                <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground select-all">{manualInviteLink}</p>
+                <div className="mt-3 flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(manualInviteLink);
+                      toast.success("Enlace copiado. Compártelo solo con la persona invitada.");
+                    }}
+                  >
+                    Copiar enlace
+                  </Button>
+                  <Button type="button" variant="ghost" onClick={onDismissManualInviteLink}>
+                    Ocultar
+                  </Button>
+                </div>
+                <p className="mt-2 text-muted-foreground">
+                  El enlace autentica a la persona invitada y le permite crear su contraseña. Trátalo como una contraseña temporal.
+                </p>
               </div>
             ) : null}
           </div>

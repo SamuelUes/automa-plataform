@@ -6,6 +6,7 @@ declare const Deno: {
 // @ts-expect-error Deno resolves URL imports at Edge Function runtime.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { cors } from "../_shared/cors.ts";
+import { timingSafeEqual } from "../_shared/secrets.ts";
 import { isUuid } from "../_shared/integration.ts";
 import { decryptSecret, encryptSecret } from "../_shared/calendarCrypto.ts";
 import { isCalendarProvider, refreshAccessToken } from "../_shared/calendarOAuth.ts";
@@ -93,7 +94,7 @@ Deno.serve(async (req: Request) => {
   const expectedSecret = Deno.env.get("N8N_WEBHOOK_SECRET");
   const ingressSecret = Deno.env.get("N8N_INGRESS_SECRET");
   const suppliedSecret = req.headers.get("x-n8n-webhook-secret") || req.headers.get("x-prologistica-secret");
-  if ((!expectedSecret || suppliedSecret !== expectedSecret) && (!ingressSecret || suppliedSecret !== ingressSecret)) {
+  if ((!expectedSecret || !timingSafeEqual(suppliedSecret, expectedSecret)) && (!ingressSecret || !timingSafeEqual(suppliedSecret, ingressSecret))) {
     return Response.json({ error: "Webhook no autorizado" }, { status: 401, headers: cors(req) });
   }
 

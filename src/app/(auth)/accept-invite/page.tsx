@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { getAuthCallbackUrl } from "@/lib/site-url";
 import { createAction, getOperationError } from "@/lib/actions";
 import { OAUTH_RESULT_MESSAGE_TYPE } from "@/lib/oauth-popup";
 import { Button } from "@/components/ui/button";
@@ -34,6 +35,7 @@ export default function AcceptInvitePage() {
   const [connecting, setConnecting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [linkSent, setLinkSent] = useState(false);
 
   useEffect(() => {
     void (async () => {
@@ -67,14 +69,16 @@ export default function AcceptInvitePage() {
     event.preventDefault();
     setError(null);
 
-    if (password.length < 8) {
-      setError("La contraseña debe tener al menos 8 caracteres.");
-      return;
-    }
+    if (sessionEmail) {
+      if (password.length < 8) {
+        setError("La contraseña debe tener al menos 8 caracteres.");
+        return;
+      }
 
-    if (password !== confirmation) {
-      setError("Las contraseñas no coinciden.");
-      return;
+      if (password !== confirmation) {
+        setError("Las contraseñas no coinciden.");
+        return;
+      }
     }
 
     setLoading(true);
@@ -93,25 +97,21 @@ export default function AcceptInvitePage() {
       return;
     }
 
-    // Mode B: no session — set password via the accept-invite edge function.
-    const { error: invokeError } = await createClient().functions.invoke("accept-invite", {
-      body: { email, password },
+    // Mode B: no session — passwords can no longer be set with just an email
+    // (that was an account-takeover vector). Send a signed recovery link that
+    // authenticates the invitee and lands them back here in Mode A.
+    const { error: resetError } = await createClient().auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+      redirectTo: getAuthCallbackUrl("/accept-invite"),
     });
 
     setLoading(false);
 
-    if (invokeError) {
-      let message = "No se pudo completar el registro.";
-      try {
-        const body = await (invokeError as any).context?.json();
-        if (body?.error) message = body.error;
-      } catch {}
-      setError(message);
+    if (resetError) {
+      setError("No pudimos enviar el enlace seguro. Revisa el correo e inténtalo nuevamente.");
       return;
     }
 
-    setDone(true);
-    window.setTimeout(() => router.push("/login"), 2000);
+    setLinkSent(true);
   }
 
   async function connectMailbox(provider: "microsoft" | "google") {
@@ -240,9 +240,19 @@ export default function AcceptInvitePage() {
             <p className="text-sm text-muted-foreground mt-2 mb-8">
               {sessionEmail
                 ? "Crea una contraseña para activar tu cuenta y acceder al centro de control."
-                : "Ingresa el correo al que fuiste invitado y crea tu contraseña."}
+                : "Ingresa el correo al que fuiste invitado y te enviaremos un enlace seguro para activar tu cuenta."}
             </p>
 
+            {linkSent ? (
+              <div className="space-y-4">
+                <CheckCircle2 className="h-10 w-10 text-success" />
+                <h2 className="text-xl font-semibold tracking-tight">Revisa tu correo</h2>
+                <p className="text-sm text-muted-foreground">
+                  Si el correo tiene una invitación o cuenta asociada, recibirás un enlace seguro
+                  para activar tu cuenta y crear tu contraseña.
+                </p>
+              </div>
+            ) : (
             <form onSubmit={submit} className="space-y-5">
               <div className="space-y-2">
                 <Label htmlFor="email">Correo electrónico</Label>
@@ -262,38 +272,42 @@ export default function AcceptInvitePage() {
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="password">Nueva contraseña</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="••••••••"
-                  autoComplete="new-password"
-                  required
-                />
-              </div>
+              {sessionEmail && (
+                <>
+                  <div className="space-y-2">
+                    <Label htmlFor="password">Nueva contraseña</Label>
+                    <Input
+                      id="password"
+                      type="password"
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      placeholder="••••••••"
+                      autoComplete="new-password"
+                      required
+                    />
+                  </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="confirmation">Confirmar contraseña</Label>
-                <Input
-                  id="confirmation"
-                  type="password"
-                  value={confirmation}
-                  onChange={(event) => setConfirmation(event.target.value)}
-                  placeholder="••••••••"
-                  autoComplete="new-password"
-                  required
-                  aria-invalid={confirmation.length > 0 && password !== confirmation}
-                />
-                {confirmation.length > 0 && password !== confirmation && (
-                  <p className="text-xs text-destructive">Las contraseñas no coinciden.</p>
-                )}
-                {confirmation.length > 0 && password === confirmation && (
-                  <p className="text-xs text-success">Las contraseñas coinciden.</p>
-                )}
-              </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="confirmation">Confirmar contraseña</Label>
+                    <Input
+                      id="confirmation"
+                      type="password"
+                      value={confirmation}
+                      onChange={(event) => setConfirmation(event.target.value)}
+                      placeholder="••••••••"
+                      autoComplete="new-password"
+                      required
+                      aria-invalid={confirmation.length > 0 && password !== confirmation}
+                    />
+                    {confirmation.length > 0 && password !== confirmation && (
+                      <p className="text-xs text-destructive">Las contraseñas no coinciden.</p>
+                    )}
+                    {confirmation.length > 0 && password === confirmation && (
+                      <p className="text-xs text-success">Las contraseñas coinciden.</p>
+                    )}
+                  </div>
+                </>
+              )}
 
               {error && (
                 <div
@@ -308,18 +322,24 @@ export default function AcceptInvitePage() {
               <Button
                 type="submit"
                 className="w-full h-10"
-                disabled={loading || (!!confirmation && password !== confirmation)}
+                disabled={loading || (sessionEmail !== null && !!confirmation && password !== confirmation)}
               >
                 {loading ? (
                   <Loader2 className="animate-spin" />
-                ) : (
+                ) : sessionEmail ? (
                   <>
                     Activar cuenta
+                    <ArrowRight />
+                  </>
+                ) : (
+                  <>
+                    Enviar enlace seguro
                     <ArrowRight />
                   </>
                 )}
               </Button>
             </form>
+            )}
           </>
         )}
       </div>

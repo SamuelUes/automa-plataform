@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { createAction } from "@/lib/actions";
@@ -9,20 +9,23 @@ import { useRealtimeTable } from "@/lib/supabase/realtime";
 import { type AssistantAttachment, type AssistantContextRef, type AssistantMessage } from "@/lib/assistant-demo-data";
 import { MarkdownMessage } from "@/components/format-message";
 import { CreationCard } from "@/components/assistant/creation-card";
-import { ContextPickerPanel, ContextRefCard, ContextRefChip } from "@/components/assistant/context-picker";
-import { contextTargetKey, type ContextTargetKind } from "@/lib/context-targets";
+import { ContextPickerPanel, ContextRefCard, ContextRefChip, CONTEXT_REF_ICONS } from "@/components/assistant/context-picker";
+import { ComposerMenu, type ComposerMenuSection } from "@/components/assistant/composer-menu";
+import { CONTEXT_TARGET_LABELS, contextTargetKey, type ContextTarget, type ContextTargetKind } from "@/lib/context-targets";
+import { ASSISTANT_COMMANDS, type AssistantCommand } from "@/lib/assistant-commands";
+import { MENTION_KIND_ORDER, SCOPE_ALIASES, mapSearchResults, normalizeText, parseComposerTrigger, splitMentionHighlights, targetMatchesQuery, type ComposerTrigger } from "@/lib/composer-mentions";
 import { SelectionForm } from "@/components/assistant/selection-form";
 import { ConfirmationCard, actionDescription, actionTypeLabel, type ConfirmationResolution } from "@/components/assistant/confirmation-card";
 import { EmailDraftCard } from "@/components/assistant/email-draft-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { AtSign, Bot, Check, CheckCircle2, ChevronDown, CircleAlert, CircleDashed, Clock3, Command, Expand, Loader2, MessageSquare, Minimize2, Moon, Paperclip, Plus, Send, ShieldCheck, Sparkles, Sun, UserRound, X, XCircle } from "lucide-react";
+import { AtSign, Bot, Briefcase, Check, CheckCircle2, ChevronDown, CircleAlert, CircleDashed, Clock3, Command, Expand, Loader2, MessageSquare, Minimize2, Moon, Paperclip, Plus, Send, ShieldCheck, Sparkles, Sun, Terminal, UserRound, X, XCircle } from "lucide-react";
 import { useCurrentUser } from "@/components/providers/current-user-context";
 import { useAssistantNav } from "@/components/providers/assistant-nav-context";
 import { useMobileNavigation } from "@/components/layout/app-shell";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { MobileBriefing } from "@/components/assistant/mobile-briefing";
+import { MobileBriefing, type BriefingPulse } from "@/components/assistant/mobile-briefing";
 import { motion, useReducedMotion } from "framer-motion";
 import { useTheme } from "next-themes";
 import { Camera, Mic, Square } from "lucide-react";
@@ -50,7 +53,7 @@ function useIsDesktop() {
 }
 
 function buildWelcomeMessages(firstName: string | null): AssistantMessage[] {
-  return [{ id: "welcome", role: "assistant", content: `¡Hola${firstName ? `, ${firstName}` : ""}! Soy Pulso, tu asistente ejecutivo 👋.\n\nPuedo ayudarte a consultar la operación y preparar acciones. Las acciones sensibles siempre requieren tu confirmación.`, createdAt: "ahora" }];
+  return [{ id: "welcome", role: "assistant", content: `¡Hola${firstName ? `, ${firstName}` : ""}! Soy Pulso, tu asistente ejecutivo 👋.`, createdAt: "ahora" }];
 }
 
 const quickCommands = [
@@ -72,7 +75,7 @@ function timelineDayLabel(timestamp: number) {
   return date.toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" });
 }
 
-const ATTACHABLE_REF_TYPES = new Set(["case", "follow_up", "approval", "conversation", "chat", "document", "document_analysis", "event", "calendar_event"]);
+const ATTACHABLE_REF_TYPES = new Set(["case", "follow_up", "approval", "conversation", "chat", "document", "document_analysis", "event", "calendar_event", "contact", "user", "department", "email"]);
 
 type ProgressState = { status: string; label: string } | null;
 type PlanState = { id: string; created_at: string; status: string; intent_kind: string; current_step: string | null; tasks: Array<{ plan_id?: string; task_id: string; workflow_code: string; action_type?: string; status: string; confirmation_status?: string; error_data?: { message?: string } }> };
@@ -298,16 +301,23 @@ export default function AssistantPage() {
   const [chatExpanded, setChatExpanded] = useState(false);
   const [contextPickerOpen, setContextPickerOpen] = useState(false);
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
+  const [composerMenu, setComposerMenu] = useState<ComposerTrigger | null>(null);
+  const [menuIndex, setMenuIndex] = useState(0);
+  const [searchHits, setSearchHits] = useState<ContextTarget[] | null>(null);
+  const [searchPending, setSearchPending] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
   const [listening, setListening] = useState(false);
   const speechRef = useRef<SpeechRecognitionInstance | null>(null);
   const reducedMotion = useReducedMotion();
   const isDesktop = useIsDesktop();
   const [briefingPending, setBriefingPending] = useState<number | null>(null);
+  const [briefingPulse, setBriefingPulse] = useState<BriefingPulse | null>(null);
   const pendingMessagesRef = useRef(new Map<string, AssistantMessage>());
   const inFlightRequestsRef = useRef(0);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const highlightRef = useRef<HTMLDivElement>(null);
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
@@ -340,6 +350,124 @@ export default function AssistantPage() {
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [contextPickerOpen]);
+
+  function refreshComposerMenu(value?: string, caret?: number) {
+    const el = textareaRef.current;
+    const text = value ?? el?.value ?? "";
+    const position = caret ?? el?.selectionStart ?? text.length;
+    const next = parseComposerTrigger(text, position);
+    if ((next?.mode === "mention" && composerMenu?.mode === "mention" && (next.scope !== composerMenu.scope || next.rawScope !== composerMenu.rawScope)) || next?.mode !== composerMenu?.mode || next?.query !== composerMenu?.query) setMenuIndex(0);
+    setComposerMenu(next);
+  }
+
+  useEffect(() => {
+    if (composerMenu?.mode !== "mention" || composerMenu.query.trim().length < 2) {
+      setSearchHits(null); setSearchFailed(false); setSearchPending(false);
+      return;
+    }
+    setSearchPending(true); setSearchFailed(false);
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const { data, error } = await createClient().functions.invoke("search", { body: { query: composerMenu.query } });
+        setSearchPending(false);
+        if (error) { setSearchFailed(true); setSearchHits(null); return; }
+        setSearchHits(data?.data ? mapSearchResults(data.data, conversationId) : []);
+      })();
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [composerMenu, conversationId]);
+
+  const preloadedTargets = useMemo<ContextTarget[]>(() => {
+    if (!contextGroups) return [];
+    return MENTION_KIND_ORDER.flatMap((kind) => contextGroups[kind] || []);
+  }, [contextGroups]);
+
+  const mentionSections = useMemo<ComposerMenuSection[]>(() => {
+    if (composerMenu?.mode !== "mention") return [];
+    const normalized = normalizeText(composerMenu.query);
+    const kinds = composerMenu.scope ? [composerMenu.scope] : MENTION_KIND_ORDER;
+    const pool = composerMenu.query.trim().length >= 2 && searchHits !== null ? searchHits : preloadedTargets;
+    return kinds.map((kind) => ({
+      key: kind,
+      label: `${CONTEXT_TARGET_LABELS[kind]}s`,
+      rows: pool.filter((target) => target.kind === kind && targetMatchesQuery(target, normalized)).slice(0, 5).map((target) => {
+        const already = contextTargets.some((item) => contextTargetKey(item) === contextTargetKey(target));
+        return {
+          key: contextTargetKey(target),
+          icon: CONTEXT_REF_ICONS[target.kind] || Briefcase,
+          iconClass: target.kind === "contact" ? "bg-sky-500/10 text-sky-600" : target.kind === "user" ? "bg-success/10 text-success" : target.kind === "department" ? "bg-violet-500/10 text-violet-600" : target.kind === "email" ? "bg-warning/10 text-warning" : undefined,
+          title: target.title,
+          subtitle: target.detail,
+          trailing: already
+            ? <Check className="h-3.5 w-3.5 shrink-0 text-success" />
+            : <kbd className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground">@{Object.keys(SCOPE_ALIASES).find((alias) => SCOPE_ALIASES[alias] === target.kind) || target.kind}:</kbd>,
+        };
+      }),
+    })).filter((section) => section.rows.length > 0);
+  }, [composerMenu, preloadedTargets, searchHits, contextTargets]);
+
+  const commandSections = useMemo<ComposerMenuSection[]>(() => {
+    if (composerMenu?.mode !== "command") return [];
+    const normalized = normalizeText(composerMenu.query);
+    const matches = (command: AssistantCommand) => !normalized || normalizeText(`${command.name} ${command.label} ${command.description}`).includes(normalized);
+    return (["consulta", "accion"] as const).map((group) => ({
+      key: group,
+      label: group === "consulta" ? "Consulta" : "Acciones · piden confirmación",
+      rows: ASSISTANT_COMMANDS.filter((command) => command.group === group && matches(command)).map((command) => ({
+        key: command.name,
+        icon: Terminal,
+        title: <span><code className="mr-1.5 rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary">/{command.name}</code>{command.label}</span>,
+        subtitle: command.description,
+        trailing: <span className={`shrink-0 rounded px-1.5 py-0.5 text-[8.5px] font-bold uppercase tracking-[.08em] ${group === "consulta" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>{group === "consulta" ? "consulta" : "acción"}</span>,
+      })),
+    })).filter((section) => section.rows.length > 0);
+  }, [composerMenu]);
+
+  const flatMenuItems = useMemo(() => composerMenu?.mode === "mention"
+    ? mentionSections.flatMap((section) => section.rows)
+    : commandSections.flatMap((section) => section.rows), [composerMenu, mentionSections, commandSections]);
+
+  const mentionHighlightSegments = useMemo(
+    () => splitMentionHighlights(input, contextTargets.map((target) => target.title)),
+    [input, contextTargets],
+  );
+
+  function selectMention(target: ContextTarget) {
+    const el = textareaRef.current;
+    if (!el || composerMenu?.mode !== "mention") return;
+    const caret = el.selectionStart;
+    const mention = `@${target.title} `;
+    const next = input.slice(0, composerMenu.start) + mention + input.slice(caret);
+    const caretPos = composerMenu.start + mention.length;
+    addContextTarget(target);
+    setComposerMenu(null);
+    setInput(next);
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(caretPos, caretPos); });
+  }
+
+  function selectCommand(command: AssistantCommand) {
+    const el = textareaRef.current;
+    if (!el || composerMenu?.mode !== "command") return;
+    const caret = el.selectionStart;
+    const next = command.insert + input.slice(caret);
+    setComposerMenu(null);
+    setInput(next);
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(command.insert.length, command.insert.length); });
+  }
+
+  function selectMenuItem(index: number) {
+    const row = flatMenuItems[Math.min(index, flatMenuItems.length - 1)];
+    if (!row || !composerMenu) return;
+    if (composerMenu.mode === "mention") {
+      const pool = composerMenu.query.trim().length >= 2 && searchHits !== null ? searchHits : preloadedTargets;
+      const target = pool.find((item) => contextTargetKey(item) === row.key);
+      if (target) selectMention(target);
+    } else {
+      const command = ASSISTANT_COMMANDS.find((item) => item.name === row.key);
+      if (command) selectCommand(command);
+    }
+  }
+
   function attachContextRef(ref: AssistantContextRef) {
     const kind = ref.type === "chat" ? "conversation" : ref.type === "document_analysis" ? "document" : ref.type === "calendar_event" ? "event" : ref.type;
     if (!ATTACHABLE_REF_TYPES.has(kind)) {
@@ -686,6 +814,7 @@ export default function AssistantPage() {
     const attachedTargets = contextTargets;
     clearContextTargets();
     setContextPickerOpen(false);
+    setComposerMenu(null);
     setNotice(null);
     const contextRefsPayload = attachedTargets.map((target) => ({ type: target.kind, id: target.id, label: target.title.slice(0, 240) }));
     const attachedCaseId = attachedTargets.filter((target) => target.kind !== "conversation").map((target) => target.caseId).find(Boolean) || null;
@@ -840,6 +969,7 @@ export default function AssistantPage() {
   }
 
   const handleBriefingPending = useCallback((count: number) => setBriefingPending(count), []);
+  const handleBriefingPulse = useCallback((pulse: BriefingPulse | null) => setBriefingPulse(pulse), []);
   const timelineItems: ChatTimelineItem[] = [
     ...messages.map((message): ChatTimelineItem => ({ type: "message", timestamp: Date.parse(message.createdAtIso || "") || 0, message })),
     ...plans.filter((plan) => plan.tasks.length > 0).map((plan): ChatTimelineItem => ({ type: "plan", timestamp: Date.parse(plan.created_at) || 0, plan })),
@@ -892,7 +1022,7 @@ export default function AssistantPage() {
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-background p-4 scrollbar-thin sm:p-6 lg:assistant-timeline lg:p-8">
           <div className="mx-auto w-full space-y-5 lg:max-w-[760px] lg:space-y-6">
-          {!conversationId && <MobileBriefing firstName={firstName} onChoose={(command) => { setInput(command); textareaRef.current?.focus(); }} onPending={handleBriefingPending} />}
+          {!conversationId && <MobileBriefing firstName={firstName} onChoose={(command) => { setInput(command); textareaRef.current?.focus(); }} onPending={handleBriefingPending} onPulse={handleBriefingPulse} />}
           {timelineItems.map((item, index) => {
           const dayLabel = timelineDayLabel(item.timestamp);
           const divider = (index === 0 || timelineDayLabel(timelineItems[index - 1].timestamp) !== dayLabel) ? (
@@ -947,7 +1077,10 @@ export default function AssistantPage() {
                 <span>{message.createdAt}</span>
               </div>
               <div className={`rounded-xl px-4 py-3 text-sm leading-relaxed lg:px-[18px] lg:py-4 ${message.role === "user" ? "bg-primary text-primary-foreground lg:rounded-[15px_15px_4px_15px]" : "bg-muted/90 lg:rounded-[4px_15px_15px_15px] lg:border lg:border-border/70 lg:bg-card lg:shadow-sm"}`}>
-                {message.content ? <MarkdownMessage content={message.content} className={message.role === "user" ? "!text-primary-foreground [&_*]:!text-primary-foreground" : undefined} /> : null}
+                {message.content ? <MarkdownMessage content={message.id === "welcome" && briefingPulse ? `${message.content}\n\n${briefingPulse.narrative}` : message.content} className={message.role === "user" ? "!text-primary-foreground [&_*]:!text-primary-foreground" : undefined} /> : null}
+                {message.id === "welcome" && briefingPulse?.chips.length ? <div className="mt-3 flex flex-wrap gap-1.5">
+                  {briefingPulse.chips.map((chip) => <button key={chip.label} type="button" onClick={() => { setInput(chip.command); textareaRef.current?.focus(); }} className="rounded-full border bg-background/60 px-3 py-1.5 text-[11px] font-medium transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-primary">{chip.label}</button>)}
+                </div> : null}
                 {message.form ? (message.form.decision === "confirm"
                   ? <ConfirmationCard form={message.form} resolution={confirmationResolution(message.form, message.id)} onConfirm={() => submitAssistantForm(message.form!, message.id, {}, "confirm")} onReject={() => submitAssistantForm(message.form!, message.id, {}, "reject")} />
                   : <SelectionForm form={message.form} submitted={formResolutions.has(message.id)} onSubmit={(values) => submitAssistantForm(message.form!, message.id, values)} />) : null}
@@ -1131,6 +1264,16 @@ export default function AssistantPage() {
           <ContextPickerPanel compact groups={contextGroups} loading={contextLoading} selectedKeys={new Set(contextTargets.map((target) => contextTargetKey(target)))} onSelect={(target) => { addContextTarget(target); setContextPickerOpen(false); textareaRef.current?.focus(); }} />
         </div>
       </>}
+      {composerMenu && <ComposerMenu
+        heading={composerMenu.mode === "mention"
+          ? <>Mencionar{composerMenu.rawScope ? <> · <b className="text-foreground">@{composerMenu.rawScope}:</b></> : null}{composerMenu.query ? <> — <b className="text-foreground">“{composerMenu.query}”</b></> : null}<span className="ml-auto shrink-0 rounded-md border border-primary/30 bg-primary/[0.06] px-1.5 py-0.5 text-[9px] font-bold text-primary">{composerMenu.scope ? CONTEXT_TARGET_LABELS[composerMenu.scope] : "todos los tipos"}</span></>
+          : <>Comandos{composerMenu.query ? <> — <b className="text-foreground">“/{composerMenu.query}”</b></> : null}<span className="ml-auto shrink-0 rounded-md border border-primary/30 bg-primary/[0.06] px-1.5 py-0.5 text-[9px] font-bold text-primary">/ al inicio</span></>}
+        sections={composerMenu.mode === "mention" ? mentionSections : commandSections}
+        activeIndex={Math.min(menuIndex, Math.max(flatMenuItems.length - 1, 0))}
+        loading={composerMenu.mode === "mention" && searchPending}
+        error={composerMenu.mode === "mention" && searchFailed}
+        onSelect={selectMenuItem}
+      />}
       {attachments.length > 0 && <div className="mb-3 rounded-xl border border-primary/25 bg-primary/[0.06] p-3 shadow-sm" aria-label="Archivos adjuntos">
         <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-foreground">
           <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground"><Paperclip className="h-3.5 w-3.5" /></span>
@@ -1149,19 +1292,49 @@ export default function AssistantPage() {
       </div>}
       <form onSubmit={sendMessage} className="flex items-end gap-[7px]">
         <button type="button" aria-label="Agregar al mensaje" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden" onClick={() => setAttachmentMenuOpen(true)}><Plus className="h-5 w-5" /></button>
-        <div className="flex min-w-0 flex-1 items-end gap-[3px] rounded-[15px] border bg-muted/40 transition-colors focus-within:border-primary focus-within:ring-[3px] focus-within:ring-primary/15 lg:bg-card lg:p-2 lg:shadow-[0_6px_24px_rgba(51,37,27,0.05)]">
-          <button type="button" aria-label="Adjuntar contexto" aria-expanded={contextPickerOpen} title="Adjuntar un caso, seguimiento, aprobación o chat como contexto" className={`hidden h-11 w-10 shrink-0 items-center justify-center rounded-l-[15px] transition-colors hover:bg-muted lg:flex lg:h-9 lg:w-9 lg:rounded-[9px] ${contextPickerOpen || contextTargets.length ? "text-primary" : "text-muted-foreground"}`} onClick={() => { setContextPickerOpen((open) => !open); if (!contextGroups) void loadTargets(conversationId); }}>
+        <div className="flex min-w-0 flex-1 items-center gap-[3px] rounded-[15px] border bg-muted/40 transition-colors focus-within:border-primary focus-within:ring-[3px] focus-within:ring-primary/15 lg:bg-card lg:p-2 lg:shadow-[0_6px_24px_rgba(51,37,27,0.05)]">
+          <button type="button" aria-label="Mencionar o adjuntar contexto" aria-expanded={contextPickerOpen || Boolean(composerMenu)} title="Escribe @ para mencionar o / para comandos" className={`hidden h-11 w-10 shrink-0 items-center justify-center rounded-l-[15px] transition-colors hover:bg-muted lg:flex lg:h-9 lg:w-9 lg:rounded-[9px] ${contextPickerOpen || contextTargets.length || composerMenu ? "text-primary" : "text-muted-foreground"}`} onClick={() => {
+            setContextPickerOpen(false);
+            const el = textareaRef.current;
+            const pos = el?.selectionStart ?? input.length;
+            const prefix = pos > 0 && !/\s$/.test(input.slice(0, pos)) ? " @" : "@";
+            const next = input.slice(0, pos) + prefix + input.slice(pos);
+            const caretPos = pos + prefix.length;
+            setInput(next);
+            requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(caretPos, caretPos); });
+            refreshComposerMenu(next, caretPos);
+          }}>
             <AtSign className="h-4 w-4" />
           </button>
           <label className="hidden h-11 w-10 shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-muted lg:flex lg:h-9 lg:w-9 lg:rounded-[9px]" aria-label="Adjuntar archivos">
             <Paperclip className="h-4 w-4" />
             <input type="file" multiple className="sr-only" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.json,.xml,.png,.jpg,.jpeg,.webp" onChange={handleAttachments} />
           </label>
+          <div className="relative min-w-0 flex-1">
+          <div
+            ref={highlightRef}
+            aria-hidden
+            className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-3 py-3 text-[15px] leading-[1.4] lg:px-2 lg:py-[9px] lg:text-[13px]"
+          >
+            {mentionHighlightSegments.map((segment, index) => segment.highlight
+              ? <span key={index} className="rounded-[4px] bg-gray-500/20" style={{ WebkitTextStroke: "0.45px currentColor", boxShadow: "4px 0 0 0 rgb(107 114 128 / 0.2), -4px 0 0 0 rgb(107 114 128 / 0.2)" }}>{segment.text}</span>
+              : <Fragment key={index}>{segment.text}</Fragment>)}
+            {"​"}
+          </div>
           <textarea
             ref={textareaRef}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => { setInput(e.target.value); refreshComposerMenu(e.target.value, e.target.selectionStart); }}
+            onSelect={() => refreshComposerMenu()}
+            onBlur={() => setComposerMenu(null)}
+            onScroll={(e) => { if (highlightRef.current) highlightRef.current.scrollTop = e.currentTarget.scrollTop; }}
             onKeyDown={(e) => {
+              if (composerMenu) {
+                if (e.key === "ArrowDown") { e.preventDefault(); setMenuIndex((i) => Math.min(i + 1, flatMenuItems.length - 1)); return; }
+                if (e.key === "ArrowUp") { e.preventDefault(); setMenuIndex((i) => Math.max(i - 1, 0)); return; }
+                if ((e.key === "Enter" || e.key === "Tab") && flatMenuItems.length) { e.preventDefault(); selectMenuItem(menuIndex); return; }
+                if (e.key === "Escape") { e.preventDefault(); setComposerMenu(null); return; }
+              }
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 e.currentTarget.form?.requestSubmit();
@@ -1169,9 +1342,11 @@ export default function AssistantPage() {
             }}
             rows={1}
             aria-label="Escribe una instrucción"
-            placeholder={speechSupported ? "Escribe o dicta una instrucción…" : "Escribe una instrucción..."}
-            className="min-h-11 max-h-28 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-3 text-[15px] leading-[1.4] outline-none lg:min-h-9 lg:px-2 lg:py-[9px] lg:text-[13px]"
+            aria-activedescendant={composerMenu && flatMenuItems.length ? `composer-opt-${Math.min(menuIndex, flatMenuItems.length - 1)}` : undefined}
+            placeholder={speechSupported ? "Escribe o @ menciona · / comandos" : "Escribe una instrucción… @ menciona · / comandos"}
+            className="relative z-10 min-h-11 max-h-28 w-full min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-3 text-[15px] leading-[1.4] text-transparent caret-foreground outline-none placeholder:text-muted-foreground lg:min-h-9 lg:px-2 lg:py-[9px] lg:text-[13px]"
           />
+          </div>
           {speechSupported && !input.trim() && !attachments.length && !contextTargets.length ? (
             <Button type="button" size="icon" className={`m-1 hidden h-9 w-9 shrink-0 rounded-[11px] lg:m-0 lg:inline-flex lg:rounded-[9px] ${listening ? "bg-destructive text-destructive-foreground animate-pulse hover:bg-destructive" : ""}`} aria-label={listening ? "Detener dictado" : "Dictar mensaje"} aria-pressed={listening} onClick={toggleDictation}>
               {listening ? <Square /> : <Mic />}

@@ -31,6 +31,13 @@ function errorRedirect(code: string): Response {
   return frontendRedirect({ email_error: code.slice(0, 120) });
 }
 
+// SHA-256 hex of the one-time finalization token. Only the hash is stored;
+// the plaintext token travels once in the post-callback redirect to the app.
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
 
@@ -84,8 +91,10 @@ Deno.serve(async (req: Request) => {
       encryptSecret(tokens.access_token),
       encryptSecret(tokens.refresh_token),
     ]);
+    const finalizeToken = crypto.randomUUID() + crypto.randomUUID().replace(/-/g, "");
+    const finalizeTokenHash = await sha256Hex(finalizeToken);
 
-    const { error } = await admin.from("email_connections").upsert({
+    const { data: upserted, error } = await admin.from("email_connections").upsert({
       organization_id: state.org_id,
       owner_type: state.owner_type,
       user_id: state.owner_type === "personal" ? state.user_id : null,
@@ -97,21 +106,22 @@ Deno.serve(async (req: Request) => {
       refresh_token_encrypted: refreshEncrypted,
       token_expires_at: expiresAt,
       oauth_scope: tokens.scope,
-      status: "active",
+      // SECURITY: the connection stays in `pending` until the initiating user
+      // finalizes it from an authenticated app session with the one-time token
+      // (blocks OAuth account-linking CSRF). The department email is only
+      // applied at finalization time.
+      status: "pending",
+      oauth_initiated_by: state.user_id,
+      oauth_finalize_token_hash: finalizeTokenHash,
       last_error: null,
       sync_cursor: null,
       idempotency_key: `oauth:${state.org_id}:${state.owner_type}:${state.provider}:${accountEmail}`,
-    }, { onConflict: "organization_id,provider,provider_account_email" });
+    }, { onConflict: "organization_id,provider,provider_account_email" }).select("id").single();
     if (error) throw error;
+    const connectionId = (upserted as { id: string } | null)?.id || null;
+    if (!connectionId) throw new Error("OAUTH_CONNECTION_NOT_CREATED");
 
-    if (state.owner_type === "department" && state.department_id) {
-      await admin.from("departments")
-        .update({ email: accountEmail })
-        .eq("id", state.department_id)
-        .eq("organization_id", state.org_id);
-    }
-
-    return frontendRedirect({ email: "connected", provider: state.provider });
+    return frontendRedirect({ email: "pending", provider: state.provider, finalize_id: connectionId, finalize_token: finalizeToken });
   } catch (error) {
     const code = error instanceof Error ? error.message : "oauth_callback_failed";
     return errorRedirect(code.startsWith("OAUTH_") ? code.slice(0, 80) : "oauth_callback_failed");

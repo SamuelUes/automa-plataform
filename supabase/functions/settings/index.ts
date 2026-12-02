@@ -341,6 +341,94 @@ Deno.serve(async (req: Request) => {
       return Response.json({ user: data }, { headers: cors(req) });
     }
 
+    if (operation === "finalize_oauth_connection") {
+      // Completes the OAuth connection handshake started in the provider
+      // callback. Security properties:
+      // - the caller must be the same user who initiated the flow
+      //   (oauth_initiated_by), so a victim tricked into a flow initiated by
+      //   an attacker can never activate it in the attacker's organization;
+      // - the one-time finalize token is only present in the post-callback
+      //   redirect URL of the completing browser, which the attacker never sees;
+      // - on user mismatch the pending connection is deleted, destroying the
+      //   victim's tokens instead of leaving them dormant in the attacker's org.
+      const connectionType = body.connection_type === "calendar" ? "calendar" : body.connection_type === "email" ? "email" : null;
+      const connectionId = typeof body.connection_id === "string" ? body.connection_id : "";
+      const token = typeof body.token === "string" ? body.token : "";
+      if (!connectionType || !/^[0-9a-f-]{36}$/i.test(connectionId) || token.length < 32 || token.length > 200) {
+        return Response.json(
+          { error: "Parámetros de finalización inválidos." },
+          { status: 422, headers: cors(req) }
+        );
+      }
+
+      const table = connectionType === "calendar" ? "calendar_connections" : "email_connections";
+      const { data: connection, error: connectionError } = await adminClient
+        .from(table)
+        .select("id,organization_id,status,oauth_initiated_by,oauth_finalize_token_hash,owner_type,department_id,provider_account_email,updated_at")
+        .eq("id", connectionId)
+        .maybeSingle();
+      if (connectionError) throw connectionError;
+      if (!connection || connection.organization_id !== organizationId) {
+        return Response.json(
+          { error: "La conexión no existe o no pertenece a tu organización." },
+          { status: 404, headers: cors(req) }
+        );
+      }
+
+      if (connection.status === "active" && !connection.oauth_finalize_token_hash) {
+        return Response.json({ finalized: true, already_finalized: true }, { headers: cors(req) });
+      }
+      if (connection.status !== "pending" || !connection.oauth_finalize_token_hash) {
+        return Response.json(
+          { error: "La conexión no está pendiente de confirmación." },
+          { status: 409, headers: cors(req) }
+        );
+      }
+
+      // Finalization window: one hour after the callback wrote the row.
+      const updatedAt = Date.parse(connection.updated_at || "");
+      if (Number.isFinite(updatedAt) && Date.now() - updatedAt > 60 * 60 * 1000) {
+        return Response.json(
+          { error: "La confirmación expiró. Vuelve a conectar la cuenta." },
+          { status: 410, headers: cors(req) }
+        );
+      }
+
+      if (connection.oauth_initiated_by !== user.id) {
+        // User mismatch: burn the connection so the tokens can never be used.
+        await adminClient.from(table).delete().eq("id", connectionId);
+        return Response.json(
+          { error: "Esta conexión fue iniciada por otra cuenta y no puede activarse. Se descartó por seguridad." },
+          { status: 403, headers: cors(req) }
+        );
+      }
+
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+      const tokenHash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      if (tokenHash !== connection.oauth_finalize_token_hash) {
+        return Response.json(
+          { error: "El token de confirmación no es válido." },
+          { status: 403, headers: cors(req) }
+        );
+      }
+
+      const { error: activateError } = await adminClient
+        .from(table)
+        .update({ status: "active", oauth_finalize_token_hash: null, last_error: null })
+        .eq("id", connectionId)
+        .eq("status", "pending");
+      if (activateError) throw activateError;
+
+      if (connectionType === "email" && connection.owner_type === "department" && connection.department_id && connection.provider_account_email) {
+        await adminClient.from("departments")
+          .update({ email: connection.provider_account_email })
+          .eq("id", connection.department_id)
+          .eq("organization_id", organizationId);
+      }
+
+      return Response.json({ finalized: true }, { headers: cors(req) });
+    }
+
     if (operation === "invite_user" || operation === "create_user_without_invite") {
       const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
       const fullName = typeof body.full_name === "string" ? body.full_name.trim() : "";
@@ -379,12 +467,17 @@ Deno.serve(async (req: Request) => {
         ...(fullName ? { full_name: fullName } : {}),
       };
 
-      let data: { user: { id: string } } | null = null;
+      let data: { user: { id: string } | null } | null = null;
       let error: { message?: string } | null = null;
 
+      let manualInviteLink: string | null = null;
+
       if (operation === "create_user_without_invite") {
-        // Fallback for email delivery limits: create the Auth/public user so the
-        // administrator can share /accept-invite through another channel.
+        // Fallback for email delivery limits: create the Auth/public user and
+        // hand the administrator a signed one-time recovery link they can share
+        // through another channel. The link authenticates the invitee, who can
+        // then set their own password — there is no unauthenticated password
+        // reset path.
         const result = await adminClient.auth.admin.createUser({
           email,
           email_confirm: true,
@@ -392,6 +485,20 @@ Deno.serve(async (req: Request) => {
         });
         data = result.data;
         error = result.error;
+
+        if (!error && data?.user?.id) {
+          const configuredAppUrl = Deno.env.get("APP_URL")?.trim();
+          const appOrigin = configuredAppUrl || "https://manisa.impulsatec.digital";
+          const redirectTo = `${appOrigin.replace(/\/$/, "")}/auth/callback?next=/accept-invite`;
+          const linkResult = await adminClient.auth.admin.generateLink({
+            type: "recovery",
+            email,
+            options: { redirectTo },
+          });
+          if (!linkResult.error) {
+            manualInviteLink = linkResult.data?.properties?.action_link || null;
+          }
+        }
       } else {
         // Invitation links must always land on the production app, not on the
         // origin of the administrator's browser (which may be localhost).
@@ -437,6 +544,7 @@ Deno.serve(async (req: Request) => {
           user_id: data.user.id,
           full_name: fullName || null,
           auth_provider: authProvider,
+          manual_invite_link: manualInviteLink,
         },
         { status: 201, headers: cors(req) }
       );

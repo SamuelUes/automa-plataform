@@ -6,24 +6,9 @@ import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
+import { sanitizeEmailHtml as sanitizePreviewHtml } from "@/lib/sanitize-html";
 import { EMAIL_ATTACHMENT_TYPES, stageEmailAttachments, validateEmailFiles, type EmailAttachmentReference } from "@/lib/email-attachments";
 import { MANISA_EMAIL_TEMPLATE, renderManisaEmail } from "../../../supabase/functions/_shared/manisa-email-template";
-
-function sanitizePreviewHtml(html: string) {
-  if (typeof DOMParser === "undefined") return "";
-  const document = new DOMParser().parseFromString(html, "text/html");
-  document.querySelectorAll("script, style, iframe, object, embed, form, meta, link, base").forEach((element) => element.remove());
-  document.querySelectorAll("*").forEach((element) => {
-    Array.from(element.attributes).forEach((attribute) => {
-      const name = attribute.name.toLowerCase();
-      const value = attribute.value.trim();
-      if (name.startsWith("on") || ((name === "href" || name === "src") && /^(javascript|data):/i.test(value))) {
-        element.removeAttribute(attribute.name);
-      }
-    });
-  });
-  return document.body.innerHTML;
-}
 
 const schema = z.object({
   to: z.string().trim().email("Introduce un correo válido"),

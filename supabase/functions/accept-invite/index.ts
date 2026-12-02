@@ -14,13 +14,36 @@ import { cors } from "../_shared/cors.ts";
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
+// SECURITY: this endpoint used to set the password of ANY existing account
+// with nothing but the victim's email — an unauthenticated account-takeover
+// primitive. It now requires a valid user session whose email matches the
+// request, so it can only ever be used by the authenticated invitee themselves
+// (the same capability they already have via auth.updateUser client-side).
+// Users without a session must use the signed invite/recovery link flow.
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors(req) });
   }
 
   try {
-    const adminClient = createClient(supabaseUrl, serviceRoleKey);
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader?.startsWith("Bearer ")) {
+      return Response.json(
+        { error: "Se requiere una sesión activa. Usa el enlace de invitación o recupera tu contraseña." },
+        { status: 401, headers: cors(req) }
+      );
+    }
+
+    const userClient = createClient(supabaseUrl, Deno.env.get("SUPABASE_ANON_KEY")!, {
+      global: { headers: { Authorization: authHeader } },
+    });
+    const { data: { user }, error: authError } = await userClient.auth.getUser();
+    if (authError || !user?.email) {
+      return Response.json(
+        { error: "Se requiere una sesión activa. Usa el enlace de invitación o recupera tu contraseña." },
+        { status: 401, headers: cors(req) }
+      );
+    }
 
     const body = await req.json().catch(() => ({}));
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
@@ -30,6 +53,15 @@ Deno.serve(async (req: Request) => {
       return Response.json(
         { error: "El correo no es válido." },
         { status: 422, headers: cors(req) }
+      );
+    }
+
+    // The session email must match the target account exactly; otherwise an
+    // authenticated low-privilege user could reset someone else's password.
+    if (user.email.trim().toLowerCase() !== email || !user.id) {
+      return Response.json(
+        { error: "Solo puedes establecer la contraseña de tu propia cuenta." },
+        { status: 403, headers: cors(req) }
       );
     }
 
@@ -47,25 +79,9 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Verify the email belongs to an invited user in public.users.
-    const { data: profile, error: profileError } = await adminClient
-      .from("users")
-      .select("id,organization_id,email,full_name")
-      .eq("email", email)
-      .maybeSingle();
-
-    if (profileError) throw profileError;
-
-    if (!profile) {
-      return Response.json(
-        { error: "Este correo no tiene una invitación pendiente. Contacta a tu administrador." },
-        { status: 404, headers: cors(req) }
-      );
-    }
-
-    // Set the password on the auth user.
+    const adminClient = createClient(supabaseUrl, serviceRoleKey);
     const { error: updateError } = await adminClient.auth.admin.updateUserById(
-      profile.id,
+      user.id,
       { password }
     );
 
@@ -81,7 +97,7 @@ Deno.serve(async (req: Request) => {
     }
 
     return Response.json(
-      { accepted: true, email: profile.email, full_name: profile.full_name },
+      { accepted: true, email: user.email },
       { headers: cors(req) }
     );
   } catch (error) {

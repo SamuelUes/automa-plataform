@@ -7,6 +7,7 @@ import * as XLSX from "https://esm.sh/xlsx@0.18.5";
 // @ts-expect-error Deno resolves URL imports at Edge Function runtime.
 import JSZip from "https://esm.sh/jszip@3.10.1";
 import { cors } from "../_shared/cors.ts";
+import { timingSafeEqual } from "../_shared/secrets.ts";
 
 const bucket = "document-analysis-inputs";
 const maxText = 120_000;
@@ -71,7 +72,7 @@ async function extract(file: Blob, name: string, mime: string) {
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
   const secret = Deno.env.get("N8N_INGRESS_SECRET");
-  if (!secret || req.headers.get("x-prologistica-secret") !== secret) 
+  if (!secret || !timingSafeEqual(req.headers.get("x-prologistica-secret"), secret)) 
     return Response.json({ error: "No autorizado" }, 
     { status: 401, headers: cors(req) });
   try {

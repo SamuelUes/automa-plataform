@@ -95,3 +95,7 @@ MANISA.MD
 gerente-manisa.md
 GUIA_USUARIO.md
 AGENTS.md
+
+
+.env.demo.example
+scripts/

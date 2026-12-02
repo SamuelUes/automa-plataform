@@ -4,6 +4,7 @@ declare const Deno: {
 };
 
 import { cors } from "../_shared/cors.ts";
+import { timingSafeEqual } from "../_shared/secrets.ts";
 import { getAuthedClient } from "../_shared/auth.ts";
 import { adminClient } from "../_shared/integration.ts";
 import { commandOrchestratorInputSchema } from "../_shared/validation.ts";
@@ -15,7 +16,7 @@ function json(req: Request, body: unknown, status = 200) {
 
 function isIngressRequest(req: Request) {
   const secret = Deno.env.get("N8N_INGRESS_SECRET");
-  return Boolean(secret && req.headers.get("x-prologistica-secret") === secret);
+  return Boolean(secret && timingSafeEqual(req.headers.get("x-prologistica-secret"), secret));
 }
 
 function emailAddress(value: unknown): string[] {

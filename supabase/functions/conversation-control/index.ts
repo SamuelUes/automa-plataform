@@ -4,6 +4,7 @@ declare const Deno: {
 };
 
 import { cors } from "../_shared/cors.ts";
+import { timingSafeEqual } from "../_shared/secrets.ts";
 import { getAuthedClient } from "../_shared/auth.ts";
 import { adminClient, isUuid } from "../_shared/integration.ts";
 
@@ -15,7 +16,7 @@ Deno.serve(async (req: Request) => {
   try {
     const body = await req.json();
     const n8nSecret = Deno.env.get("N8N_INGRESS_SECRET");
-    const isN8nRequest = Boolean(n8nSecret && req.headers.get("x-prologistica-secret") === n8nSecret);
+    const isN8nRequest = Boolean(n8nSecret && timingSafeEqual(req.headers.get("x-prologistica-secret"), n8nSecret));
     const { client, user } = isN8nRequest ? { client: adminClient(), user: null } : await getAuthedClient(req);
     const conversationId = body.conversation_id;
     const operation = body.operation as Operation;

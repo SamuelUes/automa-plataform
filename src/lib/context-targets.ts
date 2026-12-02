@@ -3,7 +3,7 @@ import { statusLabels } from "@/components/cases/status-badge";
 import { ACTION_LABELS, humanize } from "@/lib/action-labels";
 import type { CaseStatus } from "@/types/database";
 
-export type ContextTargetKind = "case" | "follow_up" | "approval" | "conversation" | "document" | "event";
+export type ContextTargetKind = "case" | "follow_up" | "approval" | "conversation" | "document" | "event" | "contact" | "user" | "department" | "email";
 
 export type ContextTarget = {
   kind: ContextTargetKind;
@@ -23,6 +23,10 @@ export const CONTEXT_TARGET_LABELS: Record<ContextTargetKind, string> = {
   conversation: "Chat",
   document: "Documento",
   event: "Evento",
+  contact: "Contacto",
+  user: "Usuario",
+  department: "Departamento",
+  email: "Correo",
 };
 
 function first<T>(value: T | T[] | null | undefined): T | null {
@@ -49,9 +53,18 @@ export function contextTargetKey(target: Pick<ContextTarget, "kind" | "id">) {
   return `${target.kind}:${target.id}`;
 }
 
+function emailSender(sender: unknown): string | null {
+  if (typeof sender === "string") return sender;
+  if (sender && typeof sender === "object") {
+    const value = sender as { name?: string; email?: string };
+    return value.name || value.email || null;
+  }
+  return null;
+}
+
 export async function loadContextTargets(currentConversationId: string | null): Promise<ContextTargetGroups> {
   const client = createClient() as any;
-  const [casesResult, followUpsResult, approvalsResult, conversationsResult, eventsResult] = await Promise.all([
+  const [casesResult, followUpsResult, approvalsResult, conversationsResult, eventsResult, contactsResult, usersResult, departmentsResult, emailsResult, documentsResult] = await Promise.all([
     client.from("cases")
       .select("id,case_number,title,status,priority,updated_at,contacts(name,company)")
       .order("updated_at", { ascending: false })
@@ -77,6 +90,28 @@ export async function loadContextTargets(currentConversationId: string | null): 
       .neq("status", "cancelled")
       .gte("end_at", new Date().toISOString())
       .order("start_at", { ascending: true })
+      .limit(8),
+    client.from("contacts")
+      .select("id,name,email,phone,company")
+      .order("updated_at", { ascending: false })
+      .limit(8),
+    client.from("users")
+      .select("id,full_name,email,role,departments(name)")
+      .eq("is_active", true)
+      .order("full_name", { ascending: true })
+      .limit(12),
+    client.from("departments")
+      .select("id,name,description")
+      .eq("is_active", true)
+      .order("name", { ascending: true })
+      .limit(8),
+    client.from("emails")
+      .select("id,subject,sender,received_at,case_id")
+      .order("received_at", { ascending: false })
+      .limit(8),
+    client.from("document_analyses")
+      .select("id,original_name,processing_status,case_id")
+      .order("created_at", { ascending: false })
       .limit(8),
   ]);
 
@@ -146,5 +181,53 @@ export async function loadContextTargets(currentConversationId: string | null): 
     };
   });
 
-  return { case: cases, follow_up: followUps, approval: approvals, conversation: conversations, document: [], event: events };
+  const contacts: ContextTarget[] = (contactsResult.data || []).map((row: any) => ({
+    kind: "contact",
+    id: row.id,
+    title: row.name || row.company || row.email || "Contacto sin nombre",
+    detail: [row.company && row.name ? row.company : null, row.email, row.phone].filter(Boolean).join(" · ") || undefined,
+    caseId: null,
+    href: "/contacts",
+  }));
+
+  const users: ContextTarget[] = (usersResult.data || []).map((row: any) => {
+    const dept = first(row.departments);
+    return {
+      kind: "user",
+      id: row.id,
+      title: row.full_name || row.email || "Usuario sin nombre",
+      detail: [row.role, dept?.name, row.email].filter(Boolean).join(" · ") || undefined,
+      caseId: null,
+      href: "/settings",
+    };
+  });
+
+  const departments: ContextTarget[] = (departmentsResult.data || []).map((row: any) => ({
+    kind: "department",
+    id: row.id,
+    title: row.name || "Departamento",
+    detail: row.description || undefined,
+    caseId: null,
+    href: "/settings",
+  }));
+
+  const emails: ContextTarget[] = (emailsResult.data || []).map((row: any) => ({
+    kind: "email",
+    id: row.id,
+    title: row.subject || "Sin asunto",
+    detail: [emailSender(row.sender), shortDate(row.received_at)].filter(Boolean).join(" · ") || undefined,
+    caseId: row.case_id || null,
+    href: row.case_id ? `/cases/${row.case_id}` : "/emails",
+  }));
+
+  const documents: ContextTarget[] = (documentsResult.data || []).map((row: any) => ({
+    kind: "document",
+    id: row.id,
+    title: row.original_name || "Documento",
+    detail: row.processing_status ? `estado ${row.processing_status}` : undefined,
+    caseId: row.case_id || null,
+    href: row.case_id ? `/cases/${row.case_id}` : "/documents",
+  }));
+
+  return { case: cases, follow_up: followUps, approval: approvals, conversation: conversations, document: documents, event: events, contact: contacts, user: users, department: departments, email: emails };
 }

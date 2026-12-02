@@ -5,6 +5,7 @@ declare const Deno: {
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { cors } from "../_shared/cors.ts";
+import { timingSafeEqual } from "../_shared/secrets.ts";
 import {
   contextBrokerRequestSchema,
   normalizeLimit,
@@ -364,7 +365,7 @@ export function brokerErrorStatus(code: string) {
 export async function handleContextBroker(req: Request, adapter?: QueryAdapter): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
   const expectedSecret = Deno.env.get("N8N_INGRESS_SECRET");
-  if (!expectedSecret || req.headers.get("x-prologistica-secret") !== expectedSecret) return Response.json({ error: { code: "UNAUTHORIZED", source: "request", retryable: false } }, { status: 401, headers: cors(req) });
+  if (!expectedSecret || !timingSafeEqual(req.headers.get("x-prologistica-secret"), expectedSecret)) return Response.json({ error: { code: "UNAUTHORIZED", source: "request", retryable: false } }, { status: 401, headers: cors(req) });
   if (req.method !== "POST") return Response.json({ error: { code: "METHOD_NOT_ALLOWED", source: "request", retryable: false } }, { status: 405, headers: cors(req) });
   try {
     const parsed = contextBrokerRequestSchema.safeParse(await req.json());

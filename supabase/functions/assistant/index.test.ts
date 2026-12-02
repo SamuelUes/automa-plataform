@@ -161,3 +161,47 @@ Deno.test("resolveContextRefs resolves calendar events by id with scoped detail"
   if (!ref.detail?.includes("Oficina") || !ref.detail.includes("Personal")) throw new Error("event detail incomplete");
   if (ref.excerpt !== "Agenda del trimestre") throw new Error("description excerpt missing");
 });
+
+function mockClient(rows: Record<string, Record<string, unknown> | null>) {
+  const builder = (table: string, filters: Record<string, unknown> = {}): Record<string, unknown> => ({
+    select() { return builder(table, filters); },
+    eq(field: string, value: unknown) { return builder(table, { ...filters, [field]: value }); },
+    order() { return builder(table, filters); },
+    limit() { return Promise.resolve({ data: [] }); },
+    maybeSingle() {
+      const row = rows[table];
+      return Promise.resolve({ data: row && row.id === filters.id ? row : null });
+    },
+  });
+  return { from: (table: string) => builder(table) } as unknown as Parameters<typeof resolveContextRefs>[0];
+}
+
+Deno.test("resolveContextRefs resolves contacts, users, departments and emails", async () => {
+  const contactId = "00000000-0000-4000-8000-000000000010";
+  const memberId = "00000000-0000-4000-8000-000000000011";
+  const deptId = "00000000-0000-4000-8000-000000000012";
+  const emailId = "00000000-0000-4000-8000-000000000013";
+  const client = mockClient({
+    contacts: { id: contactId, name: "Manisa Logística", email: "ops@manisa.com", phone: "+52 81 2233", company: "Manisa" },
+    users: { id: memberId, full_name: "Samuel Uribe", email: "samuel@prologistica.com", role: "owner", department_id: deptId, departments: { name: "Dirección" } },
+    departments: { id: deptId, name: "Operaciones", description: "Embarques", users: [{ count: 6 }] },
+    emails: { id: emailId, subject: "Guía 88342", sender: { name: "Ops Manisa", email: "ops@manisa.com" }, received_at: "2026-11-28T10:00:00Z", case_id: caseId, body_text: "La guía sigue sin movimiento…" },
+  });
+
+  const resolved = await resolveContextRefs(client, [
+    { type: "contact", id: contactId },
+    { type: "user", id: memberId },
+    { type: "department", id: deptId },
+    { type: "email", id: emailId },
+  ], conversationId);
+
+  if (resolved.length !== 4) throw new Error(`expected 4 resolved refs, got ${resolved.length}`);
+  const [contact, member, dept, email] = resolved;
+  if (contact.type !== "contact" || !contact.label.includes("Manisa Logística")) throw new Error("contact label wrong");
+  if (!contact.detail?.includes("ops@manisa.com")) throw new Error("contact detail missing email");
+  if (member.type !== "user" || !member.detail?.includes("Dirección")) throw new Error("user detail missing department");
+  if (!member.detail?.includes("owner")) throw new Error("user detail missing role");
+  if (dept.type !== "department" || !dept.detail?.includes("6 miembros")) throw new Error("department member count missing");
+  if (email.type !== "email" || email.case_id !== caseId) throw new Error("email must propagate its case scope");
+  if (!email.excerpt?.includes("guía sigue")) throw new Error("email excerpt missing");
+});
