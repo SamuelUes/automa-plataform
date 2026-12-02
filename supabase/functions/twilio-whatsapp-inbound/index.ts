@@ -152,13 +152,53 @@ Deno.serve(async (req: Request) => {
     if (duplicate) return twiml();
 
     const { data: userData, error: userError } = await db.from("users")
-      .select("id,organization_id,full_name,settings")
+      .select("id,full_name,settings")
       .eq("whatsapp_phone", from)
       .eq("is_active", true)
       .maybeSingle();
     if (userError) throw userError;
-    const user = userData as { id: string; organization_id: string; full_name: string | null; settings: unknown } | null;
-    if (!user) return twiml("Este número no está asociado a un usuario autorizado.");
+    const userIdentity = userData as { id: string; full_name: string | null; settings: unknown } | null;
+    if (!userIdentity) return twiml("Este número no está asociado a un usuario autorizado.");
+
+    const { data: membershipRows, error: membershipError } = await admin
+      .from("organization_members")
+      .select("organization_id,organizations(id,name,slug)")
+      .eq("user_id", userIdentity.id)
+      .eq("is_active", true);
+    if (membershipError) throw membershipError;
+    const memberships = (membershipRows || []) as Array<{ organization_id: string; organizations?: { id: string; name: string; slug: string } | Array<{ id: string; name: string; slug: string }> | null }>;
+    if (!memberships.length) return twiml("Tu cuenta no tiene una organización activa.");
+    const organizationName = (row: (typeof memberships)[number]) => {
+      const org = Array.isArray(row.organizations) ? row.organizations[0] : row.organizations;
+      return org?.name || "Organización";
+    };
+    const { data: contextRow } = await admin.from("whatsapp_user_contexts")
+      .select("organization_id")
+      .eq("user_id", userIdentity.id)
+      .maybeSingle();
+    let organizationId = typeof contextRow?.organization_id === "string" && memberships.some((row) => row.organization_id === contextRow.organization_id)
+      ? contextRow.organization_id
+      : null;
+    const normalizedContent = (inbound.body || "").trim().toLowerCase();
+    if (/^(cambiar organizaci[oó]n|cambiar org)$/i.test(normalizedContent)) {
+      organizationId = null;
+      await admin.from("whatsapp_user_contexts").upsert({ user_id: userIdentity.id, phone: from, organization_id: null, selection_state: { awaiting_organization: true } });
+    }
+    if (!organizationId && memberships.length === 1) organizationId = memberships[0].organization_id;
+    if (!organizationId) {
+      const index = Number.parseInt(normalizedContent, 10);
+      const selected = Number.isInteger(index) && index >= 1 && index <= memberships.length
+        ? memberships[index - 1]
+        : memberships.find((row) => organizationName(row).toLowerCase() === normalizedContent || organizationName(row).toLowerCase().includes(normalizedContent));
+      if (selected) {
+        await admin.from("whatsapp_user_contexts").upsert({ user_id: userIdentity.id, phone: from, organization_id: selected.organization_id, selection_state: {} });
+        return twiml(`Perfecto. Continuaré con ${organizationName(selected)}. Reenvía tu mensaje para procesarlo en esa organización.`);
+      }
+      const options = memberships.map((row, idx) => `${idx + 1}. ${organizationName(row)}`).join("\n");
+      return twiml(`¿Para qué organización quieres continuar?\n${options}\n\nResponde con el número o el nombre.`);
+    }
+    await admin.from("whatsapp_user_contexts").upsert({ user_id: userIdentity.id, phone: from, organization_id: organizationId, selection_state: {} });
+    const user = { ...userIdentity, organization_id: organizationId } as { id: string; organization_id: string; full_name: string | null; settings: unknown };
     const requestKey = `whatsapp:${externalMessageId}`;
     const { data: existingRequestData, error: existingRequestError } = await db.from("assistant_requests")
       .select("request_id,parent_workflow_execution_id")
