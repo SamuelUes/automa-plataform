@@ -16,10 +16,9 @@ insert into auth.users (
   ('20000000-0000-4000-8000-000000000001', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'shared@example.test', crypt('password', gen_salt('bf')), now(), now(), now()),
   ('20000000-0000-4000-8000-000000000002', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'a-only@example.test', crypt('password', gen_salt('bf')), now(), now(), now());
 
-insert into public.users (id, email, full_name, organization_id, role, is_active)
-values
-  ('20000000-0000-4000-8000-000000000001', 'shared@example.test', 'Shared User', null, 'agent', true),
-  ('20000000-0000-4000-8000-000000000002', 'a-only@example.test', 'A Only', null, 'agent', true);
+-- handle_new_user creates the global public.users identity rows from auth.users.
+update public.users set full_name = 'Shared User' where id = '20000000-0000-4000-8000-000000000001';
+update public.users set full_name = 'A Only' where id = '20000000-0000-4000-8000-000000000002';
 
 insert into public.departments (id, organization_id, name)
 values
@@ -91,5 +90,54 @@ begin
   end if;
   raise notice 'PASS pending invitation';
 end $$;
+
+
+insert into public.cases (id, organization_id, title, department_id)
+values
+  ('40000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'Case org A', '30000000-0000-4000-8000-000000000001'),
+  ('40000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'Case org B', '30000000-0000-4000-8000-000000000002');
+
+-- Exercise RLS as the authenticated role with JWT claims for each test user.
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"20000000-0000-4000-8000-000000000001","role":"authenticated"}';
+
+do $$
+begin
+  if (select count(*) from public.cases where id in (
+    '40000000-0000-4000-8000-000000000001',
+    '40000000-0000-4000-8000-000000000002'
+  )) <> 2 then
+    raise exception 'FAIL shared user cannot read both member organizations';
+  end if;
+  raise notice 'PASS shared user reads both member organizations';
+end $$;
+
+set local "request.jwt.claims" = '{"sub":"20000000-0000-4000-8000-000000000002","role":"authenticated"}';
+
+do $$
+begin
+  if (select count(*) from public.cases where id in (
+    '40000000-0000-4000-8000-000000000001',
+    '40000000-0000-4000-8000-000000000002'
+  )) <> 1 then
+    raise exception 'FAIL single-org user does not see exactly one test case';
+  end if;
+  if exists (select 1 from public.cases where id = '40000000-0000-4000-8000-000000000002') then
+    raise exception 'FAIL single-org user can read another tenant case';
+  end if;
+  raise notice 'PASS single-org tenant isolation';
+end $$;
+
+do $$
+begin
+  begin
+    insert into public.cases (organization_id, title)
+    values ('10000000-0000-4000-8000-000000000002', 'Unauthorized cross-tenant write');
+    raise exception 'FAIL cross-tenant insert was accepted';
+  exception when insufficient_privilege then
+    raise notice 'PASS cross-tenant insert rejected';
+  end;
+end $$;
+
 
 rollback;
