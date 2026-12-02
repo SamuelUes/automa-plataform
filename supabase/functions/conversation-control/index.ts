@@ -5,7 +5,7 @@ declare const Deno: {
 
 import { cors } from "../_shared/cors.ts";
 import { timingSafeEqual } from "../_shared/secrets.ts";
-import { getAuthedClient } from "../_shared/auth.ts";
+import { getAuthedClient, getActiveMembership } from "../_shared/auth.ts";
 import { adminClient, isUuid } from "../_shared/integration.ts";
 
 type Operation = "pause_if_inactive" | "resume" | "close";
@@ -27,7 +27,14 @@ Deno.serve(async (req: Request) => {
       return Response.json({ error: "conversation_id y operation son obligatorios" }, { status: 422, headers: cors(req) });
     }
 
-    const organizationId = isN8nRequest ? body.organization_id : (await client.from("users").select("organization_id").eq("id", user.id).single()).data?.organization_id;
+    let organizationId = body.organization_id;
+    if (!isN8nRequest) {
+      try {
+        organizationId = (await getActiveMembership(client, user!.id, body.organization_id || req.headers.get("x-organization-id"))).organization_id;
+      } catch {
+        return Response.json({ error: "Membresía de organización no válida" }, { status: 403, headers: cors(req) });
+      }
+    }
     if (!isUuid(organizationId)) return Response.json({ error: "Organización no válida" }, { status: 403, headers: cors(req) });
 
     const admin = adminClient();

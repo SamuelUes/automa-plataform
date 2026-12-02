@@ -197,6 +197,9 @@ export function AppShell({
     setActivePopover((current) => open ? "notifications" : current === "notifications" ? null : current);
   }, []);
   useEffect(() => setMounted(true), []);
+  useEffect(() => {
+    document.cookie = `last_org_id=${currentUser.organizationId}; path=/; max-age=${60 * 60 * 24 * 180}; samesite=lax`;
+  }, [currentUser.organizationId]);
 
   return (
   <CurrentUserProvider value={currentUser}>

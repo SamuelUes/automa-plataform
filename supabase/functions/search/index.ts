@@ -7,7 +7,6 @@ declare const Deno: {
   ): void;
 };
 
-// @ts-expect-error Deno resolves URL imports at Edge Function runtime.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { cors } from "../_shared/cors.ts";
 
@@ -42,18 +41,26 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const { data: profile } = await client
-      .from("users")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-    const isAgent = profile?.role === "agent";
+    const { data: memberships } = await client
+      .from("organization_members")
+      .select("organization_id,role")
+      .eq("user_id", user.id)
+      .eq("is_active", true);
+    const requestedOrganizationId = typeof body.organization_id === "string" ? body.organization_id : req.headers.get("x-organization-id");
+    const membership = (memberships || []).find((item) => item.organization_id === requestedOrganizationId)
+      || ((memberships || []).length === 1 ? memberships![0] : null);
+    if (!membership) {
+      return Response.json({ error: "Membresía de organización no válida" }, { status: 403, headers: cors(req) });
+    }
+    const organizationId = membership.organization_id;
+    const isAgent = membership.role === "agent";
     let assignedCaseIds: string[] | null = null;
 
     if (isAgent) {
       const { data: assignedCases } = await client
         .from("cases")
         .select("id")
+        .eq("organization_id", organizationId)
         .eq("assigned_to", user.id);
       assignedCaseIds = (assignedCases || []).map((item: { id: string }) => item.id);
     }
@@ -62,16 +69,19 @@ Deno.serve(async (req: Request) => {
     const casesQuery = client
       .from("cases")
       .select("id,case_number,title,status,priority,updated_at,contacts(name,company)")
+      .eq("organization_id", organizationId)
       .or(`title.ilike.${pattern},source_id.ilike.${pattern}`)
       .limit(8);
     const emailsQuery = client
       .from("emails")
       .select("id,subject,sender,received_at,case_id")
+      .eq("organization_id", organizationId)
       .or(`subject.ilike.${pattern},body_text.ilike.${pattern}`)
       .limit(8);
     const actionsQuery = client
       .from("actions")
       .select("id,action_type,status,created_at,case_id")
+      .eq("organization_id", organizationId)
       .ilike("action_type", pattern)
       .limit(8);
 
@@ -92,16 +102,27 @@ Deno.serve(async (req: Request) => {
     const [cases, emails, contacts, actions, users, departments, calendarEvents, conversations, followUps, approvals, documentAnalyses] = await Promise.all([
       casesQuery,
       emailsQuery,
-      client.from("contacts").select("id,name,email,phone,company,updated_at").or(`name.ilike.${pattern},email.ilike.${pattern},company.ilike.${pattern}`).limit(8),
+      client.from("contacts").select("id,name,email,phone,company,updated_at").eq("organization_id", organizationId).or(`name.ilike.${pattern},email.ilike.${pattern},company.ilike.${pattern}`).limit(8),
       actionsQuery,
-      client.from("users").select("id,full_name,email,role,department_id,departments(name)").eq("is_active", true).or(`full_name.ilike.${pattern},email.ilike.${pattern}`).limit(8),
-      client.from("departments").select("id,name,description").eq("is_active", true).ilike("name", pattern).limit(8),
-      client.from("calendar_events").select("id,title,start_at,end_at,all_day,case_id,calendars(name,calendar_type)").neq("status", "cancelled").gte("end_at", new Date().toISOString()).ilike("title", pattern).order("start_at", { ascending: true }).limit(8),
-      client.from("conversations").select("id,title,conversation_type,case_id,updated_at").eq("is_show", true).in("conversation_type", ["case", "assistant"]).ilike("title", pattern).order("updated_at", { ascending: false }).limit(8),
-      client.from("follow_ups").select("id,case_id,reason,scheduled_for,status,cases(case_number,title)").eq("status", "pending").ilike("reason", pattern).order("scheduled_for", { ascending: true }).limit(8),
-      client.from("approvals").select("id,case_id,comment,decision,cases(case_number,title)").eq("status", "pending").ilike("comment", pattern).limit(8),
-      client.from("document_analyses").select("id,original_name,processing_status,case_id").ilike("original_name", pattern).limit(8),
+      client.from("organization_members").select("role,department_id,user:users(id,full_name,email,is_active),department:departments(name)").eq("organization_id", organizationId).eq("is_active", true).limit(100),
+      client.from("departments").select("id,name,description").eq("organization_id", organizationId).eq("is_active", true).ilike("name", pattern).limit(8),
+      client.from("calendar_events").select("id,title,start_at,end_at,all_day,case_id,calendars(name,calendar_type)").eq("organization_id", organizationId).neq("status", "cancelled").gte("end_at", new Date().toISOString()).ilike("title", pattern).order("start_at", { ascending: true }).limit(8),
+      client.from("conversations").select("id,title,conversation_type,case_id,updated_at").eq("organization_id", organizationId).eq("is_show", true).in("conversation_type", ["case", "assistant"]).ilike("title", pattern).order("updated_at", { ascending: false }).limit(8),
+      client.from("follow_ups").select("id,case_id,reason,scheduled_for,status,cases(case_number,title)").eq("organization_id", organizationId).eq("status", "pending").ilike("reason", pattern).order("scheduled_for", { ascending: true }).limit(8),
+      client.from("approvals").select("id,case_id,comment,decision,cases(case_number,title)").eq("organization_id", organizationId).eq("status", "pending").ilike("comment", pattern).limit(8),
+      client.from("document_analyses").select("id,original_name,processing_status,case_id").eq("organization_id", organizationId).ilike("original_name", pattern).limit(8),
     ]);
+
+    const filteredUsers = (users.data || []).filter((membershipRow: Record<string, unknown>) => {
+      const memberUser = Array.isArray(membershipRow.user) ? membershipRow.user[0] : membershipRow.user;
+      const row = memberUser && typeof memberUser === "object" ? memberUser as Record<string, unknown> : {};
+      return `${row.full_name || ""} ${row.email || ""}`.toLowerCase().includes(term.toLowerCase());
+    }).map((membershipRow: Record<string, unknown>) => {
+      const memberUser = Array.isArray(membershipRow.user) ? membershipRow.user[0] : membershipRow.user;
+      const row = memberUser && typeof memberUser === "object" ? memberUser as Record<string, unknown> : {};
+      const department = Array.isArray(membershipRow.department) ? membershipRow.department[0] : membershipRow.department;
+      return { ...row, role: membershipRow.role, department_id: membershipRow.department_id, departments: department };
+    }).slice(0, 8);
 
     return Response.json(
       {
@@ -110,7 +131,7 @@ Deno.serve(async (req: Request) => {
           emails: emails.data || [],
           contacts: contacts.data || [],
           actions: actions.data || [],
-          users: users.data || [],
+          users: filteredUsers,
           departments: departments.data || [],
           calendar_events: calendarEvents.data || [],
           conversations: conversations.data || [],

@@ -5,7 +5,7 @@ declare const Deno: {
 
 import { cors } from "../_shared/cors.ts";
 import { timingSafeEqual } from "../_shared/secrets.ts";
-import { getAuthedClient } from "../_shared/auth.ts";
+import { getAuthedClient, getActiveMembership } from "../_shared/auth.ts";
 import { adminClient } from "../_shared/integration.ts";
 import { commandOrchestratorInputSchema } from "../_shared/validation.ts";
 import { workflowTaskContractSchema } from "../_shared/workflow-contracts.ts";
@@ -37,8 +37,8 @@ async function getScope(req: Request, body: ReturnType<typeof commandOrchestrato
     return { admin, userId: body.user_id || null };
   }
   const { client, user } = await getAuthedClient(req);
-  const { data: profile } = await client.from("users").select("organization_id").eq("id", user.id).single();
-  if (!profile || profile.organization_id !== body.organization_id) throw new Error("ORGANIZATION_MISMATCH");
+  const membership = await getActiveMembership(client, user.id, body.organization_id);
+  if (membership.organization_id !== body.organization_id) throw new Error("ORGANIZATION_MISMATCH");
   return { admin: client, userId: user.id };
 }
 

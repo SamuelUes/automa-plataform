@@ -1,7 +1,7 @@
 declare const Deno: { serve(handler: (request: Request) => Response | Promise<Response>): void };
 
 import { cors } from "../_shared/cors.ts";
-import { getActingClient } from "../_shared/auth.ts";
+import { getActingClient, getActiveMembership } from "../_shared/auth.ts";
 import { adminClient, createCommand, createExecution, isUuid } from "../_shared/integration.ts";
 import { triggerWorkflow } from "../_shared/n8n/client.ts";
 import { actionInputSchema } from "../_shared/validation.ts";
@@ -273,11 +273,18 @@ Deno.serve(async (req: Request) => {
         { status: 422, headers: cors(req) });
     }
     const targetWorkflowCode = targetWorkflowByAction[actionType] || body.workflow_code || (actionType === "schedule_follow_up" ? "PE06" : "PE02");
-    const { data: profile } = await client.from("users").select("organization_id,role,department_id,is_active").eq("id", user.id).single();
-    if (!profile) return Response.json(
-      { error: "Usuario sin organización" },
-      { status: 403, headers: cors(req) },
-    );
+    let membership;
+    try {
+      membership = await getActiveMembership(client, user.id, body.organization_id || req.headers.get("x-organization-id"));
+    } catch {
+      return Response.json({ error: "Membresía de organización no válida" }, { status: 403, headers: cors(req) });
+    }
+    const profile = {
+      organization_id: membership.organization_id,
+      role: membership.role,
+      department_id: membership.department_id,
+      is_active: true,
+    };
     if (!actionAllowedForRole(actionType, profile.role)) {
       return Response.json({ error: "Tu rol no tiene permisos para esta acción." }, { status: 403, headers: cors(req) });
     }

@@ -7,7 +7,6 @@ declare const Deno: {
   ): void;
 };
 
-// @ts-expect-error Deno resolves URL imports at Edge Function runtime.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { cors } from "../_shared/cors.ts";
 
@@ -68,22 +67,45 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const { data: profile } = await userClient
+    const body = await req.json().catch(() => ({}));
+    const operation = body.operation || "get";
+
+    const { data: identity } = await userClient
       .from("users")
-      .select("id,organization_id,full_name,email,avatar_url,role,settings,is_active")
+      .select("id,full_name,email,avatar_url,settings")
       .eq("id", user.id)
       .single();
 
-    if (!profile) {
+    if (!identity) {
       return Response.json(
         { error: "Tu cuenta aún no ha sido configurada." },
         { status: 403, headers: cors(req) }
       );
     }
 
-    const organizationId = profile.organization_id;
-    const body = await req.json().catch(() => ({}));
-    const operation = body.operation || "get";
+    const { data: memberships } = await userClient
+      .from("organization_members")
+      .select("organization_id,role,department_id,is_active")
+      .eq("user_id", user.id)
+      .eq("is_active", true);
+    const requestedOrganizationId = typeof body.organization_id === "string" ? body.organization_id : req.headers.get("x-organization-id");
+    const membership = (memberships || []).find((item) => item.organization_id === requestedOrganizationId)
+      || ((memberships || []).length === 1 ? memberships![0] : null);
+    if (!membership) {
+      return Response.json(
+        { error: "Membresía de organización no válida." },
+        { status: 403, headers: cors(req) }
+      );
+    }
+
+    const organizationId = membership.organization_id;
+    const profile = {
+      ...identity,
+      organization_id: organizationId,
+      role: membership.role,
+      department_id: membership.department_id,
+      is_active: membership.is_active,
+    };
     const isOwner = profile.role === "owner";
 
     if (operation === "get") {
@@ -99,10 +121,10 @@ Deno.serve(async (req: Request) => {
           .eq("organization_id", organizationId)
           .order("name"),
         userClient
-          .from("users")
-          .select("id,full_name,email,avatar_url,role,is_active,whatsapp_phone,auth_provider,department_id,created_at,updated_at")
+          .from("organization_members")
+          .select("role,department_id,is_active,created_at,updated_at,user:users(id,full_name,email,avatar_url,whatsapp_phone,auth_provider,created_at,updated_at)")
           .eq("organization_id", organizationId)
-          .order("full_name"),
+          .order("created_at"),
         userClient
           .from("conversations")
           .select("id,case_id,title,status,updated_at")
@@ -128,8 +150,18 @@ Deno.serve(async (req: Request) => {
           .order("created_at", { ascending: true }),
       ]);
 
+      const orgUsers: Array<Record<string, unknown>> = (users.data || []).map((membershipRow: Record<string, unknown>) => {
+        const memberUser = Array.isArray(membershipRow.user) ? membershipRow.user[0] : membershipRow.user;
+        return {
+          ...(memberUser && typeof memberUser === "object" ? memberUser as Record<string, unknown> : {}),
+          role: membershipRow.role,
+          department_id: membershipRow.department_id,
+          is_active: membershipRow.is_active,
+        };
+      });
+
       // Fetch last_sign_in_at from auth.users via RPC to distinguish invited (never signed in) from active users.
-      const userIds = (users.data || []).map((u: { id: string }) => u.id);
+      const userIds = orgUsers.map((u) => String(u.id));
       const authMeta: Record<string, string | null> = {};
       if (userIds.length > 0) {
         const { data: signInData } = await adminClient.rpc("get_user_sign_in_times", {
@@ -140,7 +172,7 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      const usersWithSignIn = (users.data || []).map((u: Record<string, unknown>) => ({
+      const usersWithSignIn = orgUsers.map((u: Record<string, unknown>) => ({
         ...u,
         last_sign_in_at: authMeta[u.id as string] || null,
       }));

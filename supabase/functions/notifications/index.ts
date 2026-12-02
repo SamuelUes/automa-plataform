@@ -3,7 +3,6 @@ declare const Deno: {
   serve(handler: (request: Request) => Response | Promise<Response>): void;
 };
 
-// @ts-expect-error Deno resolves URL imports at Edge Function runtime.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { cors } from "../_shared/cors.ts";
 
@@ -63,8 +62,9 @@ Deno.serve(async (req: Request) => {
     }
 
     if (body.operation === "mark_all_read") {
-      const { data: profile } = await client.from("users").select("organization_id").eq("id", user.id).single();
-      if (!profile) return Response.json({ error: "Usuario sin organización" }, { status: 403, headers: cors(req) });
+      const { data: memberships } = await client.from("organization_members").select("organization_id").eq("user_id", user.id).eq("is_active", true);
+      const profile = (memberships || []).find((item) => item.organization_id === body.organization_id) || ((memberships || []).length === 1 ? memberships![0] : null);
+      if (!profile) return Response.json({ error: "Membresía de organización no válida" }, { status: 403, headers: cors(req) });
       const { error } = await client.from("notifications")
         .update({ read_at: new Date().toISOString() })
         .eq("organization_id", profile.organization_id)
@@ -78,8 +78,12 @@ Deno.serve(async (req: Request) => {
     const requestedLimit = Number(body.limit);
     const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(100, Math.trunc(requestedLimit))) : 30;
     const state = ["active", "unread", "read", "archived"].includes(String(body.state)) ? String(body.state) : "active";
+    const { data: memberships } = await client.from("organization_members").select("organization_id").eq("user_id", user.id).eq("is_active", true);
+    const membership = (memberships || []).find((item) => item.organization_id === body.organization_id) || ((memberships || []).length === 1 ? memberships![0] : null);
+    if (!membership) return Response.json({ error: "Membresía de organización no válida" }, { status: 403, headers: cors(req) });
     let query = client.from("notifications")
       .select(notificationColumns)
+      .eq("organization_id", membership.organization_id)
       .order("created_at", { ascending: false })
       .limit(limit + 1);
     if (state === "archived") query = query.not("archived_at", "is", null);

@@ -1,7 +1,7 @@
 declare const Deno: { serve(handler: (request: Request) => Response | Promise<Response>): void };
 
 import { cors } from "../_shared/cors.ts";
-import { getAuthedClient } from "../_shared/auth.ts";
+import { getAuthedClient, getActiveMembership } from "../_shared/auth.ts";
 import { adminClient, createExecution } from "../_shared/integration.ts";
 import { getWorkflowExecution, listWorkflows, triggerWorkflow } from "../_shared/n8n/client.ts";
 
@@ -80,9 +80,13 @@ Deno.serve(async (req: Request) => {
   try {
     const { client, user } = await getAuthedClient(req);
     const body = await req.json().catch(() => ({}));
-    const profile = await client.from("users").select("organization_id,role").eq("id", user.id).single();
-   
-    if (!profile.data) return Response.json({ error: "Usuario sin organización" }, { status: 403, headers: cors(req) });
+    let membership;
+    try {
+      membership = await getActiveMembership(client, user.id, body.organization_id || req.headers.get("x-organization-id"));
+    } catch {
+      return Response.json({ error: "Membresía de organización no válida" }, { status: 403, headers: cors(req) });
+    }
+    const profile = { data: membership };
    
     if (body.operation === "sync_status") {
       const { data: definitions, error } = await client

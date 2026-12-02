@@ -1,7 +1,7 @@
 declare const Deno: { serve(handler: (request: Request) => Response | Promise<Response>): void };
 
 import { cors } from "../_shared/cors.ts";
-import { getAuthedClient } from "../_shared/auth.ts";
+import { getAuthedClient, getActiveMembership } from "../_shared/auth.ts";
 import { adminClient, conversationContextUrl, createExecution, recordAssistantProgress, startConversationActivity, workflowDefinitionIdForCatalog } from "../_shared/integration.ts";
 import { assistantWebhookPath, triggerWorkflow } from "../_shared/n8n/client.ts";
 import { assistantInputSchema } from "../_shared/validation.ts";
@@ -338,9 +338,19 @@ Deno.serve(async (req: Request) => {
       { status: 422, headers: cors(req) });
 
     const { content, case_id: caseId, context_refs: contextRefsInput, analysis_ids: analysisIds, analysis_files: analysisFiles } = parsed.data;
-    const { data: profile } = await client.from("users").select("organization_id,settings").eq("id", user.id).single();
-    if (!profile) return Response.json({ error: "Usuario sin organización" }, 
-      { status: 403, headers: cors(req) });
+    let membership;
+    try {
+      membership = await getActiveMembership(client, user.id, body.organization_id || req.headers.get("x-organization-id"));
+    } catch {
+      return Response.json({ error: "Membresía de organización no válida" }, { status: 403, headers: cors(req) });
+    }
+    const { data: userSettingsRow } = await client.from("users").select("settings").eq("id", user.id).maybeSingle();
+    const profile = {
+      organization_id: membership.organization_id,
+      role: membership.role,
+      department_id: membership.department_id,
+      settings: userSettingsRow?.settings || {},
+    };
 
     if (analysisIds.length) {
       const { data: analyses, error: analysisError } = await client.from("document_analyses").select("id,processing_status").in("id", analysisIds) as { data: Array<{ id: string; processing_status: string }> | null; error: unknown };

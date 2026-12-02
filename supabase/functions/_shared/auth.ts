@@ -44,3 +44,39 @@ export async function getActingClient(req: Request) {
   const { client, user } = await getAuthedClient(req);
   return { client, user, internal: false };
 }
+
+export type OrganizationMembership = {
+  organization_id: string;
+  role: string;
+  department_id: string | null;
+  is_active: boolean;
+};
+
+/**
+ * Resolve the organization the request is operating on. An explicit
+ * organization id is never trusted by itself: it must match an active
+ * membership. When omitted, a single active membership is used as the
+ * backwards-compatible transition path; users with several memberships must
+ * send the organization explicitly.
+ */
+export async function getActiveMembership(
+  client: any,
+  userId: string,
+  requestedOrganizationId?: unknown,
+): Promise<OrganizationMembership> {
+  const { data, error } = await client
+    .from("organization_members")
+    .select("organization_id,role,department_id,is_active")
+    .eq("user_id", userId)
+    .eq("is_active", true);
+  if (error) throw error;
+  const memberships = (data || []) as OrganizationMembership[];
+  if (typeof requestedOrganizationId === "string" && /^[0-9a-f-]{36}$/i.test(requestedOrganizationId)) {
+    const membership = memberships.find((item) => item.organization_id === requestedOrganizationId);
+    if (!membership) throw new Error("ORGANIZATION_MEMBERSHIP_REQUIRED");
+    return membership;
+  }
+  if (memberships.length === 1) return memberships[0];
+  if (!memberships.length) throw new Error("ORGANIZATION_MEMBERSHIP_REQUIRED");
+  throw new Error("ORGANIZATION_REQUIRED");
+}

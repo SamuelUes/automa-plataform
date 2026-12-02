@@ -1,7 +1,7 @@
 declare const Deno: { serve(handler: (request: Request) => Response | Promise<Response>): void };
 
 import { cors } from "../_shared/cors.ts";
-import { getAuthedClient } from "../_shared/auth.ts";
+import { getAuthedClient, getActiveMembership } from "../_shared/auth.ts";
 import { adminClient, conversationContextUrl, createExecution, invokeN8n, isUuid, startConversationActivity, verifyOrganization } from "../_shared/integration.ts";
 import { parseAssistantFormSubmission } from "../_shared/assistant-contracts.ts";
 
@@ -35,8 +35,13 @@ Deno.serve(async (req: Request) => {
       ? decision === "confirm" ? "Confirmo la acción." : "Rechazo la acción."
       : submittedContent;
 
-    const { data: profile } = await client.from("users").select("organization_id").eq("id", user.id).single();
-    if (!profile) return Response.json({ error: "Usuario sin organización" }, { status: 403, headers: cors(req) });
+    let membership;
+    try {
+      membership = await getActiveMembership(client, user.id, body.organization_id || req.headers.get("x-organization-id"));
+    } catch {
+      return Response.json({ error: "Membresía de organización no válida" }, { status: 403, headers: cors(req) });
+    }
+    const profile = membership;
     const { data: visibleCase, error: caseError } = await client.from("cases").select("id").eq("id", body.case_id).maybeSingle();
     if (caseError) throw caseError;
     if (!visibleCase) return Response.json({ error: "Caso no encontrado" }, { status: 404, headers: cors(req) });

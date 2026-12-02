@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
+import { withOrganizationBody } from "@/lib/organization-client";
 
 export type ActionType =
   | "approve_email"
@@ -41,11 +42,11 @@ export async function createAction(
     ? payload.idempotency_key
     : `${actionType}:${target || "workspace"}`;
   const { data, error } = await createClient().functions.invoke("actions", {
-    body: {
+    body: withOrganizationBody({
       action_type: actionType,
       idempotency_key: idempotencyKey,
       ...payload,
-    },
+    }),
   });
   if (error) {
     if ("context" in error && error.context instanceof Response) {
