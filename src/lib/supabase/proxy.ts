@@ -2,11 +2,36 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/types/database";
 import { canAccessPath } from "@/lib/permissions";
+import { homePathForRole, isLegacyAppPath, orgPath } from "@/lib/org-path";
 
-const PUBLIC_PATHS = ["/", "/login", "/forgot-password", "/reset-password", "/accept-invite", "/auth/callback", "/privacy", "/terms"];
+const PUBLIC_PATHS = ["/", "/login", "/forgot-password", "/reset-password", "/accept-invite", "/auth/callback", "/privacy", "/terms", "/pending-organization"];
 
 function isPublicPath(pathname: string) {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/"));
+}
+
+type ProxyMembership = {
+  slug: string;
+  role: string;
+};
+
+async function activeMemberships(supabase: any, userId: string): Promise<ProxyMembership[]> {
+  const { data } = await supabase
+    .from("organization_members")
+    .select("role,organization:organizations(slug)")
+    .eq("user_id", userId)
+    .eq("is_active", true);
+
+  return (data || [])
+    .map((row: any) => ({
+      slug: row.organization?.slug,
+      role: row.role || "agent",
+    }))
+    .filter((row: any) => typeof row.slug === "string" && row.slug.length > 0);
+}
+
+function chooseDefaultMembership(memberships: ProxyMembership[], preferredSlug?: string) {
+  return memberships.find((membership) => membership.slug === preferredSlug) || memberships[0] || null;
 }
 
 export async function updateSession(request: NextRequest) {
@@ -39,7 +64,6 @@ export async function updateSession(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname;
 
-  // Redirect to login if not authenticated and trying to access protected route
   if (!user && !isPublicPath(pathname)) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
@@ -48,25 +72,57 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  // Authenticated users on public paths go to their home; role-restricted paths fall back to it too
+  const memberships = user ? await activeMemberships(supabase, user.id) : [];
+  const preferredSlug = request.cookies.get("last_org_slug")?.value;
+  const defaultMembership = chooseDefaultMembership(memberships, preferredSlug);
+
+  // Old flat application URLs remain compatible and preserve their section,
+  // detail id and query string.
+  if (user && isLegacyAppPath(pathname)) {
+    const url = request.nextUrl.clone();
+    if (!defaultMembership) {
+      url.pathname = "/pending-organization";
+      url.search = "";
+      return NextResponse.redirect(url);
+    }
+    url.pathname = orgPath(defaultMembership.slug, pathname);
+    return NextResponse.redirect(url);
+  }
+
   const isLegalPath = pathname === "/privacy" || pathname === "/terms";
   const isAuthFlowPath = pathname === "/auth/callback" || pathname === "/reset-password" || pathname === "/accept-invite";
-  const needsHomeRedirect = Boolean(user) && isPublicPath(pathname) && !isLegalPath && !isAuthFlowPath;
-  const needsRoleCheck = Boolean(user) && !isPublicPath(pathname);
+  const needsHomeRedirect = Boolean(user) && isPublicPath(pathname) && !isLegalPath && !isAuthFlowPath && pathname !== "/pending-organization";
 
-  if (needsHomeRedirect || needsRoleCheck) {
-    const { data: profile } = await supabase
-      .from("users")
-      .select("role")
-      .eq("id", user!.id)
-      .maybeSingle();
+  if (needsHomeRedirect) {
+    const url = request.nextUrl.clone();
+    if (!defaultMembership) {
+      url.pathname = "/pending-organization";
+      url.search = "";
+      return NextResponse.redirect(url);
+    }
+    url.pathname = orgPath(defaultMembership.slug, homePathForRole(defaultMembership.role));
+    url.searchParams.delete("redirect");
+    return NextResponse.redirect(url);
+  }
 
-    const role = (profile as { role?: string } | null)?.role || "viewer";
-    const home = canAccessPath(role, "/assistant") ? "/assistant" : canAccessPath(role, "/dashboard") ? "/dashboard" : "/notification-center";
+  const segments = pathname.split("/").filter(Boolean);
+  const firstSegment = segments[0];
+  const activeMembership = memberships.find((membership) => membership.slug === firstSegment) || null;
 
-    if (needsHomeRedirect || !canAccessPath(role, pathname)) {
+  if (user && activeMembership) {
+    supabaseResponse.cookies.set("last_org_slug", activeMembership.slug, {
+      path: "/",
+      sameSite: "lax",
+      maxAge: 60 * 60 * 24 * 180,
+    });
+  }
+
+  const needsRoleCheck = Boolean(user) && !isPublicPath(pathname) && activeMembership;
+  if (needsRoleCheck) {
+    const logicalPath = segments.length > 1 ? `/${segments[1]}` : "/dashboard";
+    if (!canAccessPath(activeMembership.role, logicalPath)) {
       const url = request.nextUrl.clone();
-      url.pathname = home;
+      url.pathname = orgPath(activeMembership.slug, homePathForRole(activeMembership.role));
       url.searchParams.delete("redirect");
       return NextResponse.redirect(url);
     }

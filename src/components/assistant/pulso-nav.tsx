@@ -5,6 +5,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { cn } from "@/lib/utils";
 import { useAssistantNav, type ConversationSummary } from "@/components/providers/assistant-nav-context";
+import { useCurrentUser } from "@/components/providers/current-user-context";
+import { orgPath } from "@/lib/org-path";
 import { CONTEXT_REF_ICONS } from "@/components/assistant/context-picker";
 import { type ContextTargetKind } from "@/lib/context-targets";
 import { canAccessPath } from "@/lib/permissions";
@@ -65,6 +67,9 @@ const quickAccess = [
 
 export function PulsoNav({ collapsed = false, mobile = false, onNavigate, role, badges, showLogo = true }: { collapsed?: boolean; mobile?: boolean; onNavigate?: () => void; role: string; badges?: { cases?: string; approvals?: string }; showLogo?: boolean }) {
   const nav = useAssistantNav();
+  const currentUser = useCurrentUser();
+  const orgSlug = currentUser?.organizationSlug;
+  const modulePath = (href: string) => orgSlug ? orgPath(orgSlug, href) : href;
   const [search, setSearch] = useState("");
   const [quickAccessOpen, setQuickAccessOpen] = useState<ContextTargetKind | null>(null);
   const [navigationOpen, setNavigationOpen] = useState(false);
@@ -109,7 +114,7 @@ export function PulsoNav({ collapsed = false, mobile = false, onNavigate, role, 
           {modules.map(({ href, label, icon: Icon }) => {
             const badge = href === "/cases" ? badges?.cases : href === "/operations" ? badges?.approvals : undefined;
             return (
-              <Link key={href} href={href} title={label} aria-label={label} onClick={onNavigate} className="relative flex h-10 w-10 items-center justify-center rounded-[10px] text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground">
+              <Link key={href} href={modulePath(href)} title={label} aria-label={label} onClick={onNavigate} className="relative flex h-10 w-10 items-center justify-center rounded-[10px] text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground">
                 <Icon className="h-4 w-4" />
                 {badge && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />}
               </Link>
@@ -172,7 +177,7 @@ export function PulsoNav({ collapsed = false, mobile = false, onNavigate, role, 
                       <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} />
                     </span>
                   </button>
-                  <Link href={href} aria-label={`Abrir ${label}`} onClick={onNavigate} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-sidebar-foreground/50 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground"><ArrowUpRight className="h-3 w-3" /></Link>
+                  <Link href={modulePath(href)} aria-label={`Abrir ${label}`} onClick={onNavigate} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-sidebar-foreground/50 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground"><ArrowUpRight className="h-3 w-3" /></Link>
                 </div>
                 {open && <div className="pb-1.5 pl-5">
                   {nav.contextLoading && !nav.contextGroups ? <p className="px-1.5 py-2 text-[10px] text-sidebar-foreground/50">Cargando…</p> :
@@ -190,7 +195,7 @@ export function PulsoNav({ collapsed = false, mobile = false, onNavigate, role, 
             );
           })}
           {canAccessPath(role, "/automations") && (
-            <Link href="/automations" onClick={onNavigate} className={cn("flex items-center gap-2 py-[11px] font-semibold text-sidebar-foreground/70 transition-colors hover:text-sidebar-foreground", mobile ? "min-h-12 text-[13px]" : "text-[11px]")}>
+            <Link href={modulePath("/automations")} onClick={onNavigate} className={cn("flex items-center gap-2 py-[11px] font-semibold text-sidebar-foreground/70 transition-colors hover:text-sidebar-foreground", mobile ? "min-h-12 text-[13px]" : "text-[11px]")}>
               <Sparkles className="h-3.5 w-3.5 shrink-0" />
               Automatizaciones
               <ArrowUpRight className="ml-auto h-3 w-3 shrink-0" />
@@ -203,7 +208,7 @@ export function PulsoNav({ collapsed = false, mobile = false, onNavigate, role, 
           {modules.map(({ href, label, icon: Icon }) => {
             const badge = href === "/cases" ? badges?.cases : href === "/operations" ? badges?.approvals : undefined;
             return (
-              <Link key={href} href={href} title={label} aria-label={label} onClick={onNavigate} className={cn("flex items-center gap-2 rounded-[9px] border border-sidebar-border/70 bg-sidebar-foreground/[0.03] text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground", mobile ? "min-h-11 px-3" : "h-9 px-2.5")}>
+              <Link key={href} href={modulePath(href)} title={label} aria-label={label} onClick={onNavigate} className={cn("flex items-center gap-2 rounded-[9px] border border-sidebar-border/70 bg-sidebar-foreground/[0.03] text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground", mobile ? "min-h-11 px-3" : "h-9 px-2.5")}>
                 <Icon className={cn("shrink-0", mobile ? "h-4 w-4" : "h-3.5 w-3.5")} />
                 <span className={cn("min-w-0 flex-1 truncate font-medium", mobile ? "text-[12px]" : "text-[10px]")}>{label}</span>
                 {badge && <span className={cn("flex shrink-0 items-center justify-center rounded-full bg-primary font-mono font-bold text-primary-foreground", mobile ? "h-4.5 min-w-4.5 px-1 text-[10px]" : "h-4 min-w-4 px-1 text-[9px]")} aria-hidden="true">{badge}</span>}

@@ -2,11 +2,15 @@
 
 import { createContext, useContext } from "react";
 
-type CurrentUserValue = {
+export type CurrentUserValue = {
   fullName: string;
   email: string;
   role: string;
   avatarUrl?: string | null;
+  organizationId: string;
+  organizationSlug: string;
+  organizationName: string;
+  departmentId: string | null;
 };
 
 const CurrentUserContext = createContext<CurrentUserValue | null>(null);

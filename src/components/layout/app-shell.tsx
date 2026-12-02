@@ -11,11 +11,14 @@ import { GlobalSearch } from "@/components/layout/global-search";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { CurrentUserProvider } from "@/components/providers/current-user-context";
+import { CurrentUserProvider, useCurrentUser, type CurrentUserValue } from "@/components/providers/current-user-context";
 import { AssistantNavProvider } from "@/components/providers/assistant-nav-context";
 import { PulsoNav } from "@/components/assistant/pulso-nav";
 import { Logo } from "@/components/brand/logo";
 import { canAccessPath, roleLabel } from "@/lib/permissions";
+import { logicalPathFromOrgPathname, orgPath } from "@/lib/org-path";
+import { OrganizationSwitcher } from "@/components/layout/organization-switcher";
+import type { OrganizationMembershipSummary } from "@/lib/organization-context";
 import { BellRing, Bot, BriefcaseBusiness, CalendarDays, ChevronRight, CircleHelp, Inbox, Layers, LayoutDashboard, LogOut, Mail, Menu, Moon, PanelLeft, Phone, Settings, Sun, UserRound, Workflow } from "lucide-react";
 import { useTheme } from "next-themes";
 
@@ -55,6 +58,9 @@ const sectionLabels: Record<string, string> = {
 
 function NavContent({ collapsed, onNavigate, badges, role, showLogo = true, mobile = false }: { collapsed: boolean; onNavigate?: () => void; badges?: { cases?: string; approvals?: string }; role: string; showLogo?: boolean; mobile?: boolean }) {
   const pathname = usePathname();
+  const currentUser = useCurrentUser();
+  const orgSlug = currentUser?.organizationSlug;
+  const logicalPathname = logicalPathFromOrgPathname(pathname);
   const navGroup = (items: typeof mainNav, title: string) => {
     const visible = items.filter((item) => canAccessPath(role, item.href));
     if (!visible.length) return null;
@@ -63,10 +69,11 @@ function NavContent({ collapsed, onNavigate, badges, role, showLogo = true, mobi
     <p className={cn("mb-2 px-3 font-mono text-[10px] uppercase tracking-[.16em]", mobile ? "text-muted-foreground" : "text-sidebar-foreground/45", collapsed && "sr-only")}>{title}</p>
     {visible.map(({ href, label, icon: Icon }) => {
       const badge = badges && href === "/cases" ? badges.cases : badges && href === "/operations" ? badges.approvals : undefined;
-      const active = pathname === href || pathname.startsWith(href + "/");
+      const active = logicalPathname === href || logicalPathname.startsWith(href + "/");
+      const targetHref = orgSlug ? orgPath(orgSlug, href) : href;
 
       return (
-        <Link key={href} href={href} onClick={onNavigate} title={collapsed ? label : undefined} aria-current={active ? "page" : undefined} className={cn("group flex items-center gap-3 rounded-md px-3 text-[13px] transition-colors", mobile ? "min-h-12" : "h-10", mobile ? (active ? "bg-primary/10 font-semibold text-primary" : "text-foreground hover:bg-muted") : (active ? "bg-sidebar-accent font-medium text-sidebar-foreground shadow-[inset_3px_0_0_0_var(--primary)]" : "text-sidebar-foreground/65 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground"), collapsed && "justify-center px-0")}>
+        <Link key={href} href={targetHref} onClick={onNavigate} title={collapsed ? label : undefined} aria-current={active ? "page" : undefined} className={cn("group flex items-center gap-3 rounded-md px-3 text-[13px] transition-colors", mobile ? "min-h-12" : "h-10", mobile ? (active ? "bg-primary/10 font-semibold text-primary" : "text-foreground hover:bg-muted") : (active ? "bg-sidebar-accent font-medium text-sidebar-foreground shadow-[inset_3px_0_0_0_var(--primary)]" : "text-sidebar-foreground/65 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground"), collapsed && "justify-center px-0")}>
           <Icon className={cn("h-4 w-4 shrink-0", active ? "text-primary" : mobile ? "text-muted-foreground" : "text-sidebar-foreground/55")} />
           {!collapsed && <span className="flex min-w-0 flex-1 items-center justify-between gap-2 truncate">
             <span className="truncate">{label}</span>
@@ -87,7 +94,7 @@ function NavContent({ collapsed, onNavigate, badges, role, showLogo = true, mobi
     )}
   </div>}
   {canAccessPath(role, "/assistant") && <div className={cn("mb-4", collapsed && "mb-6")}>
-    <Link href="/assistant" onClick={onNavigate} title={collapsed ? "Pulso" : undefined} className={cn("group flex items-center gap-3 rounded-md text-[13px] font-semibold transition-colors", mobile ? "min-h-12 px-3" : "h-10 px-3", "bg-primary/10 text-sidebar-foreground hover:bg-primary/15", collapsed && "justify-center px-0")}>
+    <Link href={orgSlug ? orgPath(orgSlug, "/assistant") : "/assistant"} onClick={onNavigate} title={collapsed ? "Pulso" : undefined} className={cn("group flex items-center gap-3 rounded-md text-[13px] font-semibold transition-colors", mobile ? "min-h-12 px-3" : "h-10 px-3", "bg-primary/10 text-sidebar-foreground hover:bg-primary/15", collapsed && "justify-center px-0")}>
       <Bot className="h-4 w-4 shrink-0 text-primary" />
       {!collapsed && <span className="flex min-w-0 flex-1 items-center justify-between gap-2 truncate">
         <span className="truncate">Pulso</span>
@@ -101,25 +108,20 @@ function NavContent({ collapsed, onNavigate, badges, role, showLogo = true, mobi
   </>;
 }
 
-type CurrentUser = {
-  fullName: string;
-  email: string;
-  role: string;
-  avatarUrl?: string | null;
-};
-
 function Sidebar({
   collapsed,
   setCollapsed,
   currentUser,
   badges,
   pulsoMode,
+  organizations,
 }: {
   collapsed: boolean;
   setCollapsed: (value: boolean) => void;
-  currentUser: CurrentUser;
+  currentUser: CurrentUserValue;
   badges?: { cases?: string; approvals?: string };
   pulsoMode: boolean;
+  organizations: OrganizationMembershipSummary[];
 }) {
   const router = useRouter();
   async function signOut() { 
@@ -141,6 +143,12 @@ function Sidebar({
       : <NavContent collapsed={collapsed} badges={badges} role={currentUser.role} showLogo={false} />}
     <div className="mt-auto">
       <div className={cn("border-t border-sidebar-border pt-3", collapsed && "flex flex-col items-center")}>
+        <OrganizationSwitcher
+          activeSlug={currentUser.organizationSlug}
+          activeName={currentUser.organizationName}
+          organizations={organizations}
+          collapsed={collapsed}
+        />
         <button className={cn("w-full flex items-center gap-3 rounded-md px-2 py-2.5 text-left hover:bg-sidebar-accent transition-colors", collapsed && "justify-center")}>
           <Avatar className="h-8 w-8">
             {currentUser.avatarUrl && <AvatarImage src={currentUser.avatarUrl} alt={currentUser.fullName} />}
@@ -164,10 +172,12 @@ function Sidebar({
 export function AppShell({
   children,
   currentUser,
+  organizations,
   navBadges,
 }: {
   children: React.ReactNode;
-  currentUser: CurrentUser;
+  currentUser: CurrentUserValue;
+  organizations: OrganizationMembershipSummary[];
   navBadges?: { cases?: string; approvals?: string };
 }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -176,7 +186,7 @@ export function AppShell({
   const [activePopover, setActivePopover] = useState<"search" | "notifications" | null>(null);
   const pathname = usePathname();
   const router = useRouter();
-  const currentSection = pathname.split("/")[1] || "dashboard";
+  const currentSection = pathname.split("/").filter(Boolean)[1] || "dashboard";
   const isAssistant = currentSection === "assistant";
   const currentSectionLabel = sectionLabels[currentSection] ?? currentSection;
   const { theme, setTheme } = useTheme();
@@ -200,6 +210,7 @@ export function AppShell({
         currentUser={currentUser}
         badges={navBadges}
         pulsoMode={isAssistant}
+        organizations={organizations}
       />
     </div>
 
@@ -212,7 +223,7 @@ export function AppShell({
             <div className="min-w-0 flex-1 sm:flex-none">
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 {canAccessPath(currentUser.role, "/assistant") ? (
-                  <Link href="/assistant" className="truncate font-medium text-foreground transition-colors hover:text-primary">Pulso</Link>
+                  <Link href={orgPath(currentUser.organizationSlug, "/assistant")} className="truncate font-medium text-foreground transition-colors hover:text-primary">Pulso</Link>
                 ) : (
                   <span className="truncate font-medium text-foreground">Centro de control</span>
                 )}
@@ -265,6 +276,13 @@ export function AppShell({
           <div className="mx-auto mt-3 h-1.5 w-10 rounded-full bg-border" aria-hidden="true" />
           <SheetTitle className="px-5">{isAssistant ? "Pulso" : "Plataforma"}</SheetTitle>
           <div className="min-h-0 overflow-y-auto px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+            <div className="mb-4">
+              <OrganizationSwitcher
+                activeSlug={currentUser.organizationSlug}
+                activeName={currentUser.organizationName}
+                organizations={organizations}
+              />
+            </div>
             <div className="mb-5 flex items-center gap-3 border-b pb-4">
               <Avatar className="h-10 w-10">
                 {currentUser.avatarUrl && <AvatarImage src={currentUser.avatarUrl} alt={currentUser.fullName} />}

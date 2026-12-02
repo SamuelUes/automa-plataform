@@ -5,6 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useRealtimeTable } from "@/lib/supabase/realtime";
 import { contextTargetKey, loadContextTargets, type ContextTarget, type ContextTargetGroups } from "@/lib/context-targets";
+import { useCurrentUser } from "@/components/providers/current-user-context";
+import { orgPath } from "@/lib/org-path";
 
 export type ConversationSummary = { id: string; title: string | null; updated_at: string; status?: string | null };
 
@@ -40,7 +42,10 @@ export function useAssistantNav(): AssistantNavValue {
 export function AssistantNavProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const activeConversationId = pathname.match(/^\/assistant\/([^/]+)$/)?.[1] || null;
+  const currentUser = useCurrentUser();
+  const organizationId = currentUser?.organizationId || null;
+  const organizationSlug = currentUser?.organizationSlug || null;
+  const activeConversationId = pathname.match(/^\/[^/]+\/assistant\/([^/]+)$/)?.[1] || null;
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [newConversationSignal, setNewConversationSignal] = useState(0);
   const [composerFocusSignal, setComposerFocusSignal] = useState(0);
@@ -56,10 +61,10 @@ export function AssistantNavProvider({ children }: { children: React.ReactNode }
       setConversations([]);
       return;
     }
-    const { data, error } = await client.from("conversations").select("id,title,updated_at,status").eq("user_id", user.id).eq("conversation_type", "assistant").eq("is_show", true).order("updated_at", { ascending: false }).limit(12);
+    const { data, error } = await client.from("conversations").select("id,title,updated_at,status").eq("user_id", user.id).eq("organization_id", organizationId || "").eq("conversation_type", "assistant").eq("is_show", true).order("updated_at", { ascending: false }).limit(12);
     if (error) throw error;
     setConversations((data || []) as ConversationSummary[]);
-  }, []);
+  }, [organizationId]);
 
   useEffect(() => {
     void refreshConversations().catch(() => {});
@@ -68,8 +73,8 @@ export function AssistantNavProvider({ children }: { children: React.ReactNode }
   useRealtimeTable("conversations", handleConversationsChange);
 
   const openConversation = useCallback((id: string) => {
-    router.push(`/assistant/${id}`);
-  }, [router]);
+    router.push(organizationSlug ? `${orgPath(organizationSlug, "/assistant")}/${id}` : `/assistant/${id}`);
+  }, [router, organizationSlug]);
 
   const deleteConversation = useCallback(async (target: ConversationSummary) => {
     const { data, error } = await (createClient() as any).from("conversations").update({ is_show: false }).eq("id", target.id).eq("is_show", true).select("id,is_show").maybeSingle();
@@ -78,14 +83,14 @@ export function AssistantNavProvider({ children }: { children: React.ReactNode }
       return;
     }
     setConversations((current) => current.filter((conversation) => conversation.id !== target.id));
-    if (activeConversationId === target.id) router.push("/assistant");
+    if (activeConversationId === target.id) router.push(organizationSlug ? orgPath(organizationSlug, "/assistant") : "/assistant");
     setNotice("Conversación borrada.");
-  }, [activeConversationId, router]);
+  }, [activeConversationId, router, organizationSlug]);
 
   const requestNewConversation = useCallback(() => {
-    router.push("/assistant");
+    router.push(organizationSlug ? orgPath(organizationSlug, "/assistant") : "/assistant");
     setNewConversationSignal((current) => current + 1);
-  }, [router]);
+  }, [router, organizationSlug]);
 
   const addContextTarget = useCallback((target: ContextTarget) => {
     setContextTargets((current) => current.some((item) => contextTargetKey(item) === contextTargetKey(target)) ? current : [...current, target].slice(0, 4));
