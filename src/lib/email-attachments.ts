@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
+import { clientOrganizationId } from "@/lib/organization-client";
 
 export const MAX_EMAIL_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const EMAIL_ATTACHMENT_TYPES = [
@@ -27,9 +28,9 @@ export async function stageEmailAttachments(files: File[]): Promise<EmailAttachm
   const client = createClient();
   const { data: { user } } = await client.auth.getUser();
   if (!user) throw new Error("Inicia sesión para adjuntar archivos.");
-  const { data, error: profileError } = await client.from("users").select("organization_id").eq("id", user.id).single();
-  const profile = data as { organization_id: string } | null;
-  if (profileError || !profile?.organization_id) throw new Error("No se pudo identificar tu organización.");
+  const organizationId = clientOrganizationId();
+  if (!organizationId) throw new Error("No se pudo identificar tu organización.");
+  const profile = { organization_id: organizationId };
   const uploaded: EmailAttachmentReference[] = [];
   const batch = crypto.randomUUID();
   try {

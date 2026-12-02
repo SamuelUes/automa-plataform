@@ -1,5 +1,6 @@
 import { createAction } from "@/lib/actions";
 import { createClient } from "@/lib/supabase/client";
+import { clientOrganizationId } from "@/lib/organization-client";
 
 const documentsBucket = "case-documents";
 const analysisBucket = "document-analysis-inputs";
@@ -53,9 +54,9 @@ export async function uploadCaseDocuments(caseId: string, contactId: string | nu
   const client = createClient();
   const { data: { user }, error: userError } = await client.auth.getUser();
   if (userError || !user) throw new Error("Sesión no disponible.");
-  const { data: profile, error: profileError } = await (client as any)
-    .from("users").select("organization_id").eq("id", user.id).single();
-  if (profileError || !profile?.organization_id) throw new Error("Organización no disponible.");
+  const organizationId = clientOrganizationId();
+  if (!organizationId) throw new Error("Organización no disponible.");
+  const profile = { organization_id: organizationId };
 
   const uploaded: CaseDocument[] = [];
   const errors: string[] = [];
@@ -116,9 +117,9 @@ async function prepareAnalysisBatch(caseId: string, documentIds: string[]) {
   const client = createClient();
   const { data: { user }, error: userError } = await client.auth.getUser();
   if (userError || !user) throw new Error("Sesión no disponible.");
-  const { data: profile, error: profileError } = await (client as any)
-    .from("users").select("organization_id").eq("id", user.id).single();
-  if (profileError || !profile?.organization_id) throw new Error("Organización no disponible.");
+  const organizationId = clientOrganizationId();
+  if (!organizationId) throw new Error("Organización no disponible.");
+  const profile = { organization_id: organizationId };
 
   const uniqueIds = [...new Set(documentIds)];
   if (!uniqueIds.length || uniqueIds.length > maxAnalysisBatchSize) throw new Error("Selecciona entre 1 y 10 documentos por análisis.");

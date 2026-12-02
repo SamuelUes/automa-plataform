@@ -461,6 +461,30 @@ Deno.serve(async (req: Request) => {
       return Response.json({ finalized: true }, { headers: cors(req) });
     }
 
+    if (operation === "create_organization") {
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      const slug = typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
+      const timezone = typeof body.timezone === "string" && body.timezone.trim() ? body.timezone.trim() : null;
+      const initialDepartment = typeof body.initial_department_name === "string" && body.initial_department_name.trim() ? body.initial_department_name.trim() : "General";
+      if (name.length < 2 || name.length > 120 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+        return Response.json({ error: "Nombre o slug de organización no válido." }, { status: 422, headers: cors(req) });
+      }
+      const { data: newOrganizationId, error: provisionError } = await userClient.rpc("provision_organization", {
+        p_name: name,
+        p_slug: slug,
+        p_timezone: timezone,
+        p_initial_department_name: initialDepartment,
+      });
+      if (provisionError) {
+        const message = String(provisionError.message || "");
+        if (message.includes("OWNER_REQUIRED")) return Response.json({ error: "Solo un owner puede crear organizaciones." }, { status: 403, headers: cors(req) });
+        if (message.includes("duplicate") || message.includes("unique")) return Response.json({ error: "Ese slug ya está en uso." }, { status: 409, headers: cors(req) });
+        throw provisionError;
+      }
+      const { data: organization } = await adminClient.from("organizations").select("id,name,slug").eq("id", newOrganizationId).single();
+      return Response.json({ organization }, { status: 201, headers: cors(req) });
+    }
+
     if (operation === "invite_user" || operation === "create_user_without_invite") {
       const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
       const fullName = typeof body.full_name === "string" ? body.full_name.trim() : "";
@@ -480,22 +504,42 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      const { data: existingUser } = await adminClient
+      const { data: existingIdentity } = await adminClient
         .from("users")
         .select("id")
         .eq("email", email)
-        .eq("organization_id", organizationId)
         .maybeSingle();
 
-      if (existingUser) {
-        return Response.json(
-          { error: "Ese correo ya pertenece a un usuario de tu organización." },
-          { status: 409, headers: cors(req) }
-        );
+      if (existingIdentity?.id) {
+        const { data: existingMembership } = await adminClient
+          .from("organization_members")
+          .select("organization_id")
+          .eq("organization_id", organizationId)
+          .eq("user_id", existingIdentity.id)
+          .eq("is_active", true)
+          .maybeSingle();
+        if (existingMembership) {
+          return Response.json(
+            { error: "Ese correo ya pertenece a un usuario de tu organización." },
+            { status: 409, headers: cors(req) }
+          );
+        }
+        const { error: invitationError } = await adminClient
+          .from("organization_invitations")
+          .insert({
+            organization_id: organizationId,
+            email,
+            role: "agent",
+            invited_by: user.id,
+          });
+        if (invitationError) {
+          if (invitationError.code === "23505") return Response.json({ error: "Ya existe una invitación pendiente para ese correo." }, { status: 409, headers: cors(req) });
+          throw invitationError;
+        }
+        return Response.json({ invited: true, existing_user: true, user_id: existingIdentity.id, full_name: fullName || null }, { status: 201, headers: cors(req) });
       }
 
       const metadata = {
-        organization_id: organizationId,
         ...(fullName ? { full_name: fullName } : {}),
       };
 
@@ -560,7 +604,17 @@ Deno.serve(async (req: Request) => {
         throw new Error("No se pudo crear el usuario.");
       }
 
-      // The handle_new_user trigger creates the public.users row from metadata.
+      const { error: invitationInsertError } = await adminClient
+        .from("organization_invitations")
+        .insert({
+          organization_id: organizationId,
+          email,
+          role: "agent",
+          invited_by: user.id,
+        });
+      if (invitationInsertError && invitationInsertError.code !== "23505") throw invitationInsertError;
+
+      // The handle_new_user trigger creates the public.users row as a global identity.
       // Update auth_provider explicitly since the trigger doesn't set it.
       if (fullName || authProvider !== "email") {
         await adminClient

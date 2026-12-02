@@ -85,14 +85,17 @@ export default function AcceptInvitePage() {
 
     if (sessionEmail) {
       // Mode A: user has a session from the email link — set password client-side.
-      const { error: updateError } = await createClient().auth.updateUser({ password });
-      setLoading(false);
+      const client = createClient();
+      const { error: updateError } = await client.auth.updateUser({ password });
 
       if (updateError) {
+        setLoading(false);
         setError("No pudimos guardar la contraseña. Inténtalo nuevamente.");
         return;
       }
 
+      await (client as any).rpc("accept_pending_organization_invitations").catch(() => null);
+      setLoading(false);
       setDone(true);
       return;
     }

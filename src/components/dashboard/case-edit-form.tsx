@@ -8,6 +8,7 @@ import { SearchableCombobox } from "@/components/dashboard/searchable-combobox";
 import { OperationDialog, OperationDialogContent, OperationDialogDescription, OperationDialogHeader, OperationDialogTitle } from "@/components/dashboard/operation-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createClient } from "@/lib/supabase/client";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 import { priorityLabels, statusLabels } from "@/components/cases/status-badge";
 import type { CaseStatus, PriorityLevel } from "@/types/database";
 import { Plus, Save, X } from "lucide-react";
@@ -36,6 +37,7 @@ export function CaseEditForm({ onSubmit, onCancel, submitting = false, defaultVa
   defaultValues?: Partial<CaseEditFormValues>;
   optionLabels?: { contact?: string; assignee?: string; department?: string };
 }) {
+  const activeOrg = useActiveOrganization();
   const [values, setValues] = useState<CaseEditFormValues>({
     title: "",
     description: "",
@@ -56,20 +58,20 @@ export function CaseEditForm({ onSubmit, onCancel, submitting = false, defaultVa
   const [creatingContact, setCreatingContact] = useState(false);
 
   const searchContacts = useCallback(async (query: string) => {
-    const request = (createClient() as any).from("contacts").select("id,name,company,email").order("name").limit(20);
+    const request = (createClient() as any).from("contacts").select("id,name,company,email").eq("organization_id", activeOrg.organizationId || "").order("name").limit(20);
     const { data } = query ? await request.or(`name.ilike.%${query}%,company.ilike.%${query}%,email.ilike.%${query}%`) : await request;
     return (data ?? []).map((item: any) => ({ value: item.id, label: item.name || item.email || "Contacto sin nombre", description: item.company || item.email || undefined }));
-  }, []);
+  }, [activeOrg.organizationId]);
   const searchUsers = useCallback(async (query: string) => {
-    const request = (createClient() as any).from("users").select("id,full_name,email").eq("is_active", true).order("full_name").limit(20);
+    const request = (createClient() as any).from("organization_members").select("user:users(id,full_name,email)").eq("organization_id", activeOrg.organizationId || "").eq("is_active", true).limit(100);
     const { data } = query ? await request.or(`full_name.ilike.%${query}%,email.ilike.%${query}%`) : await request;
-    return (data ?? []).map((item: any) => ({ value: item.id, label: item.full_name || item.email || "Usuario sin nombre", description: item.email || undefined }));
-  }, []);
+    return (data ?? []).map((membership: any) => Array.isArray(membership.user) ? membership.user[0] : membership.user).filter(Boolean).filter((item: any) => !query || `${item.full_name || ""} ${item.email || ""}`.toLowerCase().includes(query.toLowerCase())).slice(0, 20).map((item: any) => ({ value: item.id, label: item.full_name || item.email || "Usuario sin nombre", description: item.email || undefined }));
+  }, [activeOrg.organizationId]);
   const searchDepartments = useCallback(async (query: string) => {
-    const request = (createClient() as any).from("departments").select("id,name").eq("is_active", true).order("name").limit(20);
+    const request = (createClient() as any).from("departments").select("id,name").eq("organization_id", activeOrg.organizationId || "").eq("is_active", true).order("name").limit(20);
     const { data } = query ? await request.ilike("name", `%${query}%`) : await request;
     return (data ?? []).map((item: any) => ({ value: item.id, label: item.name }));
-  }, []);
+  }, [activeOrg.organizationId]);
 
   async function createContact(event: React.FormEvent) {
     event.preventDefault();
@@ -85,10 +87,9 @@ export function CaseEditForm({ onSubmit, onCancel, submitting = false, defaultVa
       const client = createClient();
       const { data: { user } } = await client.auth.getUser();
       if (!user) throw new Error("No hay una sesión activa.");
-      const { data: profile, error: profileError } = await (client as any).from("users").select("organization_id").eq("id", user.id).single();
-      if (profileError) throw profileError;
+      if (!activeOrg.organizationId) throw new Error("Organización no disponible.");
       const { data: contact, error: contactInsertError } = await (client as any).from("contacts").insert({
-        organization_id: profile.organization_id,
+        organization_id: activeOrg.organizationId,
         name: name || null,
         email: email || null,
         phone: contactForm.phone.trim() || null,
