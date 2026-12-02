@@ -62,7 +62,7 @@ export default function ResetPasswordPage() {
     }
 
     setUpdated(true);
-    window.setTimeout(() => router.push("/assistant"), 1600);
+    window.setTimeout(() => router.push("/"), 1600);
   }
 
   return (

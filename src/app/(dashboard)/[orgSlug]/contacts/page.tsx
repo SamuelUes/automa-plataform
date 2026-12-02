@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { OperationDialog, OperationDialogContent, OperationDialogDescription, OperationDialogHeader, OperationDialogTitle } from "@/components/dashboard/operation-dialog";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { createClient } from "@/lib/supabase/client";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 
 type Contact = { 
   id: string; 
@@ -36,6 +37,7 @@ const emptyForm: ContactForm = {
 };
 
 export default function ContactsPage() {
+  const activeOrg = useActiveOrganization();
   const router = useRouter();
   const contactIdFromUrl = useSearchParams().get("contactId");
   const openedContactIdRef = useRef<string | null>(null);
@@ -50,11 +52,11 @@ export default function ContactsPage() {
 
   const loadContacts = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await (createClient() as any).from("contacts").select("id,name,email,phone,company,physical_address,created_at").order("name", { ascending: true, nullsFirst: false });
+    const { data, error } = await (createClient() as any).from("contacts").select("id,name,email,phone,company,physical_address,created_at").eq("organization_id", activeOrg.organizationId || "").order("name", { ascending: true, nullsFirst: false });
     setLoadError(Boolean(error));
     if (!error) setContacts((data ?? []) as Contact[]);
     setLoading(false);
-  }, []);
+  }, [activeOrg.organizationId]);
 
   useEffect(() => { void loadContacts(); }, [loadContacts]);
 
@@ -70,8 +72,8 @@ export default function ContactsPage() {
     setEditing(contact);
     setForm({ name: contact.name || "", email: contact.email || "", phone: contact.phone || "", company: contact.company || "", physical_address: contact.physical_address || "" });
     setDialogOpen(true);
-    router.replace("/contacts", { scroll: false });
-  }, [contactIdFromUrl, contacts, loading, router]);
+    router.replace(activeOrg.path("/contacts"), { scroll: false });
+  }, [contactIdFromUrl, contacts, loading, router, activeOrg]);
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -106,14 +108,8 @@ export default function ContactsPage() {
     const client = createClient() as any;
     const payload = { name: name || null, email: email || null, phone: form.phone.trim() || null, company: form.company.trim() || null, physical_address: form.physical_address.trim() || null };
     const result = editing
-      ? await client.from("contacts").update(payload).eq("id", editing.id)
-      : await (async () => {
-          const { data: { user } } = await client.auth.getUser();
-          if (!user) return { error: new Error("No hay una sesión activa.") };
-          const { data: profile, error: profileError } = await client.from("users").select("organization_id").eq("id", user.id).single();
-          if (profileError) return { error: profileError };
-          return client.from("contacts").insert({ ...payload, organization_id: profile.organization_id });
-        })();
+      ? await client.from("contacts").update(payload).eq("id", editing.id).eq("organization_id", activeOrg.organizationId || "")
+      : await client.from("contacts").insert({ ...payload, organization_id: activeOrg.organizationId });
     setSaving(false);
     if (result.error) { toast.error(result.error.message || "No se pudo guardar el cliente."); return; }
     toast.success(editing ? "Cliente actualizado." : "Cliente creado.");
@@ -123,7 +119,7 @@ export default function ContactsPage() {
 
   async function deleteContact(contact: Contact) {
     if (!window.confirm(`¿Eliminar a ${contact.name || contact.email || "este cliente"}?`)) return;
-    const { error } = await (createClient() as any).from("contacts").delete().eq("id", contact.id);
+    const { error } = await (createClient() as any).from("contacts").delete().eq("id", contact.id).eq("organization_id", activeOrg.organizationId || "");
     if (error) { toast.error(error.message || "No se pudo eliminar el cliente."); return; }
     toast.success("Cliente eliminado.");
     await loadContacts();

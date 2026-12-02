@@ -1,5 +1,11 @@
 import { redirect } from "next/navigation";
+import { orgPath } from "@/lib/org-path";
 
-export default function ApprovalsPage() {
-  redirect("/operations?tab=approvals");
+export default async function ApprovalsPage({
+  params,
+}: {
+  params: Promise<{ orgSlug: string }>;
+}) {
+  const { orgSlug } = await params;
+  redirect(`${orgPath(orgSlug, "/operations")}?tab=approvals`);
 }

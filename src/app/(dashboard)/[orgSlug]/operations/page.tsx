@@ -11,6 +11,7 @@ import { Card } from "@/components/ui/card";
 import { EmptyState, LoadingState } from "@/components/ui/states";
 import { hasRole, type Role } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
+import { orgPath } from "@/lib/org-path";
 
 const TABS: { id: string; label: string; requiredRole: Role; icon: LucideIcon; Component: ComponentType }[] = [
   { id: "approvals", label: "Aprobaciones", requiredRole: "agent", icon: FileCheck2, Component: ApprovalsPanel },
@@ -47,7 +48,7 @@ function OperationsContent() {
               key={tab.id}
               role="tab"
               aria-selected={selected}
-              onClick={() => router.replace(`/operations?tab=${tab.id}`)}
+              onClick={() => router.replace(user ? `${orgPath(user.organizationSlug, "/operations")}?tab=${tab.id}` : `/operations?tab=${tab.id}`)}
               className={cn(
                 "-mb-px flex items-center gap-2 whitespace-nowrap border-b-2 px-4 pb-2.5 text-sm transition-colors",
                 selected ? "border-foreground font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"

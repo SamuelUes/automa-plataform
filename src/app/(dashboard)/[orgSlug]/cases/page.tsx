@@ -17,6 +17,7 @@ import { ErrorState, LoadingState } from "@/components/ui/states";
 import { CaseStatusBadge, PriorityBadge, statusLabels, priorityLabels } from "@/components/cases/status-badge";
 import type { CaseStatus, PriorityLevel } from "@/types/database";
 import { ArrowUpRight, LayoutGrid, List, Plus, Search, SlidersHorizontal } from "lucide-react";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 
 const kanbanColumns = Object.keys(statusLabels) as CaseStatus[];
 const priorityOrder: Record<PriorityLevel, number> = { critical: 5, urgent: 4, high: 3, normal: 2, low: 1 };
@@ -40,6 +41,7 @@ function getSenderDetails(value: unknown): { name: string | null; email: string 
 }
 
 export default function CasesPage() {
+  const activeOrg = useActiveOrganization();
   const [cases, setCases] = useState<DemoCase[]>(demoMode ? demoCases : []);
   const [view, setView] = useState<"table" | "kanban">("table");
   const [search, setSearch] = useState("");
@@ -56,7 +58,7 @@ export default function CasesPage() {
   
   useEffect(() => { 
     (async () => { 
-      const { data, error } = await createClient().from("cases").select("id,case_number,title,description,status,priority,updated_at,created_at,requires_approval,requires_human,contacts(name,company),departments(name)").order("updated_at", { ascending: false });
+      const { data, error } = await createClient().from("cases").select("id,case_number,title,description,status,priority,updated_at,created_at,requires_approval,requires_human,contacts(name,company),departments(name)").eq("organization_id", activeOrg.organizationId || "").order("updated_at", { ascending: false });
       setLoadError(Boolean(error));
       if (data) setCases((data as unknown as CaseRow[]).map((item) => {
         const contact = Array.isArray(item.contacts) ? item.contacts[0] : item.contacts;
@@ -65,7 +67,7 @@ export default function CasesPage() {
       }) as unknown as DemoCase[]);
       setLoading(false); 
     })(); 
-  }, []);
+  }, [activeOrg.organizationId]);
 
   useEffect(() => {
     if (!caseDialogOpen || demoMode) return;
@@ -73,6 +75,7 @@ export default function CasesPage() {
       const { data, error } = await (createClient() as any)
         .from("emails")
         .select("id,subject,sender,case_id,received_at,direction")
+        .eq("organization_id", activeOrg.organizationId || "")
         .order("created_at", { ascending: false })
         .limit(100);
       if (error) {
@@ -92,7 +95,7 @@ export default function CasesPage() {
         };
       }));
     })();
-  }, [caseDialogOpen]);
+  }, [caseDialogOpen, activeOrg.organizationId]);
   
   const filtered = useMemo(() => [...cases]
     .filter((item) => (!search || `${item.title} ${item.case_number} ${item.client} ${item.company}`.toLowerCase().includes(search.toLowerCase())) && (priority === "all" || item.priority === priority) && (status === "all" || item.status === status) && (requiresApproval === "all" || String(item.requires_approval) === requiresApproval) && (requiresHuman === "all" || String(item.requires_human) === requiresHuman))
@@ -106,7 +109,7 @@ export default function CasesPage() {
     setMovingCaseId(caseId);
     setCases((current) => current.map((item) => item.id === caseId ? { ...item, status: nextStatus, updated_at: new Date().toISOString() } : item));
     if (!isDemoId(caseId)) {
-      const { error } = await (createClient() as any).from("cases").update({ status: nextStatus }).eq("id", caseId);
+      const { error } = await (createClient() as any).from("cases").update({ status: nextStatus }).eq("id", caseId).eq("organization_id", activeOrg.organizationId || "");
       if (error) {
         setCases((current) => current.map((item) => item.id === caseId ? currentCase : item));
         toast.error("No se pudo actualizar el estado del caso.");
@@ -141,10 +144,9 @@ export default function CasesPage() {
       const client = createClient();
       const { data: { user } } = await client.auth.getUser();
       if (!user) throw new Error("Sesión no disponible.");
-      const { data: profile, error: profileError } = await (client as any).from("users").select("organization_id").eq("id", user.id).single();
-      if (profileError || !profile?.organization_id) throw profileError || new Error("No se encontró la organización.");
+      if (!activeOrg.organizationId) throw new Error("No se encontró la organización activa.");
       const { data: createdCase, error } = await (client as any).from("cases").insert({
-        organization_id: profile.organization_id,
+        organization_id: activeOrg.organizationId,
         title: values.title,
         description: values.description || null,
         priority: values.priority
@@ -155,7 +157,7 @@ export default function CasesPage() {
         await setEmailCaseLinks(emailIds, createdCase.id);
       }
       setCaseDialogOpen(false); toast.success(values.emailIds.length > 0 ? "Caso creado y correos enlazados." : "Caso creado.");
-      const { data } = await createClient().from("cases").select("id,case_number,title,description,status,priority,updated_at,created_at,requires_approval,requires_human").order("updated_at", { ascending: false }).limit(100);
+      const { data } = await createClient().from("cases").select("id,case_number,title,description,status,priority,updated_at,created_at,requires_approval,requires_human").eq("organization_id", activeOrg.organizationId || "").order("updated_at", { ascending: false }).limit(100);
       if (data?.length) setCases(data.map((entry) => Object.assign({}, entry, { 
         client: "Cliente", 
         company: "—", 
@@ -236,7 +238,7 @@ export default function CasesPage() {
     <div className={loading || loadError ? "hidden" : "block"}>
     {view === "table" ? <Card className="overflow-hidden">
       <div className="md:hidden">
-        {filtered.map((item) => <Link key={item.id} href={`/cases/${item.id}`} className="block border-b p-4 last:border-b-0">
+        {filtered.map((item) => <Link key={item.id} href={activeOrg.path(`/cases/${item.id}`)} className="block border-b p-4 last:border-b-0">
           <div className="flex items-start justify-between gap-3">
             <PriorityBadge priority={item.priority} />
             <CaseStatusBadge status={item.status} />
@@ -270,7 +272,7 @@ export default function CasesPage() {
             {filtered.map((item) => <tr key={item.id} className="group hover:bg-muted/25 transition-colors">
               <td className="px-5 py-4"><PriorityBadge priority={item.priority} /></td>
               <td className="px-3 py-4">
-                <Link href={`/cases/${item.id}`} className="font-medium hover:underline underline-offset-4">{item.title}</Link>
+                <Link href={activeOrg.path(`/cases/${item.id}`)} className="font-medium hover:underline underline-offset-4">{item.title}</Link>
                 <p className="text-[11px] text-muted-foreground font-mono mt-1">#{item.case_number}</p>
               </td>
               <td className="px-3 py-4">
@@ -302,7 +304,7 @@ export default function CasesPage() {
               <Card className="group transition-colors hover:border-foreground/30">
                 <CardContent className="p-3">
                   <div className="flex items-center justify-between gap-2"><PriorityBadge priority={item.priority} /><span className="text-[10px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">Mover</span></div>
-                  <Link href={`/cases/${item.id}`} className="block"><p className="mt-3 text-xs font-medium leading-snug hover:underline">{item.title}</p><p className="mt-2 truncate text-[11px] text-muted-foreground">#{item.case_number} · {item.company}</p></Link>
+                  <Link href={activeOrg.path(`/cases/${item.id}`)} className="block"><p className="mt-3 text-xs font-medium leading-snug hover:underline">{item.title}</p><p className="mt-2 truncate text-[11px] text-muted-foreground">#{item.case_number} · {item.company}</p></Link>
                   <div className="mt-3 border-t pt-2 text-[10px] text-muted-foreground">{formatRelativeTime(item.updated_at)}</div>
                 </CardContent>
               </Card>

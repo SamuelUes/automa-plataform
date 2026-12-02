@@ -2,6 +2,8 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { ArrowUpRight, CalendarDays, ChevronRight, Clock3, FileCheck2, Inbox, MapPin, OctagonAlert, Sparkles, Workflow } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { getOrganizationContext } from "@/lib/organization-context";
+import { orgPath } from "@/lib/org-path";
 import { type DemoCase } from "@/lib/demo-data";
 import { decodeTimeZoneParam, resolveTimeZone, startOfDayInTimeZone } from "@/lib/timezone";
 import { formatDate, formatRelativeTime, formatTime, getGreeting } from "@/lib/utils";
@@ -18,6 +20,7 @@ type DashboardContext = {
   role: string;
   userName: string;
   timeZone: string;
+  organizationSlug: string;
 };
 
 type WorkflowSummary = { id: string; code: string; name: string; is_active: boolean };
@@ -29,7 +32,10 @@ type RecentActivity = {
   tone: "warning" | "info" | "danger" | "muted";
 };
 
-async function getDashboardContext(): Promise<DashboardContext | null> {
+async function getDashboardContext(orgSlug: string): Promise<DashboardContext | null> {
+  const organizationContext = await getOrganizationContext(orgSlug);
+  if (!organizationContext) return null;
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -39,29 +45,28 @@ async function getDashboardContext(): Promise<DashboardContext | null> {
 
   const { data: profile } = await (supabase as any)
     .from("users")
-    .select("full_name,organization_id,role,settings")
+    .select("full_name,settings")
     .eq("id", user.id)
     .maybeSingle();
-
-  if (!profile?.organization_id) return null;
 
   const [cookieStore, { data: organization }] = await Promise.all([
     cookies(),
     (supabase as any)
       .from("organizations")
       .select("settings")
-      .eq("id", profile.organization_id)
+      .eq("id", organizationContext.organization.id)
       .maybeSingle(),
   ]);
 
-  const userSettings = profile.settings && typeof profile.settings === "object" ? profile.settings as Record<string, unknown> : {};
+  const userSettings = profile?.settings && typeof profile.settings === "object" ? profile.settings as Record<string, unknown> : {};
   const orgSettings = organization?.settings && typeof organization.settings === "object" ? organization.settings as Record<string, unknown> : {};
 
   return {
     userId: user.id,
-    organizationId: profile.organization_id,
-    role: profile.role || "viewer",
-    userName: profile.full_name || user.user_metadata?.full_name || user.email?.split("@")[0] || "Usuario",
+    organizationId: organizationContext.organization.id,
+    organizationSlug: organizationContext.organization.slug,
+    role: organizationContext.membership.role || "viewer",
+    userName: profile?.full_name || user.user_metadata?.full_name || user.email?.split("@")[0] || "Usuario",
     timeZone: resolveTimeZone(userSettings.timezone, decodeTimeZoneParam(cookieStore.get("tz")?.value), orgSettings.timezone),
   };
 }
@@ -232,8 +237,13 @@ async function getRecentActivity(context: DashboardContext): Promise<RecentActiv
   }));
 }
 
-export default async function DashboardPage() {
-  const context = await getDashboardContext();
+export default async function DashboardPage({
+  params,
+}: {
+  params: Promise<{ orgSlug: string }>;
+}) {
+  const { orgSlug } = await params;
+  const context = await getDashboardContext(orgSlug);
 
   if (!context) {
     return null;
@@ -251,6 +261,7 @@ export default async function DashboardPage() {
     getUpcomingCalendarEvents(context),
   ]);
   const { userName, timeZone } = context;
+  const appHref = (path: string) => orgPath(context.organizationSlug, path);
   const workflowSummaries = workflowSummary.workflows;
   const priorityOrder = { critical: 5, urgent: 4, high: 3, normal: 2, low: 1 } as const;
   const attention = cases
@@ -277,17 +288,17 @@ export default async function DashboardPage() {
 
     <nav aria-label="Accesos rápidos" className="flex flex-wrap gap-2">
       <Button asChild variant="outline" size="sm">
-        <Link href="/approvals">
+        <Link href={appHref("/approvals")}>
           <FileCheck2 />Aprobaciones <Badge variant="secondary" className="ml-1 tabular-nums">{summary.pendingApprovals}</Badge>
         </Link>
       </Button>
       <Button asChild variant="outline" size="sm">
-        <Link href="/follow-ups">
+        <Link href={appHref("/follow-ups")}>
           <Clock3 />Seguimientos <Badge variant={summary.overdueFollowUps > 0 ? "danger" : "secondary"} className="ml-1 tabular-nums">{summary.openFollowUps}</Badge>
         </Link>
       </Button>
       <Button asChild variant="outline" size="sm">
-        <Link href="/emails"><Inbox />Bandeja de correos</Link>
+        <Link href={appHref("/emails")}><Inbox />Bandeja de correos</Link>
       </Button>
     </nav>
 
@@ -300,7 +311,7 @@ export default async function DashboardPage() {
           </div>
           <p className="mt-1 text-xs text-muted-foreground">Casos activos, ordenados por prioridad y actividad reciente.</p>
         </div>
-        <Link href="/cases" className="flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
+        <Link href={appHref("/cases")} className="flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
           Ver todos <ArrowUpRight className="h-3.5 w-3.5" />
         </Link>
       </div>
@@ -320,7 +331,7 @@ export default async function DashboardPage() {
                   </Badge>
                 ) : null}
               </div>
-              <Link href={`/cases/${item.id}`} className="block mt-4">
+              <Link href={appHref(`/cases/${item.id}`)} className="block mt-4">
                 <h3 className="font-medium text-sm leading-snug group-hover:underline underline-offset-4">{item.title}</h3>
                 <p className="text-xs text-muted-foreground mt-1.5 truncate">
                   {(item as any).contacts?.company || (item as any).company || "Cliente empresarial"}
@@ -353,22 +364,22 @@ export default async function DashboardPage() {
         </CardHeader>
 
         <CardContent className="grid grid-cols-2 gap-y-5 sm:grid-cols-4 sm:gap-y-0">
-          <Link href="/emails" aria-label={`Ver correos registrados hoy: ${summary.emailsProcessed}`} className="group min-w-0 rounded-lg border-b border-r pb-4 pr-4 transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:border-b-0 sm:pb-0">
+          <Link href={appHref("/emails")} aria-label={`Ver correos registrados hoy: ${summary.emailsProcessed}`} className="group min-w-0 rounded-lg border-b border-r pb-4 pr-4 transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:border-b-0 sm:pb-0">
             <Inbox className="mb-3 h-4 w-4 text-muted-foreground transition-colors group-hover:text-primary" />
             <p className="text-2xl font-semibold tracking-tight tabular-nums">{summary.emailsProcessed.toLocaleString("es-ES")}</p>
             <p className="mt-1 text-xs text-muted-foreground">Correos registrados hoy</p>
           </Link>
-          <Link href="/cases" aria-label={`Ver casos activos: ${summary.activeCases}`} className="group min-w-0 rounded-lg border-b pb-4 pl-4 transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:border-b-0 sm:border-r sm:pb-0">
+          <Link href={appHref("/cases")} aria-label={`Ver casos activos: ${summary.activeCases}`} className="group min-w-0 rounded-lg border-b pb-4 pl-4 transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:border-b-0 sm:border-r sm:pb-0">
             <FileCheck2 className="mb-3 h-4 w-4 text-muted-foreground transition-colors group-hover:text-primary" />
             <p className="text-2xl font-semibold tracking-tight tabular-nums">{summary.activeCases.toLocaleString("es-ES")}</p>
             <p className="mt-1 text-xs text-muted-foreground">Casos activos</p>
           </Link>
-          <Link href="/approvals" aria-label={`Ver aprobaciones pendientes: ${summary.pendingApprovals}`} className="group min-w-0 rounded-lg border-r pr-4 transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4">
+          <Link href={appHref("/approvals")} aria-label={`Ver aprobaciones pendientes: ${summary.pendingApprovals}`} className="group min-w-0 rounded-lg border-r pr-4 transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4">
             <OctagonAlert className="mb-3 h-4 w-4 text-warning" />
             <p className="text-2xl font-semibold tracking-tight tabular-nums">{summary.pendingApprovals.toLocaleString("es-ES")}</p>
             <p className="mt-1 text-xs text-muted-foreground">Aprobaciones pendientes</p>
           </Link>
-          <Link href="/follow-ups" aria-label={`Ver seguimientos abiertos: ${summary.openFollowUps}`} className="group min-w-0 rounded-lg pl-4 transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <Link href={appHref("/follow-ups")} aria-label={`Ver seguimientos abiertos: ${summary.openFollowUps}`} className="group min-w-0 rounded-lg pl-4 transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <Clock3 className={`mb-3 h-4 w-4 transition-colors group-hover:text-primary ${summary.overdueFollowUps > 0 ? "text-destructive" : "text-muted-foreground"}`} />
             <p className="text-2xl font-semibold tracking-tight tabular-nums">{summary.openFollowUps.toLocaleString("es-ES")}</p>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -417,7 +428,7 @@ export default async function DashboardPage() {
           <p className="mt-1 text-xs text-muted-foreground">Agenda personal y del departamento, próximos 7 días.</p>
         </div>
         <Button asChild variant="ghost" size="sm" className="shrink-0">
-          <Link href="/calendar">Ver calendario <ChevronRight /></Link>
+          <Link href={appHref("/calendar")}>Ver calendario <ChevronRight /></Link>
         </Button>
       </CardHeader>
       <CardContent className="p-0">
@@ -426,7 +437,7 @@ export default async function DashboardPage() {
             {upcomingCalendarEvents.map((event) => (
               <Link
                 key={event.id}
-                href={`/calendar?eventId=${encodeURIComponent(event.id)}`}
+                href={appHref(`/calendar?eventId=${encodeURIComponent(event.id)}`)}
                 className="group flex min-w-0 items-center gap-3 px-4 py-3.5 transition-colors hover:bg-muted/30 focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-6"
               >
                 <div className="w-28 shrink-0">
@@ -463,7 +474,7 @@ export default async function DashboardPage() {
             description="No hay eventos personales o del departamento en los próximos 7 días."
             action={
               <Button asChild variant="outline" size="sm">
-                <Link href="/calendar"><CalendarDays />Abrir calendario</Link>
+                <Link href={appHref("/calendar")}><CalendarDays />Abrir calendario</Link>
               </Button>
             }
           />
@@ -480,7 +491,7 @@ export default async function DashboardPage() {
             </CardTitle>
             <p className="text-xs text-muted-foreground mt-1">{workflowSummary.total} {workflowSummary.total === 1 ? "workflow configurado" : "workflows configurados"} en tu operación.</p>
           </div>
-          <Link href="/automations" className="text-xs text-muted-foreground hover:text-foreground flex gap-1 items-center">
+          <Link href={appHref("/automations")} className="text-xs text-muted-foreground hover:text-foreground flex gap-1 items-center">
             Ver automatizaciones <ChevronRight className="h-3.5 w-3.5" />
           </Link>
         </CardHeader>

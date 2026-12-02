@@ -214,7 +214,7 @@ export default function AcceptInvitePage() {
                   {connecting === "google" ? "Redirigiendo…" : "Gmail"}
                 </Button>
               </div>
-              <Button className="w-full h-10" onClick={() => router.push("/assistant")}>
+              <Button className="w-full h-10" onClick={() => router.push("/")}>
                 Continuar al centro de control
                 <ArrowRight />
               </Button>
