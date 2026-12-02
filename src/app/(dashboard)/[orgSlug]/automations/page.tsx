@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 import { type Workflow } from "@/lib/workflow-demo-data";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,7 @@ import { Activity, ArrowUpRight, CheckCircle2, Clock3, Filter, GitBranch, Loader
 type WorkflowFilter = "active" | "all" | "non_operational" | "inactive" | "unavailable";
 
 export default function AutomationsPage() {
+  const activeOrg = useActiveOrganization();
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [filter, setFilter] = useState<WorkflowFilter>("active");
   const [syncing, setSyncing] = useState(false);
@@ -160,6 +162,7 @@ export default function AutomationsPage() {
 }
 
 function WorkflowGrid({ workflows }: { workflows: Workflow[] }) {
+  const activeOrg = useActiveOrganization();
   return <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{workflows.map((workflow) => <Card key={workflow.id} className={`group transition-colors hover:border-foreground/30 ${workflow.runtimeStatus !== "active" ? "border-warning/35" : ""}`}>
     <CardContent className="p-5">
       <div className="flex items-start justify-between">
@@ -182,7 +185,7 @@ function WorkflowGrid({ workflows }: { workflows: Workflow[] }) {
         <Metric value={workflow.errors} label="Errores" danger={Boolean(workflow.errors)} />
         <Metric value={workflow.avgDuration} label="Promedio" />
       </div>
-      <Link href={`/automations/${workflow.id}`} className="mt-4 flex items-center justify-between text-sm font-bold text-foreground hover:text-foreground">
+      <Link href={activeOrg.path(`/automations/${workflow.id}`)} className="mt-4 flex items-center justify-between text-sm font-bold text-foreground hover:text-foreground">
         <span>Ver ejecuciones</span>
         <ArrowUpRight className="h-3.5 w-3.5" />
       </Link>

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 import { createAction, getOperationError } from "@/lib/actions";
 import { analyzeCaseDocuments } from "@/lib/case-documents";
 import { demoCases, type DemoCase } from "@/lib/demo-data";
@@ -368,6 +369,7 @@ async function loadCaseTimeline(detail: CaseDetail): Promise<{ events: TimelineE
 }
 
 export default function CaseDetailPage() {
+  const activeOrg = useActiveOrganization();
   const { id } = useParams<{ id: string }>();
   const [item, setItem] = useState<CaseDetail | null>(() => {
     if (!id || !isDemoId(id)) return null;
@@ -745,7 +747,7 @@ export default function CaseDetailPage() {
   if (!item) {
     return (
       <div className="space-y-6">
-        <Link href="/cases" className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
+        <Link href={activeOrg.path("/cases")} className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-3.5 w-3.5" />Volver a casos
         </Link>
         <Card>
@@ -874,7 +876,7 @@ export default function CaseDetailPage() {
   />
 
   <div className="space-y-6">
-    <Link href="/cases" className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
+    <Link href={activeOrg.path("/cases")} className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
       <ArrowLeft className="h-3.5 w-3.5" />Volver a casos
     </Link>
 
@@ -1132,7 +1134,7 @@ export default function CaseDetailPage() {
               <Sparkles />Analizar caso <ChevronRight className="ml-auto" />
             </Button>
             {pendingApproval ? (
-              <Link href="/operations?tab=approvals" className="block">
+              <Link href={activeOrg.path("/operations?tab=approvals")} className="block">
                 <Button variant="outline" className="w-full justify-start">
                   <FileText />Revisar aprobación <ChevronRight className="ml-auto" />
                 </Button>

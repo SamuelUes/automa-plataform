@@ -3,6 +3,7 @@
 import { ChangeEvent, FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 import { createAction } from "@/lib/actions";
 import { getAssistantDraft, getAssistantForm, getAssistantForms, getContextRefs, getCreationRefs, getMessageText, getTaskResults, loadCachedConversationMessages, loadConversationCreations, loadConversationMessages, saveCachedConversationMessages, type ConversationMessage, type CreationRecord } from "@/lib/conversations";
 import { useRealtimeTable } from "@/lib/supabase/realtime";
@@ -262,6 +263,7 @@ function toAssistantMessage(message: ConversationMessage): AssistantMessage {
 }
 
 export default function AssistantPage() {
+  const activeOrg = useActiveOrganization();
   const currentUser = useCurrentUser();
   const openMobileNavigation = useMobileNavigation();
   const firstName = currentUser?.fullName?.trim().split(/\s+/)[0] || null;
@@ -697,8 +699,8 @@ export default function AssistantPage() {
     const client = createClient();
     const { data: { user } } = await client.auth.getUser();
     if (!user) throw new Error("Sesión no disponible.");
-    const { data: profile } = await (client as any).from("users").select("organization_id").eq("id", user.id).single();
-    if (!profile?.organization_id) throw new Error("Organización no disponible.");
+    if (!activeOrg.organizationId) throw new Error("Organización no disponible.");
+    const profile = { organization_id: activeOrg.organizationId };
     const analysisIds: string[] = [];
     for (const file of files) {
       if (file.size > 50 * 1024 * 1024) throw new Error(`${file.name} supera el límite de 50 MB.`);
@@ -950,7 +952,7 @@ export default function AssistantPage() {
   }, [firstName, setNotice]);
 
   const startNewConversation = useCallback(() => {
-    router.push("/assistant");
+    router.push(activeOrg.path("/assistant"));
     resetConversationState();
   }, [router, resetConversationState]);
 

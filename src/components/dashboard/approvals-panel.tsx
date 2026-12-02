@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { createAction, getOperationError, type ActionType } from "@/lib/actions";
@@ -62,6 +63,7 @@ function approvalCategory(group: ApprovalGroup) {
 }
 
 export function ApprovalsPanel() {
+  const activeOrg = useActiveOrganization();
   const router = useRouter();
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [openCaseId, setOpenCaseId] = useState<string | null>(null);
@@ -283,7 +285,7 @@ export function ApprovalsPanel() {
         onSelect: () => { openGroup(actionItem); setActionItem(null); } },
       ...(actionItem.caseId ? [{ id: "case", label: "Abrir caso", description: "Consulta el contexto completo del caso relacionado.",
         icon: <BriefcaseBusiness className="h-4 w-4" />,
-        onSelect: () => { router.push(`/cases/${actionItem.caseId}`); setActionItem(null); } }] : []),
+        onSelect: () => { router.push(activeOrg.path(`/cases/${actionItem.caseId}`)); setActionItem(null); } }] : []),
     ] : []}
   />
   <OperationDialog open={Boolean(rejecting)} onOpenChange={(open) => { if (!open) { setRejecting(null); setRejectComment(""); } }}>
@@ -399,7 +401,7 @@ export function ApprovalsPanel() {
             </p>
           </div>
           {openCase.caseId && (
-            <Link href={`/cases/${openCase.caseId}`}>
+            <Link href={activeOrg.path(`/cases/${openCase.caseId}`)}>
               <Button size="sm" variant="outline">
                 <ArrowUpRight />Ver caso
               </Button>

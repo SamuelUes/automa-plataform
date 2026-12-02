@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { createAction, getOperationError } from "@/lib/actions";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -43,6 +44,7 @@ function mapDirectoryRows(rows: DirectoryRow[]): DirectoryUser[] {
 const calendarEventSelect = "id,calendar_id,event_type,connection_id,external_event_id,external_calendar_id,title,description,location,start_at,end_at,all_day,time_zone,status,organizer,attendees,meeting_url,meeting_provider,recurrence,case_id,follow_up_id,created_by_action_id";
 
 export default function CalendarPage() {
+  const activeOrg = useActiveOrganization();
   const router = useRouter();
   const eventIdFromUrl = useSearchParams().get("eventId");
   const openedEventIdRef = useRef<string | null>(null);
@@ -72,43 +74,52 @@ export default function CalendarPage() {
     const range = monthRange(cursor);
     const { data: { user } } = await client.auth.getUser();
     if (!user) throw new Error("No autenticado");
-    const [{ data: profile, error: profileError }, { data: eventRows, error: eventsError }, { data: calendarRows, error: calendarsError }, { data: connectionRows, error: connectionsError }, { data: directoryRows }] = await Promise.all([
-      client.from("users").select("role,department_id").eq("id", user.id).maybeSingle(),
+    const [{ data: eventRows, error: eventsError }, { data: calendarRows, error: calendarsError }, { data: connectionRows, error: connectionsError }, { data: directoryRows }] = await Promise.all([
       client
         .from("calendar_events")
         .select(calendarEventSelect)
+        .eq("organization_id", activeOrg.organizationId || "")
         .gte("start_at", range.from)
         .lte("start_at", range.to)
         .order("start_at", { ascending: true })
         .limit(500),
-      client.from("calendars").select("id,organization_id,name,calendar_type,user_id,department_id,is_active").eq("is_active", true).order("name"),
+      client.from("calendars").select("id,organization_id,name,calendar_type,user_id,department_id,is_active").eq("organization_id", activeOrg.organizationId || "").eq("is_active", true).order("name"),
       client
         .from("calendar_connections")
         .select("id,owner_type,user_id,department_id,provider,provider_account_email,calendars,status,last_synced_at,last_error,created_at")
+        .eq("organization_id", activeOrg.organizationId || "")
         .order("created_at", { ascending: true }),
-      client.from("users").select("id,full_name,email,avatar_url,role,department_id,departments(name)").eq("is_active", true).order("full_name"),
+      client.from("organization_members").select("role,department_id,is_active,user:users(id,full_name,email,avatar_url),department:departments(name)").eq("organization_id", activeOrg.organizationId || "").eq("is_active", true),
     ]);
-    if (profileError) throw profileError;
     if (eventsError) throw eventsError;
     if (calendarsError) throw calendarsError;
     if (connectionsError) throw connectionsError;
     setMyUserId(user.id);
-    setMyDepartmentId(profile?.department_id || null);
-    const nextRole = String(profile?.role || "viewer");
+    setMyDepartmentId(activeOrg.departmentId);
+    const nextRole = activeOrg.role;
     setRole(nextRole);
     setEvents(eventRows || []);
     setCalendars(calendarRows || []);
     setConnections(connectionRows || []);
     // directorio de personas: admin/owner → toda la organización; otros → su departamento
-    const allDirectory = mapDirectoryRows((directoryRows || []) as DirectoryRow[]);
+    const flattenedDirectory = (directoryRows || []).map((membershipRow: Record<string, unknown>) => {
+      const memberUser = Array.isArray(membershipRow.user) ? membershipRow.user[0] : membershipRow.user;
+      return {
+        ...(memberUser && typeof memberUser === "object" ? memberUser as Record<string, unknown> : {}),
+        role: membershipRow.role,
+        department_id: membershipRow.department_id,
+        departments: membershipRow.department,
+      };
+    });
+    const allDirectory = mapDirectoryRows(flattenedDirectory as DirectoryRow[]);
     setDirectory(
       directoryScopeForRole(nextRole) === "organization"
         ? allDirectory
-        : allDirectory.filter((entry) => entry.department_id === profile?.department_id),
+        : allDirectory.filter((entry) => entry.department_id === activeOrg.departmentId),
     );
     setError(null);
     setLoading(false);
-  }, [cursor]);
+  }, [cursor, activeOrg.organizationId, activeOrg.role, activeOrg.departmentId]);
 
   useEffect(() => {
     void loadData().catch((err) => {
@@ -121,6 +132,7 @@ export default function CalendarPage() {
     void (createClient() as any)
       .from("cases")
       .select("id,case_number,title")
+      .eq("organization_id", activeOrg.organizationId || "")
       .order("updated_at", { ascending: false })
       .limit(50)
       .then(({ data, error: casesError }: { data: LinkableCase[] | null; error: unknown }) => {
@@ -161,7 +173,7 @@ export default function CalendarPage() {
       setCursor(new Date(data.start_at));
       setSelectedEvent(data as CalendarEvent);
       setDialogOpen(true);
-      router.replace("/calendar", { scroll: false });
+      router.replace(activeOrg.path("/calendar"), { scroll: false });
     })();
     return () => { cancelled = true; };
   }, [calendars, eventIdFromUrl, loading, myDepartmentId, myUserId, role, router]);
@@ -381,7 +393,7 @@ export default function CalendarPage() {
             title="Sin calendarios conectados"
             description="Conecta Google Calendar u Outlook desde Configuración para ver tus eventos aquí."
             action={
-              <Link href="/settings">
+              <Link href={activeOrg.path("/settings")}>
                 <Button variant="outline" size="sm">
                   <CalendarDays className="mr-1.5 h-4 w-4" />
                   Ir a Configuración

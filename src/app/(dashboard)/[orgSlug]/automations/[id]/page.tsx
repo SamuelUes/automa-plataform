@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 import { type Workflow, type WorkflowExecution } from "@/lib/workflow-demo-data";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpRight, CheckCircle2, Loader2, Pla
 type ExecutionSortKey = "trigger" | "status" | "duration" | "started" | "finished";
 
 export default function WorkflowDetailPage() {
+  const activeOrg = useActiveOrganization();
   const { id } = useParams<{ id: string }>();
   const [workflow, setWorkflow] = useState<Workflow | null>(null);
   const [executions, setExecutions] = useState<WorkflowExecution[]>([]);
@@ -127,15 +129,15 @@ export default function WorkflowDetailPage() {
   }
 
   if (loading && !workflow) return <div className="flex min-h-64 items-center justify-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Cargando flujo…</div>;
-  if (!workflow) return <div className="space-y-6"><Link href="/automations" className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="h-3.5 w-3.5" />Volver a automatizaciones</Link><Card><CardContent className="p-8 text-center text-sm text-muted-foreground">{loadError || "Flujo no encontrado."}</CardContent></Card></div>;
+  if (!workflow) return <div className="space-y-6"><Link href={activeOrg.path("/automations")} className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="h-3.5 w-3.5" />Volver a automatizaciones</Link><Card><CardContent className="p-8 text-center text-sm text-muted-foreground">{loadError || "Flujo no encontrado."}</CardContent></Card></div>;
 
   return <div className="space-y-6">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <Link href="/automations" className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
+      <Link href={activeOrg.path("/automations")} className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
         <ArrowLeft className="h-3.5 w-3.5" />Volver a automatizaciones
       </Link>
       <Button asChild variant="outline">
-        <Link href="/automations">
+        <Link href={activeOrg.path("/automations")}>
           <Server />Ver estado general
         </Link>
       </Button>

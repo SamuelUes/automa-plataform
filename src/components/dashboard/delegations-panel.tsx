@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { createAction, getOperationError } from "@/lib/actions";
@@ -17,6 +18,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { BriefcaseBusiness, Check, MoreHorizontal, Plus, UserRound } from "lucide-react";
 
 export function DelegationsPanel() {
+  const activeOrg = useActiveOrganization();
   const router = useRouter();
   const [delegations, setDelegations] = useState<Delegation[]>([]);
   const [actionItem, setActionItem] = useState<Delegation | null>(null);
@@ -133,7 +135,7 @@ export function DelegationsPanel() {
         onSelect: () => void complete(actionItem) },
       { id: "case", label: "Abrir caso", description: "Consulta el contexto completo del asunto delegado.",
         icon: <BriefcaseBusiness className="h-4 w-4" />,
-        onSelect: () => { router.push(`/cases/${actionItem.caseId}`); setActionItem(null); } },
+        onSelect: () => { router.push(activeOrg.path(`/cases/${actionItem.caseId}`)); setActionItem(null); } },
       { id: "reassign", label: "Preparar reasignación", description: "Abre el formulario para transferir la responsabilidad.",
         workflow: "PE04",
         icon: <UserRound className="h-4 w-4" />,
