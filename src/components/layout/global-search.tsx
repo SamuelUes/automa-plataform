@@ -57,7 +57,7 @@ export function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChan
       if (item.id === "nav-emails" || item.id === "nav-approvals") return hasRole(role, "agent");
       return true;
     }),
-    [role, activeOrg]
+    [role]
   );
 
   const items = useMemo<SearchItem[]>(() => {

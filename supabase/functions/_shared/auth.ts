@@ -59,8 +59,8 @@ export type OrganizationMembership = {
  * backwards-compatible transition path; users with several memberships must
  * send the organization explicitly.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- Supabase clients are schema-generic in edge functions.
 export async function getActiveMembership(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Supabase clients are schema-generic in edge functions.
   client: { from: (table: string) => any },
   userId: string,
   requestedOrganizationId?: unknown,

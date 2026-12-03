@@ -65,7 +65,7 @@ export default function LoginPage() {
         <div className="space-y-2">
           <div className="flex justify-between items-center">
             <Label htmlFor="password">Contraseña</Label>
-            <a href="/forgot-password" className="text-xs text-muted-foreground hover:text-foreground transition-colors">¿La olvidaste?</a>
+            <Link href="/forgot-password" className="text-xs text-muted-foreground hover:text-foreground transition-colors">¿La olvidaste?</Link>
           </div>
           <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" required autoComplete="current-password" />
         </div>
