@@ -19,7 +19,7 @@ export function cors(req: Request): Record<string, string> {
     : allowedOrigins[0] || "http://localhost:3000";
   return {
     "Access-Control-Allow-Origin": allowed,
-    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, idempotency-key",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, idempotency-key, x-organization-id",
     "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
     "Vary": "Origin",
   };
