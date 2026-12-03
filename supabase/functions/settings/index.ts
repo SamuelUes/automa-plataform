@@ -23,6 +23,15 @@ function normalizeWhatsAppPhone(value: unknown) {
   return `whatsapp:${normalized}`;
 }
 
+function isValidTimeZone(value: string) {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors(req) });
@@ -122,7 +131,7 @@ Deno.serve(async (req: Request) => {
           .order("name"),
         userClient
           .from("organization_members")
-          .select("role,department_id,is_active,created_at,updated_at,user:users(id,full_name,email,avatar_url,whatsapp_phone,auth_provider,created_at,updated_at)")
+          .select("role,department_id,is_active,created_at,updated_at,user:users!organization_members_user_id_fkey(id,full_name,email,avatar_url,whatsapp_phone,auth_provider,created_at,updated_at)")
           .eq("organization_id", organizationId)
           .order("created_at"),
         userClient
@@ -177,12 +186,69 @@ Deno.serve(async (req: Request) => {
         last_sign_in_at: authMeta[u.id as string] || null,
       }));
 
+      const ownedOrganizations: Array<Record<string, unknown>> = [];
+      if (isOwner) {
+        const { data: ownedMemberships, error: ownedMembershipsError } = await userClient
+          .from("organization_members")
+          .select("organization_id")
+          .eq("user_id", user.id)
+          .eq("is_active", true)
+          .eq("role", "owner")
+          .neq("organization_id", organizationId);
+        if (ownedMembershipsError) throw ownedMembershipsError;
+
+        const ownedOrganizationIds = (ownedMemberships || []).map((row) => row.organization_id).filter(Boolean);
+        if (ownedOrganizationIds.length) {
+          const [organizationsResult, membershipsResult, departmentsResult] = await Promise.all([
+            userClient
+              .from("organizations")
+              .select("id,name,slug")
+              .in("id", ownedOrganizationIds)
+              .order("name"),
+            userClient
+              .from("organization_members")
+              .select("organization_id,role,department_id,is_active,created_at,user:users!organization_members_user_id_fkey(id,full_name,email,avatar_url)")
+              .in("organization_id", ownedOrganizationIds)
+              .order("created_at"),
+            userClient
+              .from("departments")
+              .select("id,name,organization_id")
+              .in("organization_id", ownedOrganizationIds),
+          ]);
+          if (organizationsResult.error) throw organizationsResult.error;
+          if (membershipsResult.error) throw membershipsResult.error;
+          if (departmentsResult.error) throw departmentsResult.error;
+
+          const departmentNameById = new Map((departmentsResult.data || []).map((department) => [department.id, department.name]));
+          const membersByOrganization = new Map<string, Array<Record<string, unknown>>>();
+          for (const membershipRow of membershipsResult.data || []) {
+            const memberUser = Array.isArray(membershipRow.user) ? membershipRow.user[0] : membershipRow.user;
+            const member = {
+              ...(memberUser && typeof memberUser === "object" ? memberUser as Record<string, unknown> : {}),
+              role: membershipRow.role,
+              department_id: membershipRow.department_id,
+              department_name: membershipRow.department_id ? departmentNameById.get(membershipRow.department_id) || null : null,
+              is_active: membershipRow.is_active,
+            };
+            membersByOrganization.set(membershipRow.organization_id, [...(membersByOrganization.get(membershipRow.organization_id) || []), member]);
+          }
+
+          for (const ownedOrganization of organizationsResult.data || []) {
+            ownedOrganizations.push({
+              ...ownedOrganization,
+              members: membersByOrganization.get(ownedOrganization.id) || [],
+            });
+          }
+        }
+      }
+
       return Response.json(
         {
           profile,
           organization: organization.data,
           departments: departments.data || [],
           users: usersWithSignIn,
+          owned_organizations: ownedOrganizations,
           conversations: conversations.data || [],
           cases: cases.data || [],
           commands: commands.data || [],
@@ -219,6 +285,8 @@ Deno.serve(async (req: Request) => {
 
     if (operation === "profile") {
       const fullName = typeof body.full_name === "string" ? body.full_name.trim() : "";
+      const timezoneProvided = typeof body.timezone === "string";
+      const timezone = timezoneProvided ? body.timezone.trim() : "";
 
       if (fullName.length < 2 || fullName.length > 200) {
         return Response.json(
@@ -227,9 +295,22 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      if (timezoneProvided && timezone && !isValidTimeZone(timezone)) {
+        return Response.json(
+          { error: "La zona horaria personal no es válida." },
+          { status: 422, headers: cors(req) }
+        );
+      }
+
+      const currentSettings = identity.settings && typeof identity.settings === "object" ? { ...identity.settings } : {};
+      if (timezoneProvided) {
+        if (timezone) currentSettings.timezone = timezone;
+        else delete currentSettings.timezone;
+      }
+
       const { data, error } = await userClient
         .from("users")
-        .update({ full_name: fullName, avatar_url: body.avatar_url || null })
+        .update({ full_name: fullName, avatar_url: body.avatar_url || null, settings: currentSettings })
         .eq("id", user.id)
         .select("id,full_name,email,avatar_url,role,auth_provider,settings")
         .single();
@@ -238,7 +319,10 @@ Deno.serve(async (req: Request) => {
       return Response.json({ profile: data }, { headers: cors(req) });
     }
 
-    if (!isOwner) {
+    const adminChangingOwnDepartment = profile.role === "admin"
+      && operation === "user_department"
+      && body.user_id === user.id;
+    if (!isOwner && !adminChangingOwnDepartment) {
       return Response.json(
         { error: "No tienes permisos para administrar esta configuración." },
         { status: 403, headers: cors(req) }
@@ -647,9 +731,18 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      const nextSettings = body.settings && typeof body.settings === "object" ? body.settings : {};
+      const organizationTimezone = typeof nextSettings.timezone === "string" ? nextSettings.timezone.trim() : null;
+      if (organizationTimezone && !isValidTimeZone(organizationTimezone)) {
+        return Response.json(
+          { error: "La zona horaria de la organización no es válida." },
+          { status: 422, headers: cors(req) }
+        );
+      }
+
       const { data, error } = await adminClient
         .from("organizations")
-        .update({ name, slug, settings: body.settings || {} })
+        .update({ name, slug, settings: nextSettings })
         .eq("id", organizationId)
         .select("id,name,slug,settings,is_active")
         .single();
@@ -797,6 +890,13 @@ Deno.serve(async (req: Request) => {
         return Response.json(
           { error: "Usuario no encontrado en tu organización." },
           { status: 404, headers: cors(req) }
+        );
+      }
+
+      if (userId === user.id && profile.role !== "owner" && profile.role !== "admin") {
+        return Response.json(
+          { error: "Solo un owner o admin puede cambiar su propio departamento." },
+          { status: 403, headers: cors(req) }
         );
       }
 

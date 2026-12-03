@@ -18,9 +18,10 @@ function scope(overrides: Partial<AccessScope> = {}): AccessScope {
   return { organizationId: ORG, userId: USER, role: "agent", departmentId: DEPT, level: "self", fullName: null, email: null, settings: {}, personalEmailConnectionIds: [CONN], ...overrides };
 }
 
-function adapter(user: Record<string, unknown> | null): QueryAdapter {
+function adapter(user: Record<string, unknown> | null, membership: Record<string, unknown> | null = { user_id: USER, role: "manager", department_id: DEPT, is_active: true }): QueryAdapter {
   return {
     async query(source) {
+      if (source === "organization_members") return { data: membership ? [membership] : [] };
       if (source === "users") return { data: user ? [user] : [] };
       if (source === "email_connections") return { data: [{ id: CONN }] };
       return { data: [] };
@@ -34,14 +35,19 @@ Deno.test("levelForRole maps roles to access levels", () => {
 });
 
 Deno.test("resolveAccessScope loads role, department and personal mailboxes", async () => {
-  const resolved = await resolveAccessScope(adapter({ id: USER, organization_id: ORG, role: "manager", department_id: DEPT, is_active: true }), ORG, USER);
+  const resolved = await resolveAccessScope(adapter({ id: USER, is_active: true }), ORG, USER);
   if (resolved.level !== "department" || resolved.departmentId !== DEPT || resolved.personalEmailConnectionIds[0] !== CONN) throw new Error("scope incomplete");
 });
 
 Deno.test("resolveAccessScope rejects foreign and inactive users", async () => {
-  for (const [user, code] of [[null, "USER_NOT_IN_ORGANIZATION"], [{ id: USER, role: "agent", is_active: false }, "USER_INACTIVE"]] as const) {
+  for (const [user, membership, code] of [
+    [null, null, "USER_NOT_IN_ORGANIZATION"],
+    [{ id: USER, is_active: true }, null, "USER_NOT_IN_ORGANIZATION"],
+    [{ id: USER, is_active: false }, { user_id: USER, role: "agent", is_active: true }, "USER_INACTIVE"],
+    [{ id: USER, is_active: true }, { user_id: USER, role: "agent", is_active: false }, "USER_INACTIVE"],
+  ] as const) {
     try {
-      await resolveAccessScope(adapter(user as Record<string, unknown> | null), ORG, USER);
+      await resolveAccessScope(adapter(user as Record<string, unknown> | null, membership as Record<string, unknown> | null), ORG, USER);
       throw new Error(`expected ${code}`);
     } catch (error) {
       if (!(error instanceof AccessScopeError) || error.code !== code) throw error;

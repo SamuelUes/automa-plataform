@@ -32,9 +32,18 @@ function isSafeId(value: string) {
 }
 
 export async function resolveAccessScope(adapter: QueryAdapter, organizationId: string, userId: string): Promise<AccessScope> {
+  const membershipResult = await adapter.query("organization_members", {
+    select: "user_id,role,department_id,is_active",
+    filters: [["organization_id", "eq", organizationId], ["user_id", "eq", userId]],
+    limit: 1,
+  });
+  if (membershipResult.error) throw new AccessScopeError("SCOPE_QUERY_FAILED");
+  const membership = (Array.isArray(membershipResult.data) ? membershipResult.data[0] : membershipResult.data) as Record<string, unknown> | undefined;
+  if (!membership) throw new AccessScopeError("USER_NOT_IN_ORGANIZATION");
+  if (membership.is_active === false) throw new AccessScopeError("USER_INACTIVE");
   const userResult = await adapter.query("users", {
-    select: "id,organization_id,role,department_id,is_active,full_name,email,settings",
-    filters: [["id", "eq", userId], ["organization_id", "eq", organizationId]],
+    select: "id,is_active,full_name,email,settings",
+    filters: [["id", "eq", userId]],
     limit: 1,
   });
   if (userResult.error) throw new AccessScopeError("SCOPE_QUERY_FAILED");
@@ -46,12 +55,12 @@ export async function resolveAccessScope(adapter: QueryAdapter, organizationId: 
     filters: [["organization_id", "eq", organizationId], ["owner_type", "eq", "personal"], ["user_id", "eq", userId]],
     limit: 20,
   });
-  const role = String(user.role || "viewer");
+  const role = String(membership.role || "viewer");
   return {
     organizationId,
     userId,
     role,
-    departmentId: typeof user.department_id === "string" ? user.department_id : null,
+    departmentId: typeof membership.department_id === "string" ? membership.department_id : null,
     level: levelForRole(role),
     fullName: typeof user.full_name === "string" ? user.full_name : null,
     email: typeof user.email === "string" ? user.email : null,

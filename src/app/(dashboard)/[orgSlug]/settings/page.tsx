@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,13 +21,22 @@ import { CalendarConnectionsPanel } from "@/components/dashboard/calendar-connec
 import { EmailConnectionsPanel } from "@/components/dashboard/email-connections-panel";
 import { OAuthReturnHandler } from "@/components/dashboard/oauth-return-handler";
 import { OAUTH_RESULT_MESSAGE_TYPE } from "@/lib/oauth-popup";
-import { canAccessSettingsSection } from "@/lib/permissions";
+import { canAccessSettingsSection, roleLabel } from "@/lib/permissions";
+import { cn } from "@/lib/utils";
+import {
+  MobileSettingsIndex,
+  OrgContextBar,
+  SettingsNavigation,
+  SettingsToggle,
+  StickySaveBar,
+  type SettingsSectionMeta,
+} from "@/components/settings/settings-shell";
 import { useActiveOrganization } from "@/lib/use-active-organization";
 import { FunctionsHttpError } from "@supabase/supabase-js";
 import {
   CalendarDays,
   Check,
-  ChevronRight,
+  ChevronLeft,
   CircleUserRound,
   Cpu,
   Database,
@@ -35,7 +45,6 @@ import {
   Loader2,
   Mail,
   Plus,
-  Save,
   ShieldCheck,
   SlidersHorizontal,
   TerminalSquare,
@@ -104,6 +113,21 @@ type SettingsData = {
     department_id: string | null;
     last_sign_in_at: string | null;
   }>;
+  owned_organizations: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    members: Array<{
+      id: string;
+      full_name: string | null;
+      email: string | null;
+      avatar_url: string | null;
+      role: string;
+      is_active: boolean;
+      department_id: string | null;
+      department_name: string | null;
+    }>;
+  }>;
   conversations: Array<{ id: string; case_id: string | null; title: string | null; status: string; updated_at: string }>;
   cases: Array<{ id: string; case_number: number; title: string; status: string; updated_at: string }>;
   commands: Array<{ id: string; workflow_code: string; command_type: string; status: string; payload: Record<string, unknown>; idempotency_key: string; created_at: string; decision_id: string }>;
@@ -131,35 +155,39 @@ const fallbackData: SettingsData = {
     settings: {},
   },
   organization: {
-    id: "demo-org",
-    name: "Prologistica",
-    slug: "prologistica",
+    id: "",
+    name: "",
+    slug: "",
     settings: {},
   },
   departments: [],
   users: [],
+  owned_organizations: [],
   conversations: [],
   cases: [],
   commands: [],
   email_connections: [],
 };
 
-const sections: Array<{
-  id: Section;
-  label: string;
-  icon: typeof Users;
-}> = [
-  { id: "profile", label: "Perfil", icon: CircleUserRound },
-  { id: "organization", label: "Organización", icon: Database },
-  { id: "users", label: "Usuarios y roles", icon: Users },
-  { id: "departments", label: "Departamentos", icon: SlidersHorizontal },
-  { id: "correos", label: "Correos conectados", icon: Inbox },
-  { id: "notifications", label: "Notificaciones", icon: Mail },
-  { id: "calendars", label: "Calendarios", icon: CalendarDays },
-  // { id: "ai", label: "Configuración de IA", icon: Cpu },
-  { id: "automation", label: "Automatizaciones", icon: Workflow },
-  { id: "commands", label: "Comandos", icon: TerminalSquare },
-  { id: "security", label: "Seguridad", icon: ShieldCheck },
+
+const defaultNotificationPreferences: NotificationPreferences = {
+  approval_required: true,
+  urgent_case: true,
+  workflow_failed: true,
+  follow_up_due: true,
+};
+
+const sections: Array<Omit<SettingsSectionMeta, "id"> & { id: Section }> = [
+  { id: "profile", label: "Perfil", description: "Identidad visible para tu equipo", icon: CircleUserRound, group: "personal" },
+  { id: "notifications", label: "Notificaciones", description: "Eventos que requieren tu atención", icon: Mail, group: "personal" },
+  { id: "security", label: "Seguridad", description: "Contraseña, sesiones y acceso", icon: ShieldCheck, group: "personal" },
+  { id: "organization", label: "Espacio de trabajo", description: "Identidad y configuración del tenant", icon: Database, group: "organization" },
+  { id: "users", label: "Usuarios y roles", description: "Miembros, invitaciones y permisos", icon: Users, group: "organization" },
+  { id: "departments", label: "Departamentos", description: "Equipos que reciben casos y correo", icon: SlidersHorizontal, group: "organization" },
+  { id: "correos", label: "Correos conectados", description: "Buzones personales y departamentales", icon: Inbox, group: "integrations" },
+  { id: "calendars", label: "Calendarios", description: "Disponibilidad y agenda unificada", icon: CalendarDays, group: "integrations" },
+  { id: "automation", label: "Automatización", description: "Ejecución entre Supabase y n8n", icon: Workflow, group: "integrations" },
+  { id: "commands", label: "Comandos", description: "Órdenes autorizadas hacia workflows", icon: TerminalSquare, group: "operations" },
 ];
 
 export default function SettingsPage() {
@@ -167,17 +195,21 @@ export default function SettingsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [section, setSection] = useState<Section>("profile");
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [calendarRefreshKey, setCalendarRefreshKey] = useState(0);
   const [data, setData] = useState<SettingsData>(fallbackData);
   const [profileName, setProfileName] = useState(
     fallbackData.profile.full_name || ""
   );
+  const [profileTimezone, setProfileTimezone] = useState("");
   const [orgName, setOrgName] = useState(
     fallbackData.organization?.name || ""
   );
   const [orgSlug, setOrgSlug] = useState(
     fallbackData.organization?.slug || ""
   );
+  const [orgTimezone, setOrgTimezone] = useState("");
   const [creatingNewOrganization, setCreatingNewOrganization] = useState(false);
   const [newOrgName, setNewOrgName] = useState("");
   const [newOrgSlug, setNewOrgSlug] = useState("");
@@ -190,16 +222,17 @@ export default function SettingsPage() {
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteName, setInviteName] = useState("");
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreferences>({
-    approval_required: true,
-    urgent_case: true,
-    workflow_failed: true,
-    follow_up_due: true,
-  });
+  const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreferences>(defaultNotificationPreferences);
+  const [savedNotificationPreferences, setSavedNotificationPreferences] = useState<NotificationPreferences>(defaultNotificationPreferences);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [manualInvite, setManualInvite] = useState<{ email: string; name: string } | null>(null);
   const [manualInviteLink, setManualInviteLink] = useState<string | null>(null);
+  const sectionRef = useRef<Section>(section);
+
+  useEffect(() => {
+    sectionRef.current = section;
+  }, [section]);
 
   useEffect(() => {
     void (async () => {
@@ -236,17 +269,31 @@ export default function SettingsPage() {
       setAvatarUrl(nextData.profile.avatar_url || null);
       setOrgName(nextData.organization?.name || "");
       setOrgSlug(nextData.organization?.slug || "");
+      const organizationSettings = nextData.organization?.settings;
+      setOrgTimezone(
+        organizationSettings && typeof organizationSettings.timezone === "string"
+          ? organizationSettings.timezone
+          : ""
+      );
 
       const profileSettings = nextData.profile.settings;
+      setProfileTimezone(
+        profileSettings && typeof profileSettings.timezone === "string"
+          ? profileSettings.timezone
+          : ""
+      );
       if (profileSettings && typeof profileSettings === "object") {
         const savedPreferences = (profileSettings as { notifications?: Record<string, boolean> }).notifications;
         if (savedPreferences) {
-          setNotificationPreferences((current) => ({
-            ...current,
+          const mergedPreferences = {
+            ...defaultNotificationPreferences,
             ...savedPreferences,
-          }));
+          };
+          setNotificationPreferences(mergedPreferences);
+          setSavedNotificationPreferences(mergedPreferences);
         }
       }
+      setSettingsLoaded(true);
     })();
   }, []);
 
@@ -266,7 +313,13 @@ export default function SettingsPage() {
       if (Object.keys(payload.params).length === 0) return;
       void refreshSettingsData();
       setCalendarRefreshKey((key) => key + 1);
-      router.replace(activeOrg.path(`/settings?${new URLSearchParams(payload.params).toString()}`));
+      const resultSection = payload.params.email || payload.params.email_error
+        ? "correos"
+        : payload.params.calendar || payload.params.calendar_error
+          ? "calendars"
+          : sectionRef.current;
+      setMobileDetailOpen(true);
+      router.replace(activeOrg.path(`/settings?section=${resultSection}&${new URLSearchParams(payload.params).toString()}`));
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -279,8 +332,17 @@ export default function SettingsPage() {
   useEffect(() => {
     if (!createOrganizationRequested) return;
     setSection("organization");
+    setMobileDetailOpen(true);
     if (canCreateOrganization) setCreatingNewOrganization(true);
   }, [createOrganizationRequested, canCreateOrganization]);
+
+  useEffect(() => {
+    const requestedSection = searchParams.get("section") as Section | null;
+    if (!requestedSection || !sections.some((item) => item.id === requestedSection)) return;
+    if (!canAccessSettingsSection(effectiveRole, requestedSection)) return;
+    setSection(requestedSection);
+    setMobileDetailOpen(true);
+  }, [searchParams, effectiveRole]);
 
   useEffect(() => {
     if (
@@ -294,6 +356,72 @@ export default function SettingsPage() {
   const visibleSections = sections.filter((s) =>
     canAccessSettingsSection(effectiveRole, s.id)
   );
+
+  function selectSection(nextSection: Section, openMobileDetail: boolean) {
+    setSection(nextSection);
+    setMessage(null);
+    setMobileDetailOpen(openMobileDetail);
+    window.history.replaceState(null, "", `${activeOrg.path("/settings")}?section=${nextSection}`);
+  }
+
+  const savedProfileTimezone = data.profile.settings && typeof data.profile.settings.timezone === "string"
+    ? data.profile.settings.timezone
+    : "";
+  const profileDirty = settingsLoaded && (
+    profileName !== (data.profile.full_name || "") ||
+    profileTimezone !== savedProfileTimezone
+  );
+  const savedOrgTimezone = data.organization?.settings && typeof data.organization.settings.timezone === "string"
+    ? data.organization.settings.timezone
+    : "";
+  const organizationDirty = settingsLoaded && (
+    orgName !== (data.organization?.name || "") ||
+    orgSlug !== (data.organization?.slug || "") ||
+    orgTimezone !== savedOrgTimezone
+  );
+  const notificationsDirty = settingsLoaded &&
+    JSON.stringify(notificationPreferences) !== JSON.stringify(savedNotificationPreferences);
+
+  const stickySave = (() => {
+    if (section === "profile" && profileDirty) {
+      return {
+        label: "1 cambio de perfil sin guardar.",
+        onSave: () => void save("profile", { full_name: profileName, avatar_url: avatarUrl, timezone: profileTimezone.trim() }),
+        onDiscard: () => {
+          setProfileName(data.profile.full_name || "");
+          setProfileTimezone(savedProfileTimezone);
+        },
+      };
+    }
+    if (section === "organization" && organizationDirty) {
+      return {
+        label: "Cambios de organización sin guardar.",
+        onSave: () => {
+          const nextSettings = { ...(data.organization?.settings || {}) };
+          if (orgTimezone.trim()) nextSettings.timezone = orgTimezone.trim();
+          else delete nextSettings.timezone;
+          void save("organization", {
+            name: orgName,
+            slug: orgSlug,
+            settings: nextSettings,
+          });
+        },
+        onDiscard: () => {
+          setOrgName(data.organization?.name || "");
+          setOrgSlug(data.organization?.slug || "");
+          setOrgTimezone(savedOrgTimezone);
+        },
+      };
+    }
+    if (section === "notifications" && notificationsDirty) {
+      return {
+        label: "Preferencias de notificación sin guardar.",
+        onSave: () => void save("preferences", { preferences: notificationPreferences }),
+        onDiscard: () => setNotificationPreferences(savedNotificationPreferences),
+      };
+    }
+    return null;
+  })();
 
   async function save(
     operation: string,
@@ -310,6 +438,47 @@ export default function SettingsPage() {
     });
 
     setSaving(false);
+
+    if (!error) {
+      if (operation === "profile") {
+        setData((current) => ({
+          ...current,
+          profile: {
+            ...current.profile,
+            full_name: profileName,
+            avatar_url: avatarUrl,
+            settings: (() => {
+              const nextSettings = { ...current.profile.settings };
+              if (profileTimezone.trim()) nextSettings.timezone = profileTimezone.trim();
+              else delete nextSettings.timezone;
+              return nextSettings;
+            })(),
+          },
+        }));
+      }
+      if (operation === "organization") {
+        setData((current) => ({
+          ...current,
+          organization: current.organization
+            ? {
+                ...current.organization,
+                name: orgName,
+                slug: orgSlug,
+                settings: (() => {
+                  const nextSettings = { ...current.organization?.settings };
+                  if (orgTimezone.trim()) nextSettings.timezone = orgTimezone.trim();
+                  else delete nextSettings.timezone;
+                  return nextSettings;
+                })(),
+              }
+            : current.organization,
+        }));
+      }
+      if (operation === "preferences") {
+        setSavedNotificationPreferences(notificationPreferences);
+      }
+    }
+
     setMessage(
       error
         ? await extractEdgeFunctionError(error, "No se pudo guardar la configuración.")
@@ -589,6 +758,19 @@ export default function SettingsPage() {
       <Suspense fallback={null}>
         <OAuthReturnHandler />
       </Suspense>
+       {mobileDetailOpen && (
+        <div className="lg:hidden">
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11 rounded-full border-border/80 bg-background px-4 font-medium shadow-sm"
+            onClick={() => setMobileDetailOpen(false)}
+          >
+            <ChevronLeft className="h-4 w-4" />
+            Volver a configuración
+          </Button>
+        </div>
+      )}
       <div>
         <p className="font-mono text-[11px] uppercase tracking-[.18em] text-muted-foreground mb-3">
           Panel de Control
@@ -601,41 +783,42 @@ export default function SettingsPage() {
         </p>
       </div>
 
-      <div className="grid min-w-0 gap-6 lg:grid-cols-[230px_1fr]">
-        <nav className="flex min-w-0 gap-1 overflow-x-auto pb-1 lg:block lg:space-y-1 lg:overflow-visible lg:pb-0">
-          {visibleSections.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              onClick={() => {
-                setSection(id);
-                setMessage(null);
-              }}
-              className={`flex min-w-max shrink-0 items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm transition-colors lg:w-full ${
-                section === id
-                  ? "bg-muted font-medium"
-                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span className="flex-1">{label}</span>
-              {section === id && <ChevronRight className="h-3.5 w-3.5" />}
-            </button>
-          ))}
-        </nav>
+      <OrgContextBar
+        organizationName={activeOrg.user?.organizationName || data.organization?.name || ""}
+        organizationSlug={activeOrg.organizationSlug || data.organization?.slug || orgSlug}
+        role={effectiveRole}
+        additionalOrganizations={data.owned_organizations.length}
+      />
 
-        <div className="min-w-0 space-y-5">
+      {!mobileDetailOpen && (
+        <MobileSettingsIndex
+          sections={visibleSections}
+          organizationName={activeOrg.user?.organizationName || data.organization?.name || "tu organización"}
+          onSelect={(nextSection) => selectSection(nextSection as Section, true)}
+        />
+      )}
+
+      <div className="grid min-w-0 gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
+        <div className="hidden lg:block">
+          <SettingsNavigation
+            sections={visibleSections}
+            activeSection={section}
+            onSelect={(nextSection) => selectSection(nextSection as Section, false)}
+          />
+        </div>
+
+        <div className={cn("min-w-0 space-y-5", mobileDetailOpen ? "block" : "hidden lg:block")}>
           {section === "profile" && (
             <ProfileSection
               name={profileName}
               setName={setProfileName}
+              timezone={profileTimezone}
+              setTimezone={setProfileTimezone}
               email={data.profile.email || ""}
               role={data.profile.role}
               avatarUrl={avatarUrl}
               saving={saving}
               onAvatarUpload={handleAvatarUpload}
-              onSave={() =>
-                void save("profile", { full_name: profileName, avatar_url: avatarUrl })
-              }
             />
           )}
 
@@ -645,6 +828,8 @@ export default function SettingsPage() {
               setName={setOrgName}
               slug={orgSlug}
               setSlug={setOrgSlug}
+              timezone={orgTimezone}
+              setTimezone={setOrgTimezone}
               saving={saving}
               canCreateOrganization={canCreateOrganization}
               creatingNewOrganization={creatingNewOrganization}
@@ -660,13 +845,6 @@ export default function SettingsPage() {
               newOrgTimezone={newOrgTimezone}
               setNewOrgTimezone={setNewOrgTimezone}
               onCreateOrganization={() => void createOrganization()}
-              onSave={() =>
-                void save("organization", {
-                  name: orgName,
-                  slug: orgSlug,
-                  settings: data.organization?.settings || {},
-                })
-              }
             />
           )}
 
@@ -674,6 +852,8 @@ export default function SettingsPage() {
             <UsersSection
               users={data.users}
               departments={data.departments}
+              ownedOrganizations={data.owned_organizations}
+              showOwnedOrganizations={activeOrg.role === "owner"}
               onRoleChange={(userId, role) =>
                 void save("user_role", {
                   user_id: userId,
@@ -703,6 +883,7 @@ export default function SettingsPage() {
               onCreateWithoutInvite={() => void createUserWithoutInvite()}
               onDelete={(userId) => void deleteUser(userId)}
               currentUserId={data.profile.id}
+              canEditSelfDepartment={effectiveRole === "owner" || effectiveRole === "admin"}
             />
           )}
 
@@ -732,7 +913,7 @@ export default function SettingsPage() {
                   connections={data.email_connections}
                   departments={data.departments}
                   currentUserId={data.profile.id}
-                  role={data.profile.role || "viewer"}
+                  role={effectiveRole}
                   onRefresh={() => void refreshSettingsData()}
                 />
               </Suspense>
@@ -743,12 +924,6 @@ export default function SettingsPage() {
             <NotificationsSection
               preferences={notificationPreferences}
               setPreferences={setNotificationPreferences}
-              onSave={() =>
-                void save("preferences", {
-                  preferences: notificationPreferences,
-                })
-              }
-              saving={saving}
             />
           )}
           {section === "calendars" && (
@@ -774,7 +949,16 @@ export default function SettingsPage() {
               onCreate={createCommand}
             />
           )}
-          {section === "security" && <SecuritySection role={data.profile.role || "viewer"} />}
+          {section === "security" && <SecuritySection role={effectiveRole} />}
+
+          {stickySave && (
+            <StickySaveBar
+              label={stickySave.label}
+              saving={saving}
+              onDiscard={stickySave.onDiscard}
+              onSave={stickySave.onSave}
+            />
+          )}
 
           {message && (
             <p
@@ -814,21 +998,23 @@ function SectionHeading({
 function ProfileSection({
   name,
   setName,
+  timezone,
+  setTimezone,
   email,
   role,
   avatarUrl,
   saving,
   onAvatarUpload,
-  onSave,
 }: {
   name: string;
   setName: (value: string) => void;
+  timezone: string;
+  setTimezone: (value: string) => void;
   email: string;
   role: string;
   avatarUrl: string | null;
   saving: boolean;
   onAvatarUpload: (file: File) => void;
-  onSave: () => void;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const initials = (name || "?")
@@ -854,17 +1040,12 @@ function ProfileSection({
         <CardContent className="space-y-5">
           <div className="flex items-center gap-4 pb-4 border-b">
             <div className="relative group">
-              {avatarUrl ? (
-                <img
-                  src={avatarUrl}
-                  alt={name || "Avatar"}
-                  className="h-14 w-14 rounded-full object-cover"
-                />
-              ) : (
-                <div className="h-14 w-14 rounded-full bg-primary/15 text-primary flex items-center justify-center text-lg font-semibold">
+              <Avatar className="h-14 w-14">
+                <AvatarImage src={avatarUrl || undefined} alt={name || "Avatar"} />
+                <AvatarFallback className="bg-primary/15 text-lg font-semibold text-primary">
                   {initials}
-                </div>
-              )}
+                </AvatarFallback>
+              </Avatar>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -908,6 +1089,19 @@ function ProfileSection({
               <Label htmlFor="profile-email">Correo electrónico</Label>
               <Input id="profile-email" value={email} disabled />
             </div>
+
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="profile-timezone">Zona horaria personal</Label>
+              <Input
+                id="profile-timezone"
+                value={timezone}
+                onChange={(event) => setTimezone(event.target.value)}
+                placeholder="America/Mexico_City"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Opcional. Tiene prioridad sobre la zona del navegador y de la organización para tus fechas personales.
+              </p>
+            </div>
           </div>
 
           <div className="flex items-center justify-between">
@@ -917,13 +1111,9 @@ function ProfileSection({
                 Tu rol determina las acciones disponibles.
               </p>
             </div>
-            <Badge variant="info">{role}</Badge>
+            <Badge variant="info">{roleLabel(role)}</Badge>
           </div>
 
-          <Button onClick={onSave} disabled={saving} className="w-full sm:w-fit">
-            {saving ? <Loader2 className="animate-spin" /> : <Save />}
-            Guardar cambios
-          </Button>
         </CardContent>
       </Card>
     </>
@@ -935,6 +1125,8 @@ function OrganizationSection({
   setName,
   slug,
   setSlug,
+  timezone,
+  setTimezone,
   saving,
   canCreateOrganization,
   creatingNewOrganization,
@@ -950,12 +1142,13 @@ function OrganizationSection({
   newOrgTimezone,
   setNewOrgTimezone,
   onCreateOrganization,
-  onSave,
 }: {
   name: string;
   setName: (value: string) => void;
   slug: string;
   setSlug: (value: string) => void;
+  timezone: string;
+  setTimezone: (value: string) => void;
   saving: boolean;
   canCreateOrganization: boolean;
   creatingNewOrganization: boolean;
@@ -971,7 +1164,6 @@ function OrganizationSection({
   newOrgTimezone: string;
   setNewOrgTimezone: (value: string) => void;
   onCreateOrganization: () => void;
-  onSave: () => void;
 }) {
   return (
     <>
@@ -1085,6 +1277,19 @@ function OrganizationSection({
             </p>
           </div>
 
+          <div className="space-y-2">
+            <Label htmlFor="org-timezone">Zona horaria de la organización</Label>
+            <Input
+              id="org-timezone"
+              value={timezone}
+              onChange={(event) => setTimezone(event.target.value)}
+              placeholder="America/Mexico_City"
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Se usa como respaldo cuando el usuario no tiene zona personal ni cookie del navegador.
+            </p>
+          </div>
+
           <div className="rounded-lg border bg-muted/30 p-4 flex items-start gap-3">
             <Database className="h-4 w-4 text-muted-foreground mt-0.5" />
             <div>
@@ -1095,19 +1300,25 @@ function OrganizationSection({
             </div>
           </div>
 
-          <Button onClick={onSave} disabled={saving} className="w-full sm:w-fit">
-            {saving ? <Loader2 className="animate-spin" /> : <Save />}
-            Guardar organización
-          </Button>
         </CardContent>
       </Card>
     </>
   );
 }
 
+const memberRoleLabels: Record<string, string> = {
+  owner: "Propietario",
+  admin: "Administrador",
+  manager: "Supervisor",
+  agent: "Agente",
+  viewer: "Observador",
+};
+
 function UsersSection({
   users,
   departments,
+  ownedOrganizations,
+  showOwnedOrganizations,
   onRoleChange,
   onWhatsAppChange,
   onDepartmentChange,
@@ -1122,9 +1333,12 @@ function UsersSection({
   onCreateWithoutInvite,
   onDelete,
   currentUserId,
+  canEditSelfDepartment,
 }: {
   users: SettingsData["users"];
   departments: SettingsData["departments"];
+  ownedOrganizations: SettingsData["owned_organizations"];
+  showOwnedOrganizations: boolean;
   onRoleChange: (userId: string, role: string) => void;
   onWhatsAppChange: (userId: string, whatsappPhone: string | null) => void;
   onDepartmentChange: (userId: string, departmentId: string | null) => void;
@@ -1139,6 +1353,7 @@ function UsersSection({
   onCreateWithoutInvite: () => void;
   onDelete: (userId: string) => void;
   currentUserId: string;
+  canEditSelfDepartment: boolean;
 }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -1161,105 +1376,128 @@ function UsersSection({
 
       <Card>
         <CardContent className="p-0">
-          <div className="divide-y">
+          <div className="space-y-3 p-3 sm:space-y-0 sm:p-0 sm:divide-y">
             {users.map((user) => {
               const isInvited = !user.last_sign_in_at;
               const isSelf = user.id === currentUserId;
+              const selfDepartmentLocked = isSelf && !canEditSelfDepartment;
 
               return (
               <div
                 key={user.id}
-                className="flex flex-col gap-3 sm:flex-row sm:items-center px-5 py-4"
+                className="rounded-2xl border bg-card p-4 shadow-sm sm:rounded-none sm:border-0 sm:p-0 sm:shadow-none"
               >
-                {user.avatar_url ? (
-                  <img
-                    src={user.avatar_url}
-                    alt={user.full_name || "Avatar"}
-                    className="h-8 w-8 rounded-full object-cover shrink-0"
-                  />
-                ) : (
-                  <div className="h-8 w-8 rounded-full bg-muted flex items-center justify-center text-xs font-semibold shrink-0">
-                    {(user.full_name || "?")
-                      .split(" ")
-                      .map((part) => part[0])
-                      .join("")
-                      .slice(0, 2)}
+                <div className="grid gap-4 sm:grid-cols-2 sm:px-5 sm:py-4 xl:grid-cols-[minmax(190px,1.35fr)_minmax(150px,.9fr)_minmax(150px,.9fr)_minmax(120px,.75fr)_auto] xl:items-center">
+                  <div className="flex min-w-0 items-center gap-3 sm:col-span-2 xl:col-span-1">
+                    <Avatar className="h-10 w-10 shrink-0">
+                      <AvatarImage src={user.avatar_url || undefined} alt={user.full_name || "Avatar"} />
+                      <AvatarFallback className="bg-muted text-xs font-semibold">
+                        {(user.full_name || "?")
+                          .split(" ")
+                          .map((part) => part[0])
+                          .join("")
+                          .slice(0, 2)}
+                      </AvatarFallback>
+                    </Avatar>
+
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{user.full_name || "Sin nombre"}</p>
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                        {user.email}
+                      </p>
+                    </div>
                   </div>
-                )}
 
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{user.full_name || "Sin nombre"}</p>
-                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                    {user.email}
-                  </p>
+                  <div className="space-y-1.5">
+                    <span className="block text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground sm:hidden">
+                      WhatsApp
+                    </span>
+                    <Input
+                      aria-label={`WhatsApp de ${user.full_name || user.email}`}
+                      defaultValue={user.whatsapp_phone || ""}
+                      onBlur={(event) => onWhatsAppChange(user.id, event.target.value.trim() || null)}
+                      placeholder="whatsapp:+521..."
+                      className="h-10 w-full text-xs"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="block text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground sm:hidden">
+                      Departamento
+                    </span>
+                    <select
+                      aria-label={`Departamento de ${user.full_name || user.email}`}
+                      defaultValue={user.department_id || ""}
+                      disabled={selfDepartmentLocked}
+                      title={selfDepartmentLocked ? "Solo owner/admin puede cambiar su propio departamento." : undefined}
+                      onChange={(event) =>
+                        onDepartmentChange(
+                          user.id,
+                          event.target.value || null
+                        )
+                      }
+                      className="h-10 w-full rounded-md border bg-background px-3 text-xs disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <option value="">Sin departamento</option>
+                      {departments.map((department) => (
+                        <option key={department.id} value={department.id}>
+                          {department.name}
+                        </option>
+                      ))}
+                    </select>
+                    {selfDepartmentLocked && (
+                      <p className="text-[10px] leading-snug text-muted-foreground">
+                        Tu departamento solo lo puede cambiar un owner/admin.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="block text-[10px] font-semibold uppercase tracking-[.12em] text-muted-foreground sm:hidden">
+                      Rol
+                    </span>
+                    <select
+                      aria-label={`Rol de ${user.full_name || user.email}`}
+                      defaultValue={user.role}
+                      onChange={(event) =>
+                        onRoleChange(user.id, event.target.value)
+                      }
+                      className="h-10 w-full rounded-md border bg-background px-3 text-xs"
+                    >
+                      <option value="owner">Propietario</option>
+                      <option value="admin">Administrador</option>
+                      <option value="manager">Supervisor</option>
+                      <option value="agent">Agente</option>
+                      <option value="viewer">Observador</option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 border-t pt-3 sm:col-span-2 xl:col-span-1 xl:justify-end xl:border-0 xl:pt-0">
+                    {isInvited ? (
+                      <Badge variant="warning">Invitado</Badge>
+                    ) : (
+                      <Badge variant={user.is_active ? "success" : "secondary"}>
+                        {user.is_active ? "Activo" : "Inactivo"}
+                      </Badge>
+                    )}
+
+                    <Button
+                      variant={confirmDeleteId === user.id ? "destructive" : "ghost"}
+                      size="sm"
+                      className={confirmDeleteId === user.id ? "h-10 px-3" : "h-10 w-10 shrink-0 px-0"}
+                      disabled={isSelf}
+                      onClick={() => handleDeleteClick(user.id)}
+                      aria-label={`Eliminar usuario ${user.full_name || user.email || ""}`}
+                      title={isSelf ? "No puedes eliminar tu propia cuenta" : undefined}
+                    >
+                      {confirmDeleteId === user.id ? (
+                        "¿Confirmar?"
+                      ) : (
+                        <Trash2 className="h-4 w-4" />
+                      )}
+                    </Button>
+                  </div>
                 </div>
-
-                <Input
-                  aria-label={`WhatsApp de ${user.full_name || user.email}`}
-                  defaultValue={user.whatsapp_phone || ""}
-                  onBlur={(event) => onWhatsAppChange(user.id, event.target.value.trim() || null)}
-                  placeholder="whatsapp:+521..."
-                  className="h-9 w-full text-xs sm:w-48"
-                />
-
-                <select
-                  aria-label={`Departamento de ${user.full_name || user.email}`}
-                  defaultValue={user.department_id || ""}
-                  onChange={(event) =>
-                    onDepartmentChange(
-                      user.id,
-                      event.target.value || null
-                    )
-                  }
-                  className="h-9 w-full rounded-md border bg-background px-3 text-xs sm:w-auto"
-                >
-                  <option value="">Sin departamento</option>
-                  {departments.map((department) => (
-                    <option key={department.id} value={department.id}>
-                      {department.name}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  aria-label={`Rol de ${user.full_name || user.email}`}
-                  defaultValue={user.role}
-                  onChange={(event) =>
-                    onRoleChange(user.id, event.target.value)
-                  }
-                  className="h-9 w-full rounded-md border bg-background px-3 text-xs sm:w-auto"
-                >
-                  <option value="owner">Propietario</option>
-                  <option value="admin">Administrador</option>
-                  <option value="manager">Supervisor</option>
-                  <option value="agent">Agente</option>
-                  <option value="viewer">Observador</option>
-                </select>
-
-                {isInvited ? (
-                  <Badge variant="warning">Invitado</Badge>
-                ) : (
-                  <Badge variant={user.is_active ? "success" : "secondary"}>
-                    {user.is_active ? "Activo" : "Inactivo"}
-                  </Badge>
-                )}
-
-                <Button
-                  variant={confirmDeleteId === user.id ? "destructive" : "ghost"}
-                  size="sm"
-                  className="h-8 px-2.5 shrink-0"
-                  disabled={isSelf}
-                  onClick={() => handleDeleteClick(user.id)}
-                  aria-label={`Eliminar usuario ${user.full_name || user.email || ""}`}
-                  title={isSelf ? "No puedes eliminar tu propia cuenta" : undefined}
-                >
-                  {confirmDeleteId === user.id ? (
-                    "¿Confirmar?"
-                  ) : (
-                    <Trash2 className="h-3.5 w-3.5" />
-                  )}
-                </Button>
-
               </div>
               );
             })}
@@ -1335,6 +1573,66 @@ function UsersSection({
           </div>
         </CardContent>
       </Card>
+
+      {showOwnedOrganizations ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm">Miembros de otras organizaciones</CardTitle>
+            <p className="text-xs text-muted-foreground">
+              Solo lectura. Incluye organizaciones distintas a la activa donde también eres propietario.
+            </p>
+          </CardHeader>
+          <CardContent className="p-0">
+            {ownedOrganizations.length === 0 ? (
+              <div className="px-5 py-4 text-xs text-muted-foreground">
+                No perteneces como propietario a otras organizaciones.
+              </div>
+            ) : (
+              <div className="divide-y">
+                {ownedOrganizations.map((organization) => (
+                  <div key={organization.id} className="px-5 py-4">
+                    <div className="mb-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">{organization.name}</p>
+                        <p className="truncate text-xs text-muted-foreground">/{organization.slug}</p>
+                      </div>
+                      <Badge variant="secondary">{organization.members.length} miembros</Badge>
+                    </div>
+
+                    <div className="space-y-2">
+                      {organization.members.map((member) => (
+                        <div key={`${organization.id}-${member.id}`} className="flex items-center gap-3 rounded-md border px-3 py-2">
+                          <Avatar className="h-7 w-7">
+                            <AvatarImage src={member.avatar_url || undefined} alt={member.full_name || "Avatar"} />
+                            <AvatarFallback className="text-[11px] font-semibold">
+                              {(member.full_name || "?")
+                                .split(" ")
+                                .map((part) => part[0])
+                                .join("")
+                                .slice(0, 2)}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-medium">{member.full_name || "Sin nombre"}</p>
+                            <p className="truncate text-[11px] text-muted-foreground">{member.email}</p>
+                          </div>
+                          <div className="hidden sm:block text-right">
+                            <p className="text-[11px] text-muted-foreground">{member.department_name || "Sin departamento"}</p>
+                          </div>
+                          <div className="flex flex-col items-end gap-0.5">
+                            <Badge variant="info">{memberRoleLabels[member.role] || member.role}</Badge>
+                            <span className="text-[10px] text-muted-foreground">{member.is_active ? "Activo" : "Inactivo"}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
     </>
   );
 }
@@ -1370,60 +1668,95 @@ function DepartmentsSection({
 
       <Card>
         <CardContent className="p-0">
-          <div className="divide-y">
+          <div className="space-y-3 p-3 sm:space-y-0 sm:p-0 sm:divide-y">
             {departments.map((department) => (
               <div
                 key={department.id}
-                className="flex flex-col items-start gap-3 px-4 py-4 sm:flex-row sm:items-center sm:px-5"
+                className="rounded-2xl border bg-card p-4 shadow-sm sm:rounded-none sm:border-0 sm:p-0 sm:shadow-none"
               >
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted">
-                  <Users className="h-4 w-4 text-muted-foreground" />
-                </div>
+                <div className="sm:px-5 sm:py-4">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                      <Users className="h-4 w-4" />
+                    </div>
 
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">{department.name}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    {department.description || "Sin descripción"}
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5">
-                    <Mail className="h-3 w-3" />
-                    {department.email || "Sin correo de departamento"}
-                  </p>
-                </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">{department.name}</p>
+                          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                            {department.description || "Sin descripción"}
+                          </p>
+                        </div>
+                        <Badge
+                          variant={department.is_active ? "success" : "secondary"}
+                          className="shrink-0"
+                        >
+                          {department.is_active ? "Activo" : "Inactivo"}
+                        </Badge>
+                      </div>
 
-                <Badge
-                  variant={department.is_active ? "success" : "secondary"}
-                >
-                  {department.is_active ? "Activo" : "Inactivo"}
-                </Badge>
+                      <div className="mt-3 flex items-start gap-2 rounded-lg bg-muted/45 px-3 py-2 text-xs text-muted-foreground">
+                        <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span className="min-w-0 break-all leading-relaxed">
+                          {department.email || "Sin correo de departamento"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             ))}
           </div>
 
-          <div className="border-t p-5 space-y-4">
-            <p className="text-xs font-semibold">Nuevo departamento</p>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Input
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="Nombre"
-              />
-              <Input
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-                placeholder="Descripción"
-              />
-              <Input
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="Correo del departamento (opcional)"
-                type="email"
-                className="sm:col-span-2"
-              />
+          <div className="border-t bg-muted/20 p-4 sm:p-5">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold">Nuevo departamento</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Crea un equipo para enrutar casos, correo y responsabilidades.
+                </p>
+              </div>
+              <div className="hidden h-9 w-9 items-center justify-center rounded-full bg-background text-muted-foreground sm:flex">
+                <Plus className="h-4 w-4" />
+              </div>
             </div>
 
-            <Button className="w-full sm:w-fit" onClick={onAdd} disabled={saving || !name.trim()}>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="new-department-name" className="text-xs">Nombre</Label>
+                <Input
+                  id="new-department-name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="Operaciones"
+                  className="h-10 bg-background"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="new-department-description" className="text-xs">Descripción</Label>
+                <Input
+                  id="new-department-description"
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                  placeholder="Coordinación de rutas y entregas"
+                  className="h-10 bg-background"
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="new-department-email" className="text-xs">Correo del departamento</Label>
+                <Input
+                  id="new-department-email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="operaciones@empresa.com (opcional)"
+                  type="email"
+                  className="h-10 bg-background"
+                />
+              </div>
+            </div>
+
+            <Button className="mt-4 h-10 w-full sm:w-fit" onClick={onAdd} disabled={saving || !name.trim()}>
               {saving ? <Loader2 className="animate-spin" /> : <Plus />}
               Añadir departamento
             </Button>
@@ -1437,13 +1770,9 @@ function DepartmentsSection({
 function NotificationsSection({
   preferences,
   setPreferences,
-  onSave,
-  saving,
 }: {
   preferences: Record<string, boolean>;
   setPreferences: (preferences: Record<string, boolean>) => void;
-  onSave: () => void;
-  saving: boolean;
 }) {
   const notifications = [
     [
@@ -1479,32 +1808,25 @@ function NotificationsSection({
       <Card>
         <CardContent className="divide-y p-0">
           {notifications.map(([key, title, description]) => (
-            <label key={key} className="flex items-center gap-4 px-5 py-4 cursor-pointer">
+            <div key={key} className="flex items-center gap-4 px-5 py-4">
               <div className="flex-1">
                 <p className="text-sm font-medium">{title}</p>
                 <p className="text-xs text-muted-foreground mt-1">{description}</p>
               </div>
-              <input
-                type="checkbox"
+              <SettingsToggle
                 checked={Boolean(preferences[key])}
-                onChange={(event) =>
+                onCheckedChange={(checked) =>
                   setPreferences({
                     ...preferences,
-                    [key]: event.target.checked,
+                    [key]: checked,
                   })
                 }
-                className="h-4 w-4 accent-foreground"
-                aria-label={title}
+                label={title}
               />
-            </label>
+            </div>
           ))}
         </CardContent>
       </Card>
-
-      <Button onClick={onSave} disabled={saving} className="mt-4 w-full sm:w-fit">
-        {saving ? <Loader2 className="animate-spin" /> : <Save />}
-        Guardar preferencias
-      </Button>
     </>
   );
 }
@@ -1600,18 +1922,19 @@ function AutomationSection() {
                   {description}
                 </p>
               </div>
-              <input
-                type="checkbox"
-                defaultChecked
-                className="h-4 w-4 accent-foreground"
-                aria-label={title}
-              />
+              <AutomationToggle label={title} />
             </div>
           ))}
         </CardContent>
       </Card>
     </>
   );
+}
+
+
+function AutomationToggle({ label }: { label: string }) {
+  const [enabled, setEnabled] = useState(true);
+  return <SettingsToggle checked={enabled} onCheckedChange={setEnabled} label={label} />;
 }
 
 function CommandsSection({

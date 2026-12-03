@@ -50,6 +50,30 @@ export async function getCalendarConnections(adapter: QueryAdapter, scope: Acces
   ]);
 }
 
+async function loadDepartmentMembers(adapter: QueryAdapter, scope: AccessScope) {
+  if (!scope.departmentId) return [];
+  const memberships = await query(adapter, "organization_members", {
+    select: "user_id,role,is_active",
+    filters: [["organization_id", "eq", scope.organizationId], ["department_id", "eq", scope.departmentId], ["is_active", "eq", true]],
+    limit: 100,
+  });
+  const ids = memberships.map((row) => String(row.user_id)).filter(Boolean);
+  if (!ids.length) return [];
+  const users = await query(adapter, "users", {
+    select: "id,full_name,email,is_active",
+    filters: [["id", "in", ids]],
+    order: [["full_name", true]],
+    limit: 100,
+  });
+  const userById = new Map(users.map((row) => [String(row.id), row]));
+  return memberships
+    .filter((membership) => userById.get(String(membership.user_id))?.is_active !== false)
+    .map((membership) => {
+      const user = userById.get(String(membership.user_id)) || {};
+      return { id: membership.user_id, full_name: user.full_name || null, email: user.email || null, role: membership.role, is_active: true };
+    });
+}
+
 export async function getDepartmentOverview(adapter: QueryAdapter, scope: AccessScope) {
   const org: QueryFilter = ["organization_id", "eq", scope.organizationId];
   const departmentFilter: QueryFilter[] = scope.departmentId ? [["department_id", "eq", scope.departmentId]] : caseVisibilityFilters(scope);
@@ -64,9 +88,7 @@ export async function getDepartmentOverview(adapter: QueryAdapter, scope: Access
   const inCases: QueryFilter = caseIds.length ? ["case_id", "in", caseIds] : ["id", "eq", "00000000-0000-0000-0000-000000000000"];
   const overview = await composite([
     ["department", loadDepartment(adapter, scope)],
-    ["members", scope.departmentId
-      ? query(adapter, "users", { select: "id,full_name,email,role,is_active", filters: [org, ["department_id", "eq", scope.departmentId]], order: [["full_name", true]], limit: 100 })
-      : Promise.resolve([])],
+    ["members", loadDepartmentMembers(adapter, scope)],
     ["pending_approvals", query(adapter, "approvals", { select: "id,case_id,requested_from,requested_at", filters: [org, ["status", "eq", "pending"], inCases], limit: 50 })],
     ["overdue_follow_ups", query(adapter, "follow_ups", { select: "id,case_id,scheduled_for,reason", filters: [org, ["status", "eq", "pending"], ["scheduled_for", "lte", new Date().toISOString()], inCases], order: [["scheduled_for", true]], limit: 50 })],
     ["active_delegations", query(adapter, "delegations", { select: "id,case_id,assigned_to,status,created_at", filters: [org, ["completed_at", "is", null], inCases], limit: 50 })],

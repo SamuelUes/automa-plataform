@@ -208,7 +208,13 @@ export function PulsoNav({ collapsed = false, mobile = false, onNavigate, role, 
           {modules.map(({ href, label, icon: Icon }) => {
             const badge = href === "/cases" ? badges?.cases : href === "/operations" ? badges?.approvals : undefined;
             return (
-              <Link key={href} href={modulePath(href)} title={label} aria-label={label} onClick={onNavigate} className={cn("flex items-center gap-2 rounded-[9px] border border-sidebar-border/70 bg-sidebar-foreground/[0.03] text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground", mobile ? "min-h-11 px-3" : "h-9 px-2.5")}>
+              <Link key={href} href={modulePath(href)} title={label} aria-label={label} onClick={onNavigate} className={cn(
+                "flex items-center gap-2 rounded-[9px] border transition-colors",
+                mobile
+                  ? "border-border bg-muted/45 text-foreground/75 hover:bg-muted hover:text-foreground"
+                  : "border-sidebar-border/70 bg-sidebar-foreground/[0.03] text-sidebar-foreground/60 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground",
+                mobile ? "min-h-11 px-3" : "h-9 px-2.5"
+              )}>
                 <Icon className={cn("shrink-0", mobile ? "h-4 w-4" : "h-3.5 w-3.5")} />
                 <span className={cn("min-w-0 flex-1 truncate font-medium", mobile ? "text-[12px]" : "text-[10px]")}>{label}</span>
                 {badge && <span className={cn("flex shrink-0 items-center justify-center rounded-full bg-primary font-mono font-bold text-primary-foreground", mobile ? "h-4.5 min-w-4.5 px-1 text-[10px]" : "h-4 min-w-4 px-1 text-[9px]")} aria-hidden="true">{badge}</span>}

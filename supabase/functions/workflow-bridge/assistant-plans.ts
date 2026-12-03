@@ -17,11 +17,19 @@ function requireUuids(body: Record<string, unknown>, fields: string[]) {
   if (invalid.length) throw new AssistantPlanHttpError(422, "INVALID_ASSISTANT_PLAN_REQUEST", { fields: invalid });
 }
 
+async function loadActiveMembership(admin: Admin, organizationId: string, userId: string) {
+  const { data, error } = await admin.from("organization_members")
+    .select("user_id,role,department_id,is_active")
+    .eq("organization_id", organizationId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  return data as { role: string; department_id: string | null; is_active: boolean } | null;
+}
+
 export async function validateCalendarConnection(admin: Admin, organizationId: string, userId: string, connectionId: unknown) {
   if (!isUuid(connectionId)) throw new AssistantPlanHttpError(422, "CALENDAR_CONNECTION_INVALID");
-  const { data: actor, error: actorError } = await admin.from("users")
-    .select("id,role,department_id,is_active").eq("organization_id", organizationId).eq("id", userId).maybeSingle();
-  if (actorError) throw actorError;
+  const actor = await loadActiveMembership(admin, organizationId, userId);
   const { data: connection, error: connectionError } = await admin.from("calendar_connections")
     .select("id,status,owner_type,user_id,department_id").eq("organization_id", organizationId).eq("id", connectionId).maybeSingle();
   if (connectionError) throw connectionError;
@@ -137,13 +145,7 @@ async function validateCaseActionResources(admin: Admin, organizationId: string,
         .eq("id", caseId)
         .maybeSingle();
       if (caseError) throw caseError;
-      const { data: actor, error: actorError } = await admin.from("users")
-        .select("id,role,department_id,is_active")
-        .eq("organization_id", organizationId)
-        .eq("id", userId)
-        .maybeSingle();
-      if (actorError) throw actorError;
-      const actorProfile = actor as { role: string; department_id: string | null; is_active: boolean } | null;
+      const actorProfile = await loadActiveMembership(admin, organizationId, userId);
       const visibleCase = targetCase as { assigned_to: string | null; department_id: string | null } | null;
       if (!visibleCase || !actorProfile || actorProfile.is_active === false
         || !canAccessCaseForDocumentLink({ userId, role: actorProfile.role, departmentId: actorProfile.department_id }, visibleCase)) {

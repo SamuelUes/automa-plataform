@@ -7,17 +7,28 @@ import { createAction, getOperationError } from "@/lib/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { IntegrationConnectDialog, type IntegrationProviderOption } from "@/components/dashboard/integration-connect-dialog";
 import { EmptyState, LoadingState } from "@/components/ui/states";
 import { useRealtimeTable } from "@/lib/supabase/realtime";
 import { useActiveOrganization } from "@/lib/use-active-organization";
 import { connectionStatusMeta, providerMeta, type CalendarConnection, type CalendarProvider } from "@/lib/calendar";
 import { formatRelativeTime } from "@/lib/utils";
-import { Building2, CalendarDays, Plug, Unplug } from "lucide-react";
+import { Building2, CalendarDays, Plug, Plus, Unplug } from "lucide-react";
 import { toast } from "sonner";
 
-const connectButtons: { provider: CalendarProvider; label: string }[] = [
-  { provider: "google", label: "Conectar Google Calendar" },
-  { provider: "microsoft", label: "Conectar Outlook (Microsoft 365)" },
+const calendarProviders: IntegrationProviderOption[] = [
+  {
+    id: "google",
+    label: "Google Calendar",
+    description: "Lectura de disponibilidad y creación con aprobación",
+    badge: "G",
+  },
+  {
+    id: "microsoft",
+    label: "Outlook Calendar",
+    description: "Sincronización personal mediante Microsoft 365",
+    badge: "O",
+  },
 ];
 
 export function CalendarConnectionsPanel({ refreshKey = 0 }: { refreshKey?: number }) {
@@ -27,7 +38,7 @@ export function CalendarConnectionsPanel({ refreshKey = 0 }: { refreshKey?: numb
   const [currentUserId, setCurrentUserId] = useState("");
   const [myDepartmentId, setMyDepartmentId] = useState<string | null>(null);
   const [role, setRole] = useState("viewer");
-  const [departmentId, setDepartmentId] = useState("");
+  const [connectDialogOpen, setConnectDialogOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState<CalendarProvider | null>(null);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
@@ -72,7 +83,7 @@ export function CalendarConnectionsPanel({ refreshKey = 0 }: { refreshKey?: numb
     if (refreshKey > 0) void loadConnections().catch(() => {});
   }, [refreshKey, loadConnections]);
 
-  async function connect(target: CalendarProvider, ownerType: "personal" | "department" = "personal", targetDepartmentId = departmentId) {
+  async function connect(target: CalendarProvider, ownerType: "personal" | "department" = "personal", targetDepartmentId = "") {
     if (connecting) return;
     const tab = window.open("", "_blank");
     setConnecting(target);
@@ -129,7 +140,11 @@ export function CalendarConnectionsPanel({ refreshKey = 0 }: { refreshKey?: numb
   );
   const personalConnections = visibleConnections.filter((connection) => connection.owner_type === "personal");
   const departmentConnections = visibleConnections.filter((connection) => connection.owner_type === "department");
-  const departmentConnectionExists = departmentConnections.some((connection) => connection.department_id === departmentId && connection.status !== "error");
+  const unavailableDepartmentIds = [...new Set(
+    departmentConnections
+      .filter((connection) => connection.status !== "error" && connection.department_id)
+      .map((connection) => connection.department_id as string)
+  )];
   const renderConnection = (connection: CalendarConnection) => {
     const status = connectionStatusMeta[connection.status];
     const lastError = connection.last_error && typeof connection.last_error === "object"
@@ -140,35 +155,42 @@ export function CalendarConnectionsPanel({ refreshKey = 0 }: { refreshKey?: numb
       ? connection.user_id === currentUserId || canManageDepartments
       : canManageDepartments;
     return (
-      <div key={connection.id} className="flex flex-wrap items-center gap-3 rounded-md border px-3 py-2.5">
-        <span className={`h-2.5 w-2.5 rounded-full ${providerMeta[connection.provider].dotClass}`} />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{providerMeta[connection.provider].label} · {connection.provider_account_email || "Cuenta sin identificar"}</p>
-          <p className="text-xs text-muted-foreground">
-            {connection.owner_type === "department" ? `Departamento · ${department?.name || "sin asignar"}` : "Personal"}
-            {" · "}{connection.last_synced_at ? `Último sync ${formatRelativeTime(connection.last_synced_at)}` : "Sin sincronizar todavía"}
-            {lastError ? ` · ${lastError}` : ""}
-          </p>
+      <div key={connection.id} className="rounded-xl border bg-background px-3.5 py-3 shadow-sm sm:flex sm:items-center sm:gap-3 sm:rounded-md sm:py-2.5 sm:shadow-none">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${providerMeta[connection.provider].dotClass}`} />
+          <div className="min-w-0 flex-1">
+            <p className="break-all text-sm font-medium leading-snug sm:truncate">
+              {providerMeta[connection.provider].label} · {connection.provider_account_email || "Cuenta sin identificar"}
+            </p>
+            <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs leading-relaxed text-muted-foreground">
+              <span>{connection.owner_type === "department" ? `Departamento · ${department?.name || "sin asignar"}` : "Personal"}</span>
+              <span aria-hidden="true">·</span>
+              <span>{connection.last_synced_at ? `Último sync ${formatRelativeTime(connection.last_synced_at)}` : "Sin sincronizar todavía"}</span>
+              {lastError ? <span className="basis-full text-destructive">{lastError}</span> : null}
+            </p>
+          </div>
         </div>
-        <Badge variant={status.variant}>{status.label}</Badge>
-        {canDisconnect && (
-          connection.status !== "paused" ? (
-            <Button variant="ghost" size="sm" disabled={disconnecting === connection.id} onClick={() => void disconnect(connection)}>
-              <Unplug className="mr-1.5 h-3.5 w-3.5" />
-              {disconnecting === connection.id ? "Pausando…" : "Desconectar"}
-            </Button>
-          ) : (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={connecting !== null}
-              onClick={() => void connect(connection.provider, connection.owner_type, connection.department_id || "")}
-            >
-              <Plug className="mr-1.5 h-3.5 w-3.5" />
-              {connecting === connection.provider ? "Redirigiendo…" : "Reconectar"}
-            </Button>
-          )
-        )}
+        <div className="mt-3 flex items-center justify-between gap-2 border-t pl-7 pt-3 sm:mt-0 sm:shrink-0 sm:justify-end sm:border-0 sm:pl-0 sm:pt-0">
+          <Badge variant={status.variant}>{status.label}</Badge>
+          {canDisconnect && (
+            connection.status !== "paused" ? (
+              <Button variant="ghost" size="sm" disabled={disconnecting === connection.id} onClick={() => void disconnect(connection)}>
+                <Unplug className="mr-1.5 h-3.5 w-3.5" />
+                {disconnecting === connection.id ? "Pausando…" : "Desconectar"}
+              </Button>
+            ) : (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={connecting !== null}
+                onClick={() => void connect(connection.provider, connection.owner_type, connection.department_id || "")}
+              >
+                <Plug className="mr-1.5 h-3.5 w-3.5" />
+                {connecting === connection.provider ? "Redirigiendo…" : "Reconectar"}
+              </Button>
+            )
+          )}
+        </div>
       </div>
     );
   };
@@ -176,47 +198,46 @@ export function CalendarConnectionsPanel({ refreshKey = 0 }: { refreshKey?: numb
   return (
     <div className="space-y-5">
       <Card>
-        <CardHeader><CardTitle className="text-sm">Conectar un calendario personal</CardTitle></CardHeader>
-        <CardContent className="space-y-4">
-          <p className="text-xs text-muted-foreground">Conecta tu calendario personal para ver y sincronizar tu agenda individual.</p>
-          <div className="flex flex-wrap gap-2">
-            {connectButtons.map((button) => (
-              <Button key={button.provider} variant="outline" onClick={() => void connect(button.provider)} disabled={connecting !== null}>
-                <Plug className="mr-2 h-4 w-4" />
-                {connecting === button.provider ? "Redirigiendo…" : button.label}
-              </Button>
-            ))}
+        <CardHeader className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <div>
+            <CardTitle className="text-sm">Conectar un calendario</CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Elige proveedor y alcance antes de iniciar la autorización OAuth.
+            </p>
+          </div>
+          <Button onClick={() => setConnectDialogOpen(true)} disabled={connecting !== null}>
+            <Plus className="h-4 w-4" />
+            Conectar calendario
+          </Button>
+        </CardHeader>
+        <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+          <div className="rounded-xl bg-muted/35 p-4 text-sm text-muted-foreground">
+            Los calendarios personales sincronizan tu agenda individual. Los departamentales solo están disponibles para owner/admin.
           </div>
         </CardContent>
       </Card>
 
-      {canManageDepartments && departments.length > 0 && (
-        <Card>
-          <CardHeader><CardTitle className="flex items-center gap-2 text-sm"><Building2 className="h-4 w-4" />Conectar calendario departamental</CardTitle></CardHeader>
-          <CardContent className="flex flex-wrap items-center gap-2">
-            <select aria-label="Departamento" value={departmentId} onChange={(event) => setDepartmentId(event.target.value)} className="h-9 rounded-md border bg-background px-3 text-sm">
-              <option value="">Selecciona departamento…</option>
-              {departments.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
-            </select>
-            {connectButtons.map((button) => (
-              <Button key={button.provider} variant="outline" size="sm" disabled={!departmentId || departmentConnectionExists || connecting !== null} onClick={() => void connect(button.provider, "department")}>
-                <Plug className="mr-1.5 h-3.5 w-3.5" />{button.label}
-              </Button>
-            ))}
-            {departmentConnectionExists && <p className="basis-full text-xs text-muted-foreground">Este departamento ya tiene una cuenta externa configurada.</p>}
-          </CardContent>
-        </Card>
-      )}
-
       <Card>
-        <CardHeader><CardTitle className="text-sm">Conexiones registradas</CardTitle></CardHeader>
-        <CardContent className="space-y-4">
+        <CardHeader className="p-4 sm:p-6"><CardTitle className="text-sm">Conexiones registradas</CardTitle></CardHeader>
+        <CardContent className="space-y-4 p-4 pt-0 sm:p-6 sm:pt-0">
           {loading && <LoadingState label="Cargando conexiones…" />}
           {!loading && visibleConnections.length === 0 && <EmptyState title="Sin conexiones" description="Conecta un calendario para ver los eventos unificados." action={<CalendarDays className="h-8 w-8 text-muted-foreground/40" />} />}
           {personalConnections.length > 0 && <section className="space-y-2"><p className="text-xs font-semibold uppercase tracking-[.1em] text-muted-foreground">Calendarios personales</p>{personalConnections.map(renderConnection)}</section>}
           {departmentConnections.length > 0 && <section className="space-y-2"><p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[.1em] text-muted-foreground"><Building2 className="h-3.5 w-3.5" />Calendarios departamentales</p>{departmentConnections.map(renderConnection)}</section>}
         </CardContent>
       </Card>
+
+      <IntegrationConnectDialog
+        open={connectDialogOpen}
+        type="calendar"
+        providers={calendarProviders}
+        departments={departments}
+        canManageDepartments={canManageDepartments}
+        unavailableDepartmentIds={unavailableDepartmentIds}
+        connecting={connecting}
+        onOpenChange={setConnectDialogOpen}
+        onConnect={(provider, ownerType, targetDepartmentId) => connect(provider, ownerType, targetDepartmentId)}
+      />
     </div>
   );
 }

@@ -8,7 +8,7 @@ Deno.test("calendar confirmation validates the actual active authorized calendar
   const actor = { role: "agent", department_id: null, is_active: true };
   let connection: Record<string, unknown> | null = { status: "active", owner_type: "personal", user_id: id };
   const admin = { from(table: string) {
-    const chain = { select: () => chain, eq: () => chain, maybeSingle: () => Promise.resolve({ data: table === "users" ? actor : connection, error: null }) };
+    const chain = { select: () => chain, eq: () => chain, maybeSingle: () => Promise.resolve({ data: table === "organization_members" ? actor : connection, error: null }) };
     return chain;
   } };
   await validateCalendarConnection(admin as never, id, id, id);

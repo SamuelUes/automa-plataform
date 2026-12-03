@@ -103,7 +103,8 @@ const DEPT = "00000000-0000-4000-8000-000000000007";
 Deno.test("calendar connections tool returns calendar connections without mailboxes", async () => {
   const adapter: QueryAdapter = { async query(source) {
     if (source === "conversations") return { data: [{ id: CONVERSATION, organization_id: ORG, user_id: USER, case_id: null, conversation_type: "assistant" }] };
-    if (source === "users") return { data: [{ id: USER, organization_id: ORG, role: "agent", department_id: DEPT, is_active: true }] };
+    if (source === "organization_members") return { data: [{ user_id: USER, organization_id: ORG, role: "agent", department_id: DEPT, is_active: true }] };
+    if (source === "users") return { data: [{ id: USER, is_active: true, full_name: "Ana" }] };
     if (source === "calendar_connections") return { data: [{ id: "calendar-id", status: "active" }] };
     return { data: [] };
   } };
@@ -121,7 +122,8 @@ function scopedAdapter(options: { role?: string; conversationUserId?: string | n
       recorded.push({ source, filters: (spec.filters || []) as Array<[string, string, unknown]> });
       if (source === options.fail) return { data: null, error: new Error("down") };
       if (source === "conversations" && spec.select.includes("conversation_type")) return { data: [{ id: CONVERSATION, organization_id: ORG, user_id: options.conversationUserId === undefined ? USER : options.conversationUserId, case_id: options.conversationCaseId || null, conversation_type: options.conversationCaseId ? "case" : "assistant", last_activity_at: "2026-10-04T19:30:00.000Z" }] };
-      if (source === "users") return { data: [{ id: USER, organization_id: ORG, role: options.role || "agent", department_id: DEPT, is_active: true, full_name: "Ana" }] };
+      if (source === "organization_members") return { data: [{ user_id: USER, organization_id: ORG, role: options.role || "agent", department_id: DEPT, is_active: true }] };
+      if (source === "users") return { data: [{ id: USER, is_active: true, full_name: "Ana" }] };
       if (source === "email_connections") return { data: [] };
       if (source === "cases" && options.caseRow) return { data: [options.caseRow] };
       if (source === "documents") return { data: options.documents || [] };
@@ -268,8 +270,8 @@ Deno.test("case bundle resolves the assigned user within the organization", asyn
   const { adapter, recorded } = scopedAdapter({ caseRow: { id: CASE_A, organization_id: ORG, department_id: DEPT, assigned_to: USER, contact_id: null } });
   const bundle = await executeContextBroker(adapter, scopedRequest("get_case_bundle", { case_id: CASE_A })) as { data: Record<string, unknown> };
   if ((bundle.data.assigned_user as { full_name?: string })?.full_name !== "Ana") throw new Error("missing assigned user name");
-  const lookup = recorded.find((entry) => entry.source === "users" && entry.filters.some(([column, , value]) => column === "id" && value === USER));
-  if (!lookup?.filters.some(([column, , value]) => column === "organization_id" && value === ORG)) throw new Error("assigned user lookup must be scoped to organization");
+  const lookup = recorded.find((entry) => entry.source === "organization_members" && entry.filters.some(([column, , value]) => column === "user_id" && value === USER));
+  if (!lookup?.filters.some(([column, , value]) => column === "organization_id" && value === ORG)) throw new Error("assigned user lookup must use the organization membership");
 });
 
 Deno.test("v3 case snapshot includes case documents, analyses, drafts and calendar events", async () => {
@@ -329,7 +331,8 @@ Deno.test("get_orchestration_status selects confirmation_challenge for pending c
   const adapter: QueryAdapter = {
     async query(source, spec) {
       if (source === "conversations") return { data: [{ id: CONVERSATION, organization_id: ORG, user_id: USER, case_id: null, conversation_type: "assistant" }] };
-      if (source === "users") return { data: [{ id: USER, organization_id: ORG, role: "agent", department_id: DEPT, is_active: true }] };
+      if (source === "organization_members") return { data: [{ user_id: USER, organization_id: ORG, role: "agent", department_id: DEPT, is_active: true }] };
+      if (source === "users") return { data: [{ id: USER, is_active: true }] };
       if (source === "assistant_orchestration_tasks") { select = spec.select; return { data: [] }; }
       return { data: [] };
     },

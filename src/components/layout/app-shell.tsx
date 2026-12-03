@@ -94,7 +94,7 @@ function NavContent({ collapsed, onNavigate, badges, role, showLogo = true, mobi
     )}
   </div>}
   {canAccessPath(role, "/assistant") && <div className={cn("mb-4", collapsed && "mb-6")}>
-    <Link href={orgSlug ? orgPath(orgSlug, "/assistant") : "/assistant"} onClick={onNavigate} title={collapsed ? "Pulso" : undefined} className={cn("group flex items-center gap-3 rounded-md text-[13px] font-semibold transition-colors", mobile ? "min-h-12 px-3" : "h-10 px-3", "bg-primary/10 text-sidebar-foreground hover:bg-primary/15", collapsed && "justify-center px-0")}>
+    <Link href={orgSlug ? orgPath(orgSlug, "/assistant") : "/assistant"} onClick={onNavigate} title={collapsed ? "Pulso" : undefined} className={cn("group flex items-center gap-3 rounded-md text-[13px] font-semibold transition-colors", mobile ? "min-h-12 px-3" : "h-10 px-3", "bg-primary/10 hover:bg-primary/15", mobile ? "text-foreground" : "text-sidebar-foreground", collapsed && "justify-center px-0")}>
       <Bot className="h-4 w-4 shrink-0 text-primary" />
       {!collapsed && <span className="flex min-w-0 flex-1 items-center justify-between gap-2 truncate">
         <span className="truncate">Pulso</span>
@@ -279,19 +279,20 @@ export function AppShell({
           <div className="mx-auto mt-3 h-1.5 w-10 rounded-full bg-border" aria-hidden="true" />
           <SheetTitle className="px-5">{isAssistant ? "Pulso" : "Plataforma"}</SheetTitle>
           <div className="min-h-0 overflow-y-auto px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-            <div className="mb-4">
-              <OrganizationSwitcher
-                activeSlug={currentUser.organizationSlug}
-                activeName={currentUser.organizationName}
-                organizations={organizations}
-              />
-            </div>
-            <div className="mb-5 flex items-center gap-3 border-b pb-4">
+            <div className="mb-4 flex items-center gap-3 border-b pb-4">
               <Avatar className="h-10 w-10">
                 {currentUser.avatarUrl && <AvatarImage src={currentUser.avatarUrl} alt={currentUser.fullName} />}
                 <AvatarFallback className="bg-primary/20 text-primary">{getInitials(currentUser.fullName)}</AvatarFallback>
               </Avatar>
               <div className="min-w-0"><p className="truncate text-sm font-semibold">{currentUser.fullName}</p><p className="text-xs text-muted-foreground">{roleLabel(currentUser.role)}</p></div>
+            </div>
+            <div className="mb-5">
+              <OrganizationSwitcher
+                activeSlug={currentUser.organizationSlug}
+                activeName={currentUser.organizationName}
+                organizations={organizations}
+                mobile
+              />
             </div>
             {isAssistant
               ? <PulsoNav mobile onNavigate={() => setMobileOpen(false)} badges={navBadges} role={currentUser.role} showLogo={false} />

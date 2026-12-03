@@ -104,7 +104,7 @@ Deno.serve(async (req: Request) => {
       emailsQuery,
       client.from("contacts").select("id,name,email,phone,company,updated_at").eq("organization_id", organizationId).or(`name.ilike.${pattern},email.ilike.${pattern},company.ilike.${pattern}`).limit(8),
       actionsQuery,
-      client.from("organization_members").select("role,department_id,user:users(id,full_name,email,is_active),department:departments(name)").eq("organization_id", organizationId).eq("is_active", true).limit(100),
+      client.from("organization_members").select("role,department_id,user:users!organization_members_user_id_fkey(id,full_name,email,is_active),department:departments(name)").eq("organization_id", organizationId).eq("is_active", true).limit(100),
       client.from("departments").select("id,name,description").eq("organization_id", organizationId).eq("is_active", true).ilike("name", pattern).limit(8),
       client.from("calendar_events").select("id,title,start_at,end_at,all_day,case_id,calendars(name,calendar_type)").eq("organization_id", organizationId).neq("status", "cancelled").gte("end_at", new Date().toISOString()).ilike("title", pattern).order("start_at", { ascending: true }).limit(8),
       client.from("conversations").select("id,title,conversation_type,case_id,updated_at").eq("organization_id", organizationId).eq("is_show", true).in("conversation_type", ["case", "assistant"]).ilike("title", pattern).order("updated_at", { ascending: false }).limit(8),

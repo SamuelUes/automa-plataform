@@ -6,10 +6,11 @@ import { createAction, getOperationError } from "@/lib/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { IntegrationConnectDialog, type IntegrationProviderOption } from "@/components/dashboard/integration-connect-dialog";
 import { EmptyState } from "@/components/ui/states";
 import { providerMeta } from "@/lib/calendar";
 import { formatRelativeTime } from "@/lib/utils";
-import { Building2, AlertCircle, Inbox, Plug, Unplug } from "lucide-react";
+import { Building2, AlertCircle, Inbox, Plug, Plus, Unplug } from "lucide-react";
 import { toast } from "sonner";
 
 export type EmailConnection = {
@@ -33,6 +34,21 @@ const statusMeta: Record<string, { label: string; variant: "secondary" | "warnin
   paused: { label: "Pausada", variant: "outline" },
   error: { label: "Error", variant: "destructive" },
 };
+
+const emailProviders: IntegrationProviderOption[] = [
+  {
+    id: "microsoft",
+    label: "Microsoft 365",
+    description: "Buzón personal con lectura y envío delegado",
+    badge: "M365",
+  },
+  {
+    id: "google",
+    label: "Gmail",
+    description: "Buzón personal o departamento de solo lectura",
+    badge: "GM",
+  },
+];
 
 const errorMeta: Record<string, string> = {
   provider_access_denied: "Cancelaste la autorización en el proveedor.",
@@ -59,7 +75,7 @@ export function EmailConnectionsPanel({
 }) {
   const [connecting, setConnecting] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
-  const [departmentId, setDepartmentId] = useState("");
+  const [connectDialogOpen, setConnectDialogOpen] = useState(false);
   const searchParams = useSearchParams();
 
   const connectedParam = searchParams.get("email");
@@ -140,82 +156,30 @@ export function EmailConnectionsPanel({
         </div>
       )}
       <Card>
-        <CardHeader>
-          <CardTitle className="text-sm">Conectar un buzón</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <p className="text-xs text-muted-foreground">
-            Se abrirá una pestaña con la autorización del proveedor; al completarla se cierra
-            sola y esta página se actualiza. Tu buzón personal permite leer y enviar; los buzones
-            de departamento solo se leen y enlazan a casos.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              onClick={() => void connect("microsoft", "personal")}
-              disabled={connecting !== null}
-            >
-              <Plug className="mr-2 h-4 w-4" />
-              {connecting === "microsoft" ? "Redirigiendo…" : "Conectar Microsoft 365"}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => void connect("google", "personal")}
-              disabled={connecting !== null}
-            >
-              <Plug className="mr-2 h-4 w-4" />
-              {connecting === "google" ? "Redirigiendo…" : "Conectar Gmail"}
-            </Button>
+        <CardHeader className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <div>
+            <CardTitle className="text-sm">Conectar un buzón</CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Se abrirá una pestaña con la autorización del proveedor; al completarla se cierra sola y esta página se actualiza.
+            </p>
           </div>
-          {canManageDepartments && departments.length > 0 && (
-            <div className="rounded-md border bg-muted/20 p-3 space-y-2">
-              <p className="text-xs font-semibold flex items-center gap-1.5">
-                <Building2 className="h-3.5 w-3.5" />
-                Buzón de departamento (solo lectura)
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Departamento"
-                  value={departmentId}
-                  onChange={(event) => setDepartmentId(event.target.value)}
-                  className="h-9 rounded-md border bg-background px-3 text-sm"
-                >
-                  <option value="">Selecciona departamento…</option>
-                  {departments.map((department) => (
-                    <option key={department.id} value={department.id}>
-                      {department.name}{department.email ? ` · ${department.email}` : ""}
-                    </option>
-                  ))}
-                </select>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={!departmentId || connecting !== null}
-                  onClick={() => void connect("microsoft", "department", departmentId)}
-                >
-                  <Plug className="mr-1.5 h-3.5 w-3.5" />
-                  Microsoft 365
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={!departmentId || connecting !== null}
-                  onClick={() => void connect("google", "department", departmentId)}
-                >
-                  <Plug className="mr-1.5 h-3.5 w-3.5" />
-                  Gmail
-                </Button>
-              </div>
-            </div>
-          )}
+          <Button onClick={() => setConnectDialogOpen(true)} disabled={connecting !== null}>
+            <Plus className="h-4 w-4" />
+            Conectar correo
+          </Button>
+        </CardHeader>
+        <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+          <div className="rounded-xl bg-muted/35 p-4 text-sm text-muted-foreground">
+            Tu buzón personal permite leer y enviar; los buzones de departamento solo se leen y enlazan a casos.
+          </div>
         </CardContent>
       </Card>
 
       <Card>
-        <CardHeader>
+        <CardHeader className="p-4 sm:p-6">
           <CardTitle className="text-sm">Buzones registrados</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="space-y-3 p-4 pt-0 sm:p-6 sm:pt-0">
           {connections.length === 0 && (
             <EmptyState
               title="Sin buzones conectados"
@@ -242,47 +206,53 @@ export function EmailConnectionsPanel({
               : "";
             const department = departments.find((item) => item.id === connection.department_id);
             return (
-              <div key={connection.id} className="flex flex-wrap items-center gap-3 rounded-md border px-3 py-2.5">
-                <span className={`h-2.5 w-2.5 rounded-full ${providerMeta[connection.provider as "google" | "microsoft"]?.dotClass || "bg-muted-foreground"}`} />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">
-                    {connection.provider_account_email || "Cuenta sin identificar"}
-                  </p>
-                  <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-                    {connection.owner_type === "department"
-                      ? <><Building2 className="h-3 w-3" /> {department?.name || "Departamento sin asignar"} · solo lectura</>
-                      : <><Inbox className="h-3 w-3" /> Personal · cuenta conectada</>}
-                    {" · "}
-                    {connection.last_synced_at
-                      ? `Último sync ${formatRelativeTime(connection.last_synced_at)}`
-                      : "Sin sincronizar todavía"}
-                    {lastError ? ` · ${lastError}` : ""}
-                  </p>
+              <div key={connection.id} className="rounded-xl border bg-background px-3.5 py-3 shadow-sm sm:flex sm:items-center sm:gap-3 sm:rounded-md sm:py-2.5 sm:shadow-none">
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                  <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${providerMeta[connection.provider as "google" | "microsoft"]?.dotClass || "bg-muted-foreground"}`} />
+                  <div className="min-w-0 flex-1">
+                    <p className="break-all text-sm font-medium leading-snug sm:truncate">
+                      {connection.provider_account_email || "Cuenta sin identificar"}
+                    </p>
+                    <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs leading-relaxed text-muted-foreground">
+                      {connection.owner_type === "department"
+                        ? <><Building2 className="h-3 w-3 shrink-0" /> <span>{department?.name || "Departamento sin asignar"} · solo lectura</span></>
+                        : <><Inbox className="h-3 w-3 shrink-0" /> <span>Personal · cuenta conectada</span></>}
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {connection.last_synced_at
+                          ? `Último sync ${formatRelativeTime(connection.last_synced_at)}`
+                          : "Sin sincronizar todavía"}
+                      </span>
+                      {lastError ? <span className="basis-full text-destructive">{lastError}</span> : null}
+                    </p>
+                  </div>
                 </div>
-                <Badge variant={status.variant}>{status.label}</Badge>
-                {(canManageDepartments || (connection.owner_type === "personal" && connection.user_id === currentUserId)) && (
-                  connection.status !== "paused" ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={disconnecting === connection.id}
-                      onClick={() => void disconnect(connection)}
-                    >
-                      <Unplug className="mr-1.5 h-3.5 w-3.5" />
-                      {disconnecting === connection.id ? "Pausando…" : "Desconectar"}
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={connecting !== null}
-                      onClick={() => void connect(connection.provider as "google" | "microsoft", connection.owner_type, connection.department_id || undefined)}
-                    >
-                      <Plug className="mr-1.5 h-3.5 w-3.5" />
-                      {connecting === connection.provider ? "Redirigiendo…" : "Reconectar"}
-                    </Button>
-                  )
-                )}
+                <div className="mt-3 flex items-center justify-between gap-2 border-t pl-7 pt-3 sm:mt-0 sm:shrink-0 sm:justify-end sm:border-0 sm:pl-0 sm:pt-0">
+                  <Badge variant={status.variant}>{status.label}</Badge>
+                  {(canManageDepartments || (connection.owner_type === "personal" && connection.user_id === currentUserId)) && (
+                    connection.status !== "paused" ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={disconnecting === connection.id}
+                        onClick={() => void disconnect(connection)}
+                      >
+                        <Unplug className="mr-1.5 h-3.5 w-3.5" />
+                        {disconnecting === connection.id ? "Pausando…" : "Desconectar"}
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={connecting !== null}
+                        onClick={() => void connect(connection.provider as "google" | "microsoft", connection.owner_type, connection.department_id || undefined)}
+                      >
+                        <Plug className="mr-1.5 h-3.5 w-3.5" />
+                        {connecting === connection.provider ? "Redirigiendo…" : "Reconectar"}
+                      </Button>
+                    )
+                  )}
+                </div>
               </div>
             );
               })}
@@ -290,6 +260,17 @@ export function EmailConnectionsPanel({
           ) : null)}
         </CardContent>
       </Card>
+
+      <IntegrationConnectDialog
+        open={connectDialogOpen}
+        type="email"
+        providers={emailProviders}
+        departments={departments}
+        canManageDepartments={canManageDepartments}
+        connecting={connecting}
+        onOpenChange={setConnectDialogOpen}
+        onConnect={(provider, ownerType, targetDepartmentId) => connect(provider, ownerType, targetDepartmentId)}
+      />
     </div>
   );
 }

@@ -48,6 +48,18 @@ export async function myConversationIds(adapter: QueryAdapter, scope: AccessScop
   return data.map((row) => String(row.id));
 }
 
+async function loadMemberUser(adapter: QueryAdapter, organizationId: string, userId: unknown) {
+  if (typeof userId !== "string") return null;
+  const memberships = await query(adapter, "organization_members", {
+    select: "user_id",
+    filters: [["organization_id", "eq", organizationId], ["user_id", "eq", userId], ["is_active", "eq", true]],
+    limit: 1,
+  });
+  if (!memberships.length) return null;
+  const users = await query(adapter, "users", { select: "id,full_name", filters: [["id", "eq", userId]], limit: 1 });
+  return users[0] || null;
+}
+
 export async function getCaseBundle(adapter: QueryAdapter, scope: AccessScope, caseId: string, conversationId?: string | null) {
   const caseRow = await loadVisibleCase(adapter, scope, caseId);
   const org: QueryFilter = ["organization_id", "eq", scope.organizationId];
@@ -126,7 +138,7 @@ export async function getCaseBundle(adapter: QueryAdapter, scope: AccessScope, c
       limit: 20,
     }).then((data) => trimRows(data, { description: 1000, attendees: 1000 }))],
     ["contact", caseRow.contact_id ? query(adapter, "contacts", { select: "id,name,email,phone,company", filters: [org, ["id", "eq", caseRow.contact_id]], limit: 1 }).then((data) => data[0] || null) : Promise.resolve(null)],
-    ["assigned_user", caseRow.assigned_to ? query(adapter, "users", { select: "id,full_name", filters: [org, ["id", "eq", caseRow.assigned_to]], limit: 1 }).then((data) => data[0] || null) : Promise.resolve(null)],
+    ["assigned_user", caseRow.assigned_to ? loadMemberUser(adapter, scope.organizationId, caseRow.assigned_to) : Promise.resolve(null)],
   ]);
   const emails = Array.isArray(bundle.data.emails) ? bundle.data.emails as Array<Record<string, unknown>> : [];
   const emailIds = emails.map((email) => email.id).filter((id): id is string => typeof id === "string");

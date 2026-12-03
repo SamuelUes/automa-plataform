@@ -18,11 +18,13 @@ export function OrganizationSwitcher({
   activeName,
   organizations,
   collapsed = false,
+  mobile = false,
 }: {
   activeSlug: string;
   activeName: string;
   organizations: OrganizationMembershipSummary[];
   collapsed?: boolean;
+  mobile?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -42,7 +44,13 @@ export function OrganizationSwitcher({
       <SheetTrigger asChild>
         <button
           type="button"
-          className={cn("flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs text-sidebar-foreground/75 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground", collapsed && "justify-center px-0")}
+          className={cn(
+            "flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs transition-colors",
+            mobile
+              ? "text-foreground/75 hover:bg-muted hover:text-foreground"
+              : "text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-foreground",
+            collapsed && "justify-center px-0"
+          )}
           aria-label="Cambiar organización"
           title={collapsed ? activeName : undefined}
         >
@@ -50,7 +58,7 @@ export function OrganizationSwitcher({
           {!collapsed && (
             <>
               <span className="min-w-0 flex-1 truncate font-medium">{activeName}</span>
-              <ChevronsUpDown className="h-3.5 w-3.5 text-sidebar-foreground/50" />
+              <ChevronsUpDown className={cn("h-3.5 w-3.5", mobile ? "text-muted-foreground" : "text-sidebar-foreground/50")} />
             </>
           )}
         </button>
