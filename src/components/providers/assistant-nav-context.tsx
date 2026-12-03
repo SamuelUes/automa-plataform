@@ -104,10 +104,10 @@ export function AssistantNavProvider({ children }: { children: React.ReactNode }
 
   const loadTargets = useCallback(async (conversationId?: string | null) => {
     setContextLoading(true);
-    try { setContextGroups(await loadContextTargets(conversationId ?? null)); }
+    try { setContextGroups(await loadContextTargets(conversationId ?? null, organizationId || "", organizationSlug || "")); }
     catch { /* Los accesos de contexto son opcionales; la lista queda vacía. */ }
     finally { setContextLoading(false); }
-  }, []);
+  }, [organizationId, organizationSlug]);
 
   const requestComposerFocus = useCallback(() => {
     setComposerFocusSignal((current) => current + 1);

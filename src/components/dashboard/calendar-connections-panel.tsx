@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { createAction, getOperationError } from "@/lib/actions";
 import { Badge } from "@/components/ui/badge";
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState, LoadingState } from "@/components/ui/states";
 import { useRealtimeTable } from "@/lib/supabase/realtime";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 import { connectionStatusMeta, providerMeta, type CalendarConnection, type CalendarProvider } from "@/lib/calendar";
 import { formatRelativeTime } from "@/lib/utils";
 import { Building2, CalendarDays, Plug, Unplug } from "lucide-react";
@@ -20,6 +21,7 @@ const connectButtons: { provider: CalendarProvider; label: string }[] = [
 ];
 
 export function CalendarConnectionsPanel({ refreshKey = 0 }: { refreshKey?: number }) {
+  const activeOrg = useActiveOrganization();
   const [connections, setConnections] = useState<CalendarConnection[]>([]);
   const [departments, setDepartments] = useState<Array<{ id: string; name: string }>>([]);
   const [currentUserId, setCurrentUserId] = useState("");
@@ -42,21 +44,19 @@ export function CalendarConnectionsPanel({ refreshKey = 0 }: { refreshKey?: numb
     const client = createClient() as any;
     const { data: { user } } = await client.auth.getUser();
     if (!user) return;
-    const [{ data: profile, error: profileError }, { data, error }, { data: departmentRows, error: departmentsError }] = await Promise.all([
-      client.from("users").select("role,department_id").eq("id", user.id).maybeSingle(),
-      client.from("calendar_connections").select("id,owner_type,user_id,department_id,provider,provider_account_email,calendars,status,last_synced_at,last_error,created_at").order("created_at", { ascending: true }),
-      client.from("departments").select("id,name").order("name"),
+    const [{ data, error }, { data: departmentRows, error: departmentsError }] = await Promise.all([
+      client.from("calendar_connections").select("id,owner_type,user_id,department_id,provider,provider_account_email,calendars,status,last_synced_at,last_error,created_at").eq("organization_id", activeOrg.organizationId || "").order("created_at", { ascending: true }),
+      client.from("departments").select("id,name").eq("organization_id", activeOrg.organizationId || "").order("name"),
     ]);
-    if (profileError) throw profileError;
     if (error) throw error;
     if (departmentsError) throw departmentsError;
     setCurrentUserId(user.id);
-    setMyDepartmentId(profile?.department_id || null);
-    setRole(String(profile?.role || "viewer"));
+    setMyDepartmentId(activeOrg.departmentId);
+    setRole(activeOrg.role);
     setDepartments(departmentRows || []);
     setConnections(data || []);
     setLoading(false);
-  }, []);
+  }, [activeOrg.organizationId, activeOrg.departmentId, activeOrg.role]);
 
   useEffect(() => {
     void loadConnections().catch((error) => {
@@ -65,7 +65,8 @@ export function CalendarConnectionsPanel({ refreshKey = 0 }: { refreshKey?: numb
     });
   }, [loadConnections]);
 
-  useRealtimeTable("calendar_connections", () => { void loadConnections().catch(() => {}); });
+  const realtimeFilter = useMemo(() => ({ column: "organization_id", value: activeOrg.organizationId || "00000000-0000-0000-0000-000000000000" }), [activeOrg.organizationId]);
+  useRealtimeTable("calendar_connections", () => { void loadConnections().catch(() => {}); }, realtimeFilter);
 
   useEffect(() => {
     if (refreshKey > 0) void loadConnections().catch(() => {});

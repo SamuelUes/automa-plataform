@@ -42,15 +42,16 @@ export async function GET(
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
 
-  const { data: profile } = await supabase
-    .from("users")
+  const orgFolder = objectPath.split("/")[0];
+  const { data: membership } = await (supabase as any)
+    .from("organization_members")
     .select("organization_id")
-    .eq("id", user.id)
+    .eq("organization_id", orgFolder)
+    .eq("user_id", user.id)
+    .eq("is_active", true)
     .maybeSingle();
 
-  const orgId = (profile as { organization_id?: string } | null)?.organization_id;
-  const orgFolder = objectPath.split("/")[0];
-  if (!orgId || orgId !== orgFolder) {
+  if (!membership) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 

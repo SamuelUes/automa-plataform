@@ -23,6 +23,7 @@ import { PriorityBadge } from "@/components/cases/status-badge";
 import { ActionCenter } from "@/components/dashboard/action-center";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { useRealtimeTable } from "@/lib/supabase/realtime";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 import { Loader2, Archive, ArrowDownLeft, ArrowUpRight, ArrowUpDown, BriefcaseBusiness, ChevronLeft, Code2, FileCheck2, Inbox, Mail, MoreHorizontal, Paperclip, RefreshCw, Reply, RotateCcw, Search, Send, Sparkles, Star } from "lucide-react";
 
 const demoMode = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
@@ -83,6 +84,7 @@ function formatEmailBody(body: string) {
 }
 
 export default function EmailsPage() {
+  const activeOrg = useActiveOrganization();
   const router = useRouter();
   const searchParams = useSearchParams();
   const emailIdFromUrl = searchParams.get("emailId");
@@ -130,34 +132,34 @@ export default function EmailsPage() {
     const client = createClient() as any;
     const { data: { user } } = await client.auth.getUser();
     if (!user) return;
-    const [{ data: profile }, { data: connections, error: connectionsError }, { data: departmentRows, error: departmentsError }] = await Promise.all([
-      client.from("users").select("role,department_id").eq("id", user.id).maybeSingle(),
-      client.from("email_connections").select("id,owner_type,provider,provider_account_email,user_id,department_id,status").order("created_at", { ascending: true }),
-      client.from("departments").select("id,name").order("name"),
+    const [{ data: connections, error: connectionsError }, { data: departmentRows, error: departmentsError }] = await Promise.all([
+      client.from("email_connections").select("id,owner_type,provider,provider_account_email,user_id,department_id,status").eq("organization_id", activeOrg.organizationId || "").order("created_at", { ascending: true }),
+      client.from("departments").select("id,name").eq("organization_id", activeOrg.organizationId || "").order("name"),
     ]);
     if (connectionsError) throw connectionsError;
     if (departmentsError) throw departmentsError;
     setDepartments((departmentRows || []) as Array<{ id: string; name: string }>);
-    const role = String(profile?.role || "viewer");
+    const role = activeOrg.role;
     const isPrivileged = ["owner", "admin"].includes(role);
     setCanSeeAll(isPrivileged);
-    setMyDepartmentId(profile?.department_id || null);
+    setMyDepartmentId(activeOrg.departmentId);
     setMyUserId(user.id);
     const rows = (connections || []) as MailboxOption[];
     setMailboxes(rows.filter((mailbox) =>
       mailbox.owner_type === "personal"
         ? mailbox.user_id === user.id || isPrivileged
-        : mailbox.department_id === profile?.department_id || isPrivileged
+        : mailbox.department_id === activeOrg.departmentId || isPrivileged
     ));
     const personal = (rows as MailboxOption[]).find((mailbox) => mailbox.owner_type === "personal" && mailbox.user_id === user.id && mailbox.status === "active");
     setFromConnectionId((current) => current || personal?.id || "");
-  }, []);
+  }, [activeOrg.organizationId, activeOrg.role, activeOrg.departmentId]);
 
   const loadEmails = useCallback(async (): Promise<DemoEmail[]> => {
     const client = createClient() as any;
     const { data, error } = await client
       .from("emails")
       .select("id,subject,body_text,body_html,direction,evaluation,sender,received_at,case_id,email_connection_id,department_id,metadata")
+      .eq("organization_id", activeOrg.organizationId || "")
       .order("created_at", { ascending: false })
       .limit(50);
     if (error) throw error;
@@ -170,6 +172,7 @@ export default function EmailsPage() {
     const { data: drafts, error: draftsError } = await client
       .from("email_drafts")
       .select("id,email_id,subject,body,status,created_at")
+      .eq("organization_id", activeOrg.organizationId || "")
       .in("email_id", data.map((email: { id: string }) => email.id))
       .in("status", ["draft", "pending_review", "approved"])
       .order("created_at", { ascending: false });
@@ -228,7 +231,7 @@ export default function EmailsPage() {
     });
     setEmails(mappedEmails);
     return mappedEmails;
-  }, []);
+  }, [activeOrg.organizationId]);
 
   const finishInboxRefresh = useCallback(async () => {
     if (!waitingForSyncRef.current) return;
@@ -265,13 +268,14 @@ export default function EmailsPage() {
     }
   }, [finishInboxRefresh]);
 
-  useRealtimeTable("emails", handleEmailRealtimeChange);
+  const emailRealtimeFilter = useMemo(() => ({ column: "organization_id", value: activeOrg.organizationId || "00000000-0000-0000-0000-000000000000" }), [activeOrg.organizationId]);
+  useRealtimeTable("emails", handleEmailRealtimeChange, emailRealtimeFilter);
 
   const handleDraftRealtimeChange = useCallback(() => {
     if (!demoMode) void loadEmails().catch((error) => toast.error(getOperationError(error)));
   }, [loadEmails]);
 
-  useRealtimeTable("email_drafts", handleDraftRealtimeChange);
+  useRealtimeTable("email_drafts", handleDraftRealtimeChange, emailRealtimeFilter);
 
   useEffect(() => () => {
     waitingForSyncRef.current = false;
@@ -382,7 +386,7 @@ export default function EmailsPage() {
         await setEmailCaseLinks([selected.id], newCase.id);
         setEmails((current) => current.map((email) => email.id === selected.id ? { ...email, caseId: newCase.id, caseNumber: newCase.case_number || 0 } : email));
         toast.success(`Caso #${newCase.case_number} creado desde el correo.`);
-        router.push(`/cases/${newCase.id}`);
+        router.push(activeOrg.path(`/cases/${newCase.id}`));
       } else {
         toast.success("Caso creado desde el correo.");
       }
@@ -405,6 +409,7 @@ export default function EmailsPage() {
       const { data, error } = await (createClient() as any)
         .from("cases")
         .select("id,case_number,title")
+        .eq("organization_id", activeOrg.organizationId || "")
         .order("updated_at", { ascending: false })
         .limit(100);
       if (error) throw error;
@@ -564,7 +569,7 @@ export default function EmailsPage() {
   function selectEmail(emailId: string) {
     setSelectedId(emailId);
     setMobilePanel("detail");
-    router.replace(`/emails?emailId=${encodeURIComponent(emailId)}`, { scroll: false });
+    router.replace(activeOrg.path(`/emails?emailId=${encodeURIComponent(emailId)}`), { scroll: false });
   }
 
   function clearFilters() {
@@ -611,7 +616,7 @@ export default function EmailsPage() {
         description: "Navega al caso asociado al correo.", 
         icon: <BriefcaseBusiness className="h-4 w-4" />, 
         disabled: !selected.caseId, 
-        onSelect: () => { if (selected.caseId) router.push(`/cases/${selected.caseId}`);  
+        onSelect: () => { if (selected.caseId) router.push(activeOrg.path(`/cases/${selected.caseId}`));  
         setActionCenterOpen(false); } },
       { id: "create-case", 
         label: "Crear caso desde este correo", 
@@ -939,7 +944,7 @@ export default function EmailsPage() {
                       </Button>
 
                       <span className="truncate text-xs font-mono text-muted-foreground">CASO #{selected.caseNumber}</span>
-                      <Link href={`/cases/demo-${selected.caseNumber}`} className="text-xs text-muted-foreground hover:text-foreground flex items-center">
+                      <Link href={activeOrg.path(`/cases/demo-${selected.caseNumber}`)} className="text-xs text-muted-foreground hover:text-foreground flex items-center">
                         <span>Ver caso</span>
                         <ArrowUpRight className="h-3 w-3 ml-1" />
                       </Link>

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 import { hasRole } from "@/lib/permissions";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,7 @@ const commands: SearchItem[] = [
 ];
 
 export function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const activeOrg = useActiveOrganization();
   const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
   const desktopInputRef = useRef<HTMLInputElement>(null);
@@ -45,21 +47,7 @@ export function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChan
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [role, setRole] = useState("viewer");
-
-  useEffect(() => {
-    void (async () => {
-      const client = createClient();
-      const { data: { user } } = await client.auth.getUser();
-      if (!user) return;
-      const { data: profile } = await (client as any)
-        .from("users")
-        .select("role")
-        .eq("id", user.id)
-        .maybeSingle();
-      if (profile?.role) setRole(profile.role);
-    })();
-  }, []);
+  const role = activeOrg.role;
 
   const visibleCommands = useMemo(
     () => commands.filter((item) => {
@@ -69,19 +57,19 @@ export function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChan
       if (item.id === "nav-emails" || item.id === "nav-approvals") return hasRole(role, "agent");
       return true;
     }),
-    [role]
+    [role, activeOrg]
   );
 
   const items = useMemo<SearchItem[]>(() => {
     const normalized = query.trim().toLowerCase();
-    if (normalized.length < 2) return visibleCommands.filter((item) => !normalized || `${item.label} ${item.meta}`.toLowerCase().includes(normalized));
+    if (normalized.length < 2) return visibleCommands.filter((item) => !normalized || `${item.label} ${item.meta}`.toLowerCase().includes(normalized)).map((item) => ({ ...item, href: activeOrg.path(item.href) }));
     return [
-      ...results.cases.map((item) => ({ id: `case-${item.id}`, label: item.title, meta: `Caso #${item.case_number}`, href: `/cases/${item.id}`, icon: BriefcaseBusiness })),
-      ...results.emails.map((item) => ({ id: `email-${item.id}`, label: item.subject || "Sin asunto", meta: "Correo", href: item.case_id ? `/cases/${item.case_id}` : "/emails", icon: Mail })),
-      ...results.contacts.map((item) => ({ id: `contact-${item.id}`, label: item.name || "Sin nombre", meta: item.company || "Contacto", href: `/cases?search=${encodeURIComponent(item.name || item.company || "")}`, icon: Users })),
-      ...results.actions.map((item) => ({ id: `action-${item.id}`, label: item.action_type, meta: "Acción", href: item.case_id ? `/cases/${item.case_id}` : "/activity", icon: FileCheck2 })),
+      ...results.cases.map((item) => ({ id: `case-${item.id}`, label: item.title, meta: `Caso #${item.case_number}`, href: activeOrg.path(`/cases/${item.id}`), icon: BriefcaseBusiness })),
+      ...results.emails.map((item) => ({ id: `email-${item.id}`, label: item.subject || "Sin asunto", meta: "Correo", href: activeOrg.path(item.case_id ? `/cases/${item.case_id}` : "/emails"), icon: Mail })),
+      ...results.contacts.map((item) => ({ id: `contact-${item.id}`, label: item.name || "Sin nombre", meta: item.company || "Contacto", href: activeOrg.path(`/cases?search=${encodeURIComponent(item.name || item.company || "")}`), icon: Users })),
+      ...results.actions.map((item) => ({ id: `action-${item.id}`, label: item.action_type, meta: "Acción", href: activeOrg.path(item.case_id ? `/cases/${item.case_id}` : "/activity"), icon: FileCheck2 })),
     ];
-  }, [query, results, visibleCommands]);
+  }, [query, results, visibleCommands, activeOrg]);
 
   const focusSearch = useCallback(() => {
     const input = window.matchMedia("(min-width: 768px)").matches ? desktopInputRef.current : mobileInputRef.current;

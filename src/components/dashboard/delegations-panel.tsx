@@ -35,6 +35,7 @@ export function DelegationsPanel() {
     const { data, error } = await (createClient() as any)
       .from("delegations")
       .select("id,case_id,assigned_to,assigned_by,department_id,reason,status,created_at,cases(case_number,title),users!delegations_assigned_to_fkey(full_name),delegator:users!delegations_assigned_by_fkey(full_name),departments(name)")
+      .eq("organization_id", activeOrg.organizationId || "")
       .order("created_at", { ascending: false });
     setLoading(false);
     setLoadError(Boolean(error));
@@ -55,7 +56,7 @@ export function DelegationsPanel() {
         status: item.status === "completed" ? "completed" : "active",
       };
     }) ?? []);
-  }, []);
+  }, [activeOrg.organizationId]);
 
   useEffect(() => { void loadDelegations(); }, [loadDelegations]);
 
@@ -65,12 +66,7 @@ export function DelegationsPanel() {
       const client = createClient();
       const { data: { user } } = await client.auth.getUser();
       if (!user) throw new Error("Sesión no disponible.");
-      const { data: profile, error: profileError } = await (client as any)
-        .from("users")
-        .select("organization_id")
-        .eq("id", user.id)
-        .single();
-      if (profileError || !profile) throw profileError || new Error("Perfil no disponible.");
+      if (!activeOrg.organizationId) throw new Error("Organización activa no disponible.");
 
       await createAction("delegate_case", { case_id: values.case_id, input_data: values });
 
@@ -83,7 +79,7 @@ export function DelegationsPanel() {
       }
 
       const { error: insertError } = await (client as any).from("delegations").insert({
-        organization_id: profile.organization_id,
+        organization_id: activeOrg.organizationId,
         case_id: values.case_id,
         assigned_to: values.assigned_to,
         assigned_by: user.id,

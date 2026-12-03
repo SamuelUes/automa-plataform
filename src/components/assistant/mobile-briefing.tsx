@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { createClient } from "@/lib/supabase/client";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 import { cn, formatDate, formatRelativeTime, formatTime, getGreeting } from "@/lib/utils";
 import { ArrowUpRight, BriefcaseBusiness, CalendarDays } from "lucide-react";
 
@@ -25,6 +26,7 @@ function upcomingLabel(iso: string) {
 }
 
 export function MobileBriefing({ firstName, onChoose, onPending, onPulse }: { firstName: string | null; onChoose: (command: string) => void; onPending?: (count: number) => void; onPulse?: (pulse: BriefingPulse | null) => void }) {
+  const activeOrg = useActiveOrganization();
   const [summary, setSummary] = useState<Summary | null>(null);
   const [attention, setAttention] = useState<AttentionCase[]>([]);
   const [agenda, setAgenda] = useState<AgendaEvent[]>([]);
@@ -36,10 +38,9 @@ export function MobileBriefing({ firstName, onChoose, onPending, onPulse }: { fi
       const client = createClient() as any;
       const { data: { user } } = await client.auth.getUser();
       if (!user) return;
-      const { data: profile } = await client.from("users").select("organization_id,role").eq("id", user.id).maybeSingle();
-      if (!profile?.organization_id) return;
-      const organizationId = profile.organization_id;
-      const individual = profile.role === "agent";
+      const organizationId = activeOrg.organizationId;
+      if (!organizationId) return;
+      const individual = activeOrg.role === "agent";
       const dayStart = new Date();
       dayStart.setHours(0, 0, 0, 0);
 
@@ -96,7 +97,7 @@ export function MobileBriefing({ firstName, onChoose, onPending, onPulse }: { fi
     }
     void load().catch(() => { if (active) setSummary({ approvals: null, followUps: null, urgent: null, emails: null }); });
     return () => { active = false; };
-  }, [onPending]);
+  }, [onPending, activeOrg.organizationId, activeOrg.role]);
 
   const items = [
     { count: summary?.approvals, label: "Aprobaciones", command: "¿Qué aprobaciones están pendientes?" },

@@ -21,6 +21,7 @@ import { EmailConnectionsPanel } from "@/components/dashboard/email-connections-
 import { OAuthReturnHandler } from "@/components/dashboard/oauth-return-handler";
 import { OAUTH_RESULT_MESSAGE_TYPE } from "@/lib/oauth-popup";
 import { canAccessSettingsSection } from "@/lib/permissions";
+import { useActiveOrganization } from "@/lib/use-active-organization";
 import { FunctionsHttpError } from "@supabase/supabase-js";
 import {
   CalendarDays,
@@ -162,6 +163,7 @@ const sections: Array<{
 ];
 
 export default function SettingsPage() {
+  const activeOrg = useActiveOrganization();
   const router = useRouter();
   const [section, setSection] = useState<Section>("profile");
   const [calendarRefreshKey, setCalendarRefreshKey] = useState(0);
@@ -257,11 +259,11 @@ export default function SettingsPage() {
       if (Object.keys(payload.params).length === 0) return;
       void refreshSettingsData();
       setCalendarRefreshKey((key) => key + 1);
-      router.replace(`/settings?${new URLSearchParams(payload.params).toString()}`);
+      router.replace(activeOrg.path(`/settings?${new URLSearchParams(payload.params).toString()}`));
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [router, refreshSettingsData]);
+  }, [router, refreshSettingsData, activeOrg]);
 
   useEffect(() => {
     if (
@@ -483,12 +485,7 @@ export default function SettingsPage() {
     const { data: { user } } = await client.auth.getUser();
     if (!user) return null;
 
-    const { data: profile } = await (client as any)
-      .from("users")
-      .select("organization_id")
-      .eq("id", user.id)
-      .single();
-    if (!profile?.organization_id) return null;
+    if (!activeOrg.organizationId) return null;
 
     // Validate file size (5MB limit from bucket config)
     if (file.size > 5 * 1024 * 1024) {
@@ -507,7 +504,7 @@ export default function SettingsPage() {
     const ext = (file.name.split(".").pop() || "").toLowerCase();
     const contentType = file.type || extToMime[ext] || "image/jpeg";
 
-    const filePath = `${profile.organization_id}/${user.id}/avatar-${Date.now()}.${ext || "jpg"}`;
+    const filePath = `${activeOrg.organizationId}/${user.id}/avatar-${Date.now()}.${ext || "jpg"}`;
 
     const { error: uploadError } = await client.storage
       .from("avatars")
