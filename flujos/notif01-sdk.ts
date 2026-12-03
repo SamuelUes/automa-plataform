@@ -35,6 +35,18 @@ const loadUsers = node({
     credentials: supabaseCredential,
   },
 });
+const loadMemberships = node({
+  type: 'n8n-nodes-base.supabase',
+  version: 1,
+  config: {
+    name: 'Supabase · Membresías activas',
+    position: [600, 0],
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: { resource: 'row', operation: 'getAll', tableId: 'organization_members', returnAll: true, filterType: 'manual', matchType: 'allFilters', filters: { conditions: [{ keyName: 'is_active', condition: 'eq', keyValue: 'true' }] } },
+    credentials: supabaseCredential,
+  },
+});
 const loadContacts = node({
   type: 'n8n-nodes-base.supabase',
   version: 1,
@@ -191,6 +203,7 @@ const buildNotifications = node({
       jsCode: `const rows = (name) => $items(name).map((item) => item.json);
 const organizations = rows('Supabase · Organizaciones activas');
 const users = rows('Supabase · Usuarios activos');
+const memberships = rows('Supabase · Membresías activas');
 const contacts = rows('Supabase · Clientes');
 const cases = rows('Supabase · Casos');
 const evaluations = rows('Supabase · Análisis de casos');
@@ -201,8 +214,20 @@ const calendars = rows('Supabase · Calendarios');
 const events = rows('Supabase · Eventos próximos');
 const existingNotifications = rows('Supabase · Avisos ya enviados');
 const activeOrganizations = new Set(organizations.filter((org) => org.is_active).map((org) => org.id));
-const activeUsers = users.filter((user) => user.is_active && activeOrganizations.has(user.organization_id));
-const userById = new Map(activeUsers.map((user) => [user.id, user]));
+const userIdentities = new Map(users.filter((user) => user.is_active).map((user) => [user.id, user]));
+const activeUsers = memberships
+  .filter((membership) => membership.is_active !== false && activeOrganizations.has(membership.organization_id))
+  .map((membership) => {
+    const identity = userIdentities.get(membership.user_id);
+    return identity ? {
+      ...identity,
+      organization_id: membership.organization_id,
+      department_id: membership.department_id || null,
+      role: membership.role || null,
+    } : null;
+  })
+  .filter(Boolean);
+const userById = new Map(activeUsers.map((user) => [user.organization_id + ':' + user.id, user]));
 const caseById = new Map(cases.map((record) => [record.id, record]));
 const connectionById = new Map(emailConnections.map((connection) => [connection.id, connection]));
 const calendarById = new Map(calendars.map((calendar) => [calendar.id, calendar]));
@@ -223,8 +248,8 @@ function departmentRecipients(organizationId, departmentId) {
 function caseRecipients(record) {
   const recipients = new Map();
   if (record.assigned_to) {
-    const assigned = userById.get(record.assigned_to);
-    if (assigned && assigned.organization_id === record.organization_id) recipients.set(assigned.id, record.department_id || assigned.department_id || null);
+    const assigned = userById.get(record.organization_id + ':' + record.assigned_to);
+    if (assigned) recipients.set(assigned.id, record.department_id || assigned.department_id || null);
   }
   for (const user of departmentRecipients(record.organization_id, record.department_id)) recipients.set(user.id, record.department_id);
   return recipients;
@@ -295,8 +320,8 @@ for (const email of urgentEmails) {
   if (email.department_id) for (const user of departmentRecipients(email.organization_id, email.department_id)) recipients.set(user.id, email.department_id);
   const connection = email.email_connection_id ? connectionById.get(email.email_connection_id) : null;
   if (connection?.owner_type === 'personal' && connection.user_id) {
-    const owner = userById.get(connection.user_id);
-    if (owner && owner.organization_id === email.organization_id) recipients.set(owner.id, owner.department_id || null);
+    const owner = userById.get(email.organization_id + ':' + connection.user_id);
+    if (owner) recipients.set(owner.id, owner.department_id || null);
   }
   if (connection?.owner_type === 'department' && connection.department_id) {
     for (const user of departmentRecipients(email.organization_id, connection.department_id)) recipients.set(user.id, connection.department_id);
@@ -315,8 +340,8 @@ for (const event of events) {
   const recipients = new Map();
   const calendar = calendarById.get(event.calendar_id);
   if (calendar?.calendar_type === 'personal' && calendar.user_id) {
-    const owner = userById.get(calendar.user_id);
-    if (owner && owner.organization_id === event.organization_id) recipients.set(owner.id, owner.department_id || null);
+    const owner = userById.get(event.organization_id + ':' + calendar.user_id);
+    if (owner) recipients.set(owner.id, owner.department_id || null);
   } else if (calendar?.calendar_type === 'department' && calendar.department_id) {
     for (const user of departmentRecipients(event.organization_id, calendar.department_id)) recipients.set(user.id, calendar.department_id);
   } else {
@@ -526,6 +551,7 @@ export default workflow('notif01-deterministic-alerts', 'NOTIF01 · Avisos autom
   .add(schedule)
   .to(loadOrganizations)
   .to(loadUsers)
+  .to(loadMemberships)
   .to(loadContacts)
   .to(loadCases)
   .to(loadCaseAnalyses)
@@ -539,7 +565,7 @@ export default workflow('notif01-deterministic-alerts', 'NOTIF01 · Avisos autom
   .to(loadExistingNotifications)
   .to(buildNotifications)
   .to(saveNotifications)
-  .group('Leer datos operativos', [loadOrganizations, loadUsers, loadContacts, loadCases, loadCaseAnalyses, loadUrgentEmails, loadCriticalEmails, findOldestUrgentEmail, loadOutboundEmails, loadEmailConnections, loadCalendars, loadCalendarEvents, loadExistingNotifications], {
+  .group('Leer datos operativos', [loadOrganizations, loadUsers, loadMemberships, loadContacts, loadCases, loadCaseAnalyses, loadUrgentEmails, loadCriticalEmails, findOldestUrgentEmail, loadOutboundEmails, loadEmailConnections, loadCalendars, loadCalendarEvents, loadExistingNotifications], {
     description: 'Consulta registros por organización para calcular avisos sin modelos de lenguaje.',
   })
   .group('Aplicar reglas e insertar avisos', [buildNotifications, saveNotifications], {
