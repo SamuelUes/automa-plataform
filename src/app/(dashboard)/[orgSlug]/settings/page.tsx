@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -165,6 +165,7 @@ const sections: Array<{
 export default function SettingsPage() {
   const activeOrg = useActiveOrganization();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [section, setSection] = useState<Section>("profile");
   const [calendarRefreshKey, setCalendarRefreshKey] = useState(0);
   const [data, setData] = useState<SettingsData>(fallbackData);
@@ -177,6 +178,12 @@ export default function SettingsPage() {
   const [orgSlug, setOrgSlug] = useState(
     fallbackData.organization?.slug || ""
   );
+  const [creatingNewOrganization, setCreatingNewOrganization] = useState(false);
+  const [newOrgName, setNewOrgName] = useState("");
+  const [newOrgSlug, setNewOrgSlug] = useState("");
+  const [newOrgSlugEdited, setNewOrgSlugEdited] = useState(false);
+  const [newOrgDepartment, setNewOrgDepartment] = useState("General");
+  const [newOrgTimezone, setNewOrgTimezone] = useState("");
   const [departmentName, setDepartmentName] = useState("");
   const [departmentDescription, setDepartmentDescription] = useState("");
   const [departmentEmail, setDepartmentEmail] = useState("");
@@ -265,17 +272,27 @@ export default function SettingsPage() {
     return () => window.removeEventListener("message", onMessage);
   }, [router, refreshSettingsData, activeOrg]);
 
+  const createOrganizationRequested = searchParams.get("create") === "1";
+  const effectiveRole = activeOrg.role || data.profile.role || "viewer";
+  const canCreateOrganization = activeOrg.role === "owner";
+
+  useEffect(() => {
+    if (!createOrganizationRequested) return;
+    setSection("organization");
+    if (canCreateOrganization) setCreatingNewOrganization(true);
+  }, [createOrganizationRequested, canCreateOrganization]);
+
   useEffect(() => {
     if (
-      data.profile.role &&
-      !canAccessSettingsSection(data.profile.role, section)
+      effectiveRole &&
+      !canAccessSettingsSection(effectiveRole, section)
     ) {
       setSection("profile");
     }
-  }, [data.profile.role, section]);
+  }, [effectiveRole, section]);
 
   const visibleSections = sections.filter((s) =>
-    canAccessSettingsSection(data.profile.role || "viewer", s.id)
+    canAccessSettingsSection(effectiveRole, s.id)
   );
 
   async function save(
@@ -298,6 +315,42 @@ export default function SettingsPage() {
         ? await extractEdgeFunctionError(error, "No se pudo guardar la configuración.")
         : "Cambios guardados correctamente."
     );
+  }
+
+  async function createOrganization() {
+    if (!canCreateOrganization) {
+      setMessage("Solo un owner puede crear organizaciones.");
+      return;
+    }
+    if (!newOrgName.trim() || !newOrgSlug.trim()) {
+      setMessage("Completa el nombre y el slug de la organización.");
+      return;
+    }
+
+    setSaving(true);
+    setMessage(null);
+
+    const { data: response, error } = await createClient().functions.invoke("settings", {
+      body: {
+        operation: "create_organization",
+        name: newOrgName.trim(),
+        slug: newOrgSlug.trim().toLowerCase(),
+        timezone: newOrgTimezone.trim() || null,
+        initial_department_name: newOrgDepartment.trim() || "General",
+      },
+    });
+
+    setSaving(false);
+
+    if (error) {
+      setMessage(await extractEdgeFunctionError(error, "No se pudo crear la organización."));
+      return;
+    }
+
+    const slug = response?.organization?.slug || newOrgSlug.trim().toLowerCase();
+    document.cookie = `last_org_slug=${slug}; path=/; max-age=${60 * 60 * 24 * 180}; samesite=lax`;
+    router.push(`/${slug}/dashboard`);
+    router.refresh();
   }
 
   async function inviteUser() {
@@ -593,6 +646,20 @@ export default function SettingsPage() {
               slug={orgSlug}
               setSlug={setOrgSlug}
               saving={saving}
+              canCreateOrganization={canCreateOrganization}
+              creatingNewOrganization={creatingNewOrganization}
+              setCreatingNewOrganization={setCreatingNewOrganization}
+              newOrgName={newOrgName}
+              setNewOrgName={setNewOrgName}
+              newOrgSlug={newOrgSlug}
+              newOrgSlugEdited={newOrgSlugEdited}
+              setNewOrgSlug={setNewOrgSlug}
+              setNewOrgSlugEdited={setNewOrgSlugEdited}
+              newOrgDepartment={newOrgDepartment}
+              setNewOrgDepartment={setNewOrgDepartment}
+              newOrgTimezone={newOrgTimezone}
+              setNewOrgTimezone={setNewOrgTimezone}
+              onCreateOrganization={() => void createOrganization()}
               onSave={() =>
                 void save("organization", {
                   name: orgName,
@@ -869,6 +936,20 @@ function OrganizationSection({
   slug,
   setSlug,
   saving,
+  canCreateOrganization,
+  creatingNewOrganization,
+  setCreatingNewOrganization,
+  newOrgName,
+  setNewOrgName,
+  newOrgSlug,
+  newOrgSlugEdited,
+  setNewOrgSlug,
+  setNewOrgSlugEdited,
+  newOrgDepartment,
+  setNewOrgDepartment,
+  newOrgTimezone,
+  setNewOrgTimezone,
+  onCreateOrganization,
   onSave,
 }: {
   name: string;
@@ -876,6 +957,20 @@ function OrganizationSection({
   slug: string;
   setSlug: (value: string) => void;
   saving: boolean;
+  canCreateOrganization: boolean;
+  creatingNewOrganization: boolean;
+  setCreatingNewOrganization: (value: boolean) => void;
+  newOrgName: string;
+  setNewOrgName: (value: string) => void;
+  newOrgSlug: string;
+  newOrgSlugEdited: boolean;
+  setNewOrgSlug: (value: string) => void;
+  setNewOrgSlugEdited: (value: boolean) => void;
+  newOrgDepartment: string;
+  setNewOrgDepartment: (value: string) => void;
+  newOrgTimezone: string;
+  setNewOrgTimezone: (value: string) => void;
+  onCreateOrganization: () => void;
   onSave: () => void;
 }) {
   return (
@@ -885,6 +980,87 @@ function OrganizationSection({
         title="Organización"
         description="Define la identidad y el espacio de trabajo de tu equipo."
       />
+
+      {canCreateOrganization && !creatingNewOrganization && (
+        <div className="mb-5 rounded-xl border border-dashed p-4 sm:flex sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-medium">Crear una nueva organización</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Disponible porque tu rol en esta organización es owner.
+            </p>
+          </div>
+          <Button variant="outline" className="mt-3 sm:mt-0" onClick={() => setCreatingNewOrganization(true)}>
+            <Plus className="h-4 w-4" />
+            Nueva organización
+          </Button>
+        </div>
+      )}
+
+      {canCreateOrganization && creatingNewOrganization && (
+        <Card className="mb-5">
+          <CardHeader>
+            <CardTitle className="text-sm">Nueva organización</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="new-org-name">Nombre</Label>
+                <Input
+                  id="new-org-name"
+                  value={newOrgName}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setNewOrgName(value);
+                    if (!newOrgSlugEdited) {
+                      setNewOrgSlug(value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""));
+                    }
+                  }}
+                  placeholder="Acme Logistics"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="new-org-slug">Slug</Label>
+                <Input
+                  id="new-org-slug"
+                  value={newOrgSlug}
+                  onChange={(event) => {
+                    setNewOrgSlugEdited(true);
+                    setNewOrgSlug(event.target.value.toLowerCase());
+                  }}
+                  placeholder="acme-logistics"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="new-org-department">Departamento inicial</Label>
+                <Input
+                  id="new-org-department"
+                  value={newOrgDepartment}
+                  onChange={(event) => setNewOrgDepartment(event.target.value)}
+                  placeholder="General"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="new-org-timezone">Zona horaria opcional</Label>
+                <Input
+                  id="new-org-timezone"
+                  value={newOrgTimezone}
+                  onChange={(event) => setNewOrgTimezone(event.target.value)}
+                  placeholder="America/Mexico_City"
+                />
+              </div>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Button onClick={onCreateOrganization} disabled={saving}>
+                {saving ? <Loader2 className="animate-spin" /> : <Plus />}
+                Crear organización
+              </Button>
+              <Button variant="outline" onClick={() => setCreatingNewOrganization(false)} disabled={saving}>
+                Cancelar
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardContent className="space-y-5 p-4 sm:p-6">

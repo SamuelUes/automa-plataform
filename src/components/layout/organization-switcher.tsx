@@ -27,6 +27,8 @@ export function OrganizationSwitcher({
   const router = useRouter();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const activeMembership = organizations.find((membership) => membership.slug === activeSlug);
+  const canCreateOrganization = activeMembership?.role === "owner";
 
   function selectOrganization(slug: string, role: string) {
     writeLastOrganizationCookie(slug);
@@ -77,17 +79,19 @@ export function OrganizationSwitcher({
             );
           })}
         </div>
-        <Button
-          variant="outline"
-          className="mt-6 w-full"
-          onClick={() => {
-            setOpen(false);
-            router.push(orgPath(activeSlug, "/settings") + "?section=organization&create=1");
-          }}
-        >
-          <Plus className="h-4 w-4" />
-          Crear organización
-        </Button>
+        {canCreateOrganization && (
+          <Button
+            variant="outline"
+            className="mt-6 w-full"
+            onClick={() => {
+              setOpen(false);
+              router.push(orgPath(activeSlug, "/settings") + "?section=organization&create=1");
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            Crear organización
+          </Button>
+        )}
       </SheetContent>
     </Sheet>
   );
