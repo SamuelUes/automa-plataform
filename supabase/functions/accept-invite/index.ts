@@ -7,9 +7,9 @@ declare const Deno: {
   ): void;
 };
 
-// @ts-expect-error Deno resolves URL imports at Edge Function runtime.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { cors } from "../_shared/cors.ts";
+import { consumeUserRateLimit } from "../_shared/auth.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -42,6 +42,22 @@ Deno.serve(async (req: Request) => {
       return Response.json(
         { error: "Se requiere una sesión activa. Usa el enlace de invitación o recupera tu contraseña." },
         { status: 401, headers: cors(req) }
+      );
+    }
+
+    let allowed = false;
+    try {
+      allowed = await consumeUserRateLimit(userClient, user.id, "accept-invite:password", 8, 600);
+    } catch {
+      return Response.json(
+        { error: "No se pudo validar el límite de solicitudes. Inténtalo de nuevo." },
+        { status: 503, headers: cors(req) }
+      );
+    }
+    if (!allowed) {
+      return Response.json(
+        { error: "Demasiados intentos. Espera unos minutos e inténtalo nuevamente." },
+        { status: 429, headers: cors(req) }
       );
     }
 

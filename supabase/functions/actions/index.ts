@@ -1,7 +1,7 @@
 declare const Deno: { serve(handler: (request: Request) => Response | Promise<Response>): void };
 
 import { cors } from "../_shared/cors.ts";
-import { getActingClient, getActiveMembership } from "../_shared/auth.ts";
+import { consumeUserRateLimit, getActingClient, getActiveMembership } from "../_shared/auth.ts";
 import { adminClient, createCommand, createExecution, isUuid } from "../_shared/integration.ts";
 import { triggerWorkflow } from "../_shared/n8n/client.ts";
 import { actionInputSchema } from "../_shared/validation.ts";
@@ -151,13 +151,7 @@ Deno.serve(async (req: Request) => {
     if (shouldApplyActionRateLimit(internal)) {
       let allowed: boolean | null = null;
       try {
-        const rateLimit = await client.rpc("check_rate_limit", {
-          p_key: `actions:${user.id}`,
-          p_limit: 60,
-          p_window_seconds: 60,
-        });
-        if (rateLimit.error) throw rateLimit.error;
-        allowed = rateLimit.data;
+        allowed = await consumeUserRateLimit(client, user.id, "actions", 60, 60);
       } catch {
         return Response.json(
           { error: "No se pudo validar el límite de solicitudes. Inténtalo de nuevo." },
@@ -181,6 +175,40 @@ Deno.serve(async (req: Request) => {
       { status: 422, headers: cors(req) });
 
     const actionType = parsed.data.action_type;
+    const sensitiveActionLimits: Record<string, { limit: number; windowSeconds: number }> = {
+      create_case: { limit: 20, windowSeconds: 3600 },
+      create_email_draft: { limit: 30, windowSeconds: 3600 },
+      create_artifact: { limit: 15, windowSeconds: 3600 },
+      schedule_follow_up: { limit: 30, windowSeconds: 3600 },
+      analyze_documents: { limit: 10, windowSeconds: 3600 },
+      schedule_meeting: { limit: 20, windowSeconds: 3600 },
+      send_email: { limit: 30, windowSeconds: 3600 },
+      execute_workflow: { limit: 20, windowSeconds: 3600 },
+    };
+    const sensitiveActionLimit = sensitiveActionLimits[actionType];
+    if (sensitiveActionLimit && shouldApplyActionRateLimit(internal)) {
+      let actionAllowed = false;
+      try {
+        actionAllowed = await consumeUserRateLimit(
+          client,
+          user.id,
+          `actions:${actionType}`,
+          sensitiveActionLimit.limit,
+          sensitiveActionLimit.windowSeconds,
+        );
+      } catch {
+        return Response.json(
+          { error: "No se pudo validar el límite de solicitudes. Inténtalo de nuevo." },
+          { status: 503, headers: cors(req) },
+        );
+      }
+      if (!actionAllowed) {
+        return Response.json(
+          { error: "Demasiadas operaciones de este tipo. Inténtalo más tarde." },
+          { status: 429, headers: cors(req) },
+        );
+      }
+    }
     if (actionType === "sync_emails") {
       body.input_data = { mode: "inbound_sync", lookback_hours: 72 };
     }

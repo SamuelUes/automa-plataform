@@ -29,17 +29,10 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { MobileBriefing, type BriefingPulse } from "@/components/assistant/mobile-briefing";
 import { motion, useReducedMotion } from "framer-motion";
 import { useTheme } from "next-themes";
-import { Camera, Mic, Square } from "lucide-react";
+import { Camera } from "lucide-react";
+import { DictationButton } from "@/components/assistant/dictation-button";
 
-type SpeechRecognitionInstance = {
-  lang: string;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-};
-type SpeechRecognitionWindow = Window & { SpeechRecognition?: new () => SpeechRecognitionInstance; webkitSpeechRecognition?: new () => SpeechRecognitionInstance };
+type SpeechRecognitionWindow = Window & { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown };
 
 function useIsDesktop() {
   const [desktop, setDesktop] = useState(false);
@@ -309,8 +302,7 @@ export default function AssistantPage() {
   const [searchPending, setSearchPending] = useState(false);
   const [searchFailed, setSearchFailed] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
-  const [listening, setListening] = useState(false);
-  const speechRef = useRef<SpeechRecognitionInstance | null>(null);
+  const [dictating, setDictating] = useState(false);
   const reducedMotion = useReducedMotion();
   const isDesktop = useIsDesktop();
   const [briefingPending, setBriefingPending] = useState<number | null>(null);
@@ -326,25 +318,7 @@ export default function AssistantPage() {
     setMounted(true);
     const browser = window as SpeechRecognitionWindow;
     setSpeechSupported(Boolean(browser.SpeechRecognition || browser.webkitSpeechRecognition));
-    return () => { speechRef.current?.stop(); };
   }, []);
-  function toggleDictation() {
-    if (listening) { speechRef.current?.stop(); return; }
-    const browser = window as SpeechRecognitionWindow;
-    const Recognition = browser.SpeechRecognition || browser.webkitSpeechRecognition;
-    if (!Recognition) return;
-    const recognition = new Recognition();
-    recognition.lang = "es";
-    recognition.onresult = (event) => {
-      const text = event.results[0]?.[0]?.transcript;
-      if (text) setInput((current) => [current.trim(), text].filter(Boolean).join(" "));
-    };
-    recognition.onerror = () => setNotice("No se pudo usar el micrófono. Revisa los permisos del navegador.");
-    recognition.onend = () => { setListening(false); speechRef.current = null; };
-    speechRef.current = recognition;
-    try { recognition.start(); setListening(true); }
-    catch { speechRef.current = null; setNotice("No se pudo iniciar el dictado."); }
-  }
   useEffect(() => { void loadTargets(conversationId); }, [loadTargets, conversationId]);
   useEffect(() => {
     if (!contextPickerOpen) return;
@@ -1349,22 +1323,11 @@ export default function AssistantPage() {
             className="relative z-10 min-h-11 max-h-28 w-full min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-3 text-[15px] leading-[1.4] text-transparent caret-foreground outline-none placeholder:text-muted-foreground lg:min-h-9 lg:px-2 lg:py-[9px] lg:text-[13px]"
           />
           </div>
-          {speechSupported && !input.trim() && !attachments.length && !contextTargets.length ? (
-            <Button type="button" size="icon" className={`m-1 hidden h-9 w-9 shrink-0 rounded-[11px] lg:m-0 lg:inline-flex lg:rounded-[9px] ${listening ? "bg-destructive text-destructive-foreground animate-pulse hover:bg-destructive" : ""}`} aria-label={listening ? "Detener dictado" : "Dictar mensaje"} aria-pressed={listening} onClick={toggleDictation}>
-              {listening ? <Square /> : <Mic />}
-            </Button>
-          ) : (
-            <Button type="submit" size="icon" className="m-1 hidden h-9 w-9 shrink-0 rounded-[11px] lg:m-0 lg:inline-flex lg:h-10 lg:w-10 lg:rounded-[9px]" aria-label="Enviar mensaje" disabled={sending || (!input.trim() && !attachments.length && !contextTargets.length)}>
-              <Send />
-            </Button>
-          )}
         </div>
-        {speechSupported && !input.trim() && !attachments.length && !contextTargets.length ? (
-          <Button type="button" size="icon" className={`h-11 w-11 rounded-[14px] shadow-[inset_0_-2px_0_rgba(0,0,0,0.15)] lg:hidden ${listening ? "bg-destructive text-destructive-foreground animate-pulse hover:bg-destructive" : ""}`} aria-label={listening ? "Detener dictado" : "Dictar mensaje"} aria-pressed={listening} onClick={toggleDictation}>
-            {listening ? <Square /> : <Mic />}
-          </Button>
+        {speechSupported && (dictating || (!input.trim() && !attachments.length && !contextTargets.length)) ? (
+          <DictationButton className="h-11 w-11 rounded-[14px] shadow-[inset_0_-2px_0_rgba(0,0,0,0.15)] lg:h-10 lg:w-10" onText={setInput} onActiveChange={setDictating} onError={setNotice} />
         ) : (
-          <Button type="submit" size="icon" className="h-11 w-11 rounded-[14px] shadow-[inset_0_-2px_0_rgba(0,0,0,0.15)] lg:hidden" aria-label="Enviar mensaje" disabled={sending || (!input.trim() && !attachments.length && !contextTargets.length)}>
+          <Button type="submit" size="icon" className="h-11 w-11 rounded-[14px] shadow-[inset_0_-2px_0_rgba(0,0,0,0.15)] lg:h-10 lg:w-10" aria-label="Enviar mensaje" disabled={sending || (!input.trim() && !attachments.length && !contextTargets.length)}>
             <Send />
           </Button>
         )}

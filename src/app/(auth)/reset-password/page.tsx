@@ -4,8 +4,9 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+import { consumePasswordUpdateRateLimitAction } from "@/app/(auth)/actions";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { ArrowRight, CheckCircle2, Loader2 } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
@@ -53,11 +54,19 @@ export default function ResetPasswordPage() {
     }
 
     setLoading(true);
+    const rateLimit = await consumePasswordUpdateRateLimitAction();
+    if (rateLimit.error) {
+      setLoading(false);
+      setError(rateLimit.error);
+      return;
+    }
+
     const { error: updateError } = await createClient().auth.updateUser({ password });
     setLoading(false);
 
     if (updateError) {
-      setError("No pudimos actualizar la contraseña. Solicita un nuevo enlace.");
+      const limited = updateError.status === 429 || updateError.message.toLowerCase().includes("rate limit");
+      setError(limited ? "Demasiados intentos. Espera unos minutos e inténtalo nuevamente." : "No pudimos actualizar la contraseña. Solicita un nuevo enlace.");
       return;
     }
 
@@ -113,11 +122,11 @@ export default function ResetPasswordPage() {
             <form onSubmit={submit} className="space-y-5">
               <div className="space-y-2">
                 <Label htmlFor="password">Nueva contraseña</Label>
-                <Input id="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" required />
+                <PasswordInput id="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" required />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="confirmation">Confirmar contraseña</Label>
-                <Input id="confirmation" type="password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="new-password" required />
+                <PasswordInput id="confirmation" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="new-password" required />
               </div>
               {error && <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
               <Button type="submit" className="w-full" disabled={loading}>

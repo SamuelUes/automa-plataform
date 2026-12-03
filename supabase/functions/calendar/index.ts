@@ -1,20 +1,15 @@
 declare const Deno: { serve(handler: (request: Request) => Response | Promise<Response>): void };
 
 import { cors } from "../_shared/cors.ts";
-import { getAuthedClient } from "../_shared/auth.ts";
+import { consumeUserRateLimit, getAuthedClient } from "../_shared/auth.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
   try {
     const { client, user } = await getAuthedClient(req);
     try {
-      const rateLimit = await client.rpc("check_rate_limit", {
-        p_key: `calendar:${user.id}`,
-        p_limit: 120,
-        p_window_seconds: 60,
-      });
-      if (rateLimit.error) throw rateLimit.error;
-      if (!rateLimit.data) {
+      const allowed = await consumeUserRateLimit(client, user.id, "calendar", 120, 60);
+      if (!allowed) {
         return Response.json(
           { error: "Demasiadas solicitudes. Inténtalo de nuevo en un momento." },
           { status: 429, headers: cors(req) },

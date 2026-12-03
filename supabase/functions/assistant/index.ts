@@ -1,7 +1,7 @@
 declare const Deno: { serve(handler: (request: Request) => Response | Promise<Response>): void };
 
 import { cors } from "../_shared/cors.ts";
-import { getAuthedClient, getActiveMembership } from "../_shared/auth.ts";
+import { consumeUserRateLimit, getAuthedClient, getActiveMembership } from "../_shared/auth.ts";
 import { adminClient, conversationContextUrl, createExecution, recordAssistantProgress, startConversationActivity, workflowDefinitionIdForCatalog } from "../_shared/integration.ts";
 import { assistantWebhookPath, triggerWorkflow } from "../_shared/n8n/client.ts";
 import { assistantInputSchema } from "../_shared/validation.ts";
@@ -325,12 +325,14 @@ Deno.serve(async (req: Request) => {
   try {
     const { client, user } = await getAuthedClient(req);
     const body = await req.json();
-    const { data: allowed } = await client.rpc("check_rate_limit", {
-      p_key: `assistant:${user.id}`,
-      p_limit: 30,
-      p_window_seconds: 60,
-    });
-    if (!allowed) return Response.json({ error: "Demasiadas solicitudes. Inténtalo de nuevo en un momento." }, 
+    let allowed = false;
+    try {
+      allowed = await consumeUserRateLimit(client, user.id, "assistant", 30, 60);
+    } catch {
+      return Response.json({ error: "No se pudo validar el límite de solicitudes. Inténtalo de nuevo." },
+        { status: 503, headers: cors(req) });
+    }
+    if (!allowed) return Response.json({ error: "Demasiadas solicitudes. Inténtalo de nuevo en un momento." },
       { status: 429, headers: cors(req) });
 
     const parsed = assistantInputSchema.safeParse(body);

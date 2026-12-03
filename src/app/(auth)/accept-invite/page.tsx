@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { getAuthCallbackUrl } from "@/lib/site-url";
+import { consumePasswordUpdateRateLimitAction, consumeRecoveryRateLimitAction } from "@/app/(auth)/actions";
 import { createAction, getOperationError } from "@/lib/actions";
 import { OAUTH_RESULT_MESSAGE_TYPE } from "@/lib/oauth-popup";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { Logo } from "@/components/brand/logo";
 import { AuthBrandPanel } from "@/components/auth/auth-brand-panel";
@@ -17,7 +19,6 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
-  Command,
   Loader2,
   Mail,
   Plug,
@@ -85,12 +86,20 @@ export default function AcceptInvitePage() {
 
     if (sessionEmail) {
       // Mode A: user has a session from the email link — set password client-side.
+      const rateLimit = await consumePasswordUpdateRateLimitAction();
+      if (rateLimit.error) {
+        setLoading(false);
+        setError(rateLimit.error);
+        return;
+      }
+
       const client = createClient();
       const { error: updateError } = await client.auth.updateUser({ password });
 
       if (updateError) {
+        const limited = updateError.status === 429 || updateError.message.toLowerCase().includes("rate limit");
         setLoading(false);
-        setError("No pudimos guardar la contraseña. Inténtalo nuevamente.");
+        setError(limited ? "Demasiados intentos. Espera unos minutos e inténtalo nuevamente." : "No pudimos guardar la contraseña. Inténtalo nuevamente.");
         return;
       }
 
@@ -103,6 +112,14 @@ export default function AcceptInvitePage() {
     // Mode B: no session — passwords can no longer be set with just an email
     // (that was an account-takeover vector). Send a signed recovery link that
     // authenticates the invitee and lands them back here in Mode A.
+    const rateLimit = await consumeRecoveryRateLimitAction(email);
+
+    if (rateLimit.error) {
+      setLoading(false);
+      setError(rateLimit.error);
+      return;
+    }
+
     const { error: resetError } = await createClient().auth.resetPasswordForEmail(email.trim().toLowerCase(), {
       redirectTo: getAuthCallbackUrl("/accept-invite"),
     });
@@ -110,7 +127,8 @@ export default function AcceptInvitePage() {
     setLoading(false);
 
     if (resetError) {
-      setError("No pudimos enviar el enlace seguro. Revisa el correo e inténtalo nuevamente.");
+      const limited = resetError.status === 429 || resetError.message.toLowerCase().includes("rate limit");
+      setError(limited ? "Demasiados intentos. Espera unos minutos e inténtalo nuevamente." : "No pudimos enviar el enlace seguro. Revisa el correo e inténtalo nuevamente.");
       return;
     }
 
@@ -279,9 +297,8 @@ export default function AcceptInvitePage() {
                 <>
                   <div className="space-y-2">
                     <Label htmlFor="password">Nueva contraseña</Label>
-                    <Input
+                    <PasswordInput
                       id="password"
-                      type="password"
                       value={password}
                       onChange={(event) => setPassword(event.target.value)}
                       placeholder="••••••••"
@@ -292,9 +309,8 @@ export default function AcceptInvitePage() {
 
                   <div className="space-y-2">
                     <Label htmlFor="confirmation">Confirmar contraseña</Label>
-                    <Input
+                    <PasswordInput
                       id="confirmation"
-                      type="password"
                       value={confirmation}
                       onChange={(event) => setConfirmation(event.target.value)}
                       placeholder="••••••••"

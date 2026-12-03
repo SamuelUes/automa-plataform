@@ -3989,6 +3989,10 @@ export type Database = {
         Args: { p_key: string; p_limit?: number; p_window_seconds?: number }
         Returns: boolean
       }
+      consume_auth_rate_limit: {
+        Args: { p_identifier: string; p_scope: string }
+        Returns: boolean
+      }
       create_audit_log: {
         Args: {
           p_action_id?: string

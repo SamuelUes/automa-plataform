@@ -9,6 +9,7 @@ declare const Deno: {
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { cors } from "../_shared/cors.ts";
+import { consumeUserRateLimit } from "../_shared/auth.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -64,11 +65,15 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const { data: allowed } = await userClient.rpc("check_rate_limit", {
-      p_key: `settings:${user.id}`,
-      p_limit: 30,
-      p_window_seconds: 60,
-    });
+    let allowed = false;
+    try {
+      allowed = await consumeUserRateLimit(userClient, user.id, "settings", 30, 60);
+    } catch {
+      return Response.json(
+        { error: "No se pudo validar el límite de solicitudes. Inténtalo de nuevo." },
+        { status: 503, headers: cors(req) }
+      );
+    }
     if (!allowed) {
       return Response.json(
         { error: "Demasiadas solicitudes. Inténtalo de nuevo en un momento." },
@@ -78,6 +83,38 @@ Deno.serve(async (req: Request) => {
 
     const body = await req.json().catch(() => ({}));
     const operation = body.operation || "get";
+
+    const operationLimits: Record<string, { limit: number; windowSeconds: number }> = {
+      command_create: { limit: 20, windowSeconds: 3600 },
+      create_organization: { limit: 5, windowSeconds: 86400 },
+      invite_user: { limit: 15, windowSeconds: 3600 },
+      create_user_without_invite: { limit: 5, windowSeconds: 3600 },
+      user_delete: { limit: 10, windowSeconds: 3600 },
+    };
+    const operationLimit = operationLimits[operation];
+    if (operationLimit) {
+      let operationAllowed = false;
+      try {
+        operationAllowed = await consumeUserRateLimit(
+          userClient,
+          user.id,
+          `settings:${operation}`,
+          operationLimit.limit,
+          operationLimit.windowSeconds,
+        );
+      } catch {
+        return Response.json(
+          { error: "No se pudo validar el límite de solicitudes. Inténtalo de nuevo." },
+          { status: 503, headers: cors(req) }
+        );
+      }
+      if (!operationAllowed) {
+        return Response.json(
+          { error: "Demasiadas operaciones de este tipo. Inténtalo más tarde." },
+          { status: 429, headers: cors(req) }
+        );
+      }
+    }
 
     const { data: identity } = await userClient
       .from("users")

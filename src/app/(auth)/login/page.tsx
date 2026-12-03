@@ -4,12 +4,14 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { consumeLoginRateLimitAction } from "@/app/(auth)/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { Logo } from "@/components/brand/logo";
 import { AuthBrandPanel } from "@/components/auth/auth-brand-panel";
-import { AlertCircle, ArrowRight, Command, Loader2 } from "lucide-react";
+import { AlertCircle, ArrowRight, Loader2 } from "lucide-react";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -31,9 +33,22 @@ export default function LoginPage() {
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLoading(true); setError(null);
-    const { error: authError } = await createClient().auth.signInWithPassword({ email, password });
-    if (authError) { setError("No pudimos iniciar sesión. Revisa tus credenciales."); setLoading(false); return; }
-    router.push(redirectPath); router.refresh();
+    try {
+      const rateLimit = await consumeLoginRateLimitAction(email);
+      if (rateLimit.error) { setError(rateLimit.error); setLoading(false); return; }
+
+      const { error: authError } = await createClient().auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
+      if (authError) {
+        const limited = authError.status === 429 || authError.message.toLowerCase().includes("rate limit");
+        setError(limited ? "Demasiados intentos. Espera unos minutos e inténtalo nuevamente." : "No pudimos iniciar sesión. Revisa tus credenciales.");
+        setLoading(false);
+        return;
+      }
+      router.push(redirectPath); router.refresh();
+    } catch {
+      setError("No pudimos iniciar sesión. Revisa tu conexión e inténtalo nuevamente.");
+      setLoading(false);
+    }
   }
 
   return (
@@ -67,7 +82,7 @@ export default function LoginPage() {
             <Label htmlFor="password">Contraseña</Label>
             <Link href="/forgot-password" className="text-xs text-muted-foreground hover:text-foreground transition-colors">¿La olvidaste?</Link>
           </div>
-          <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" required autoComplete="current-password" />
+          <PasswordInput id="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" required autoComplete="current-password" />
         </div>
         {error && <div role="alert" className="flex items-center gap-2 text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">
           <AlertCircle className="h-4 w-4 shrink-0" />

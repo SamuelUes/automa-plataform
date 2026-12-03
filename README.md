@@ -10,7 +10,7 @@ Centro de control ejecutivo para casos, correos, aprobaciones, agentes IA y auto
 - Automatización: n8n mediante webhook privado.
 - IA: proveedor externo administrado únicamente por n8n o Edge Functions.
 
-Next.js no contiene Route Handlers, Server Actions ni secretos de backend.
+Next.js solo usa Server Actions para el rate limiting de autenticación (`src/app/(auth)/actions.ts`); el resto de la lógica de backend vive en Edge Functions. Los secretos de backend nunca se exponen al cliente.
 
 ## Rutas
 
@@ -54,6 +54,24 @@ Solo estas variables pueden estar disponibles en el frontend:
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your_publishable_key
 ```
+
+## Variables de servidor (Next.js)
+
+Estas variables solo viven en el servidor de Next.js. Nunca llevan prefijo `NEXT_PUBLIC_*`:
+
+```env
+AUTH_RATE_LIMIT_SALT=your_random_hex_secret
+```
+
+**`AUTH_RATE_LIMIT_SALT`** — clave HMAC-SHA256 con la que las Server Actions de `(auth)` (`src/lib/auth-rate-limit.ts`) hashean las IPs y correos antes de guardarlos en `public.rate_limits`. Así la tabla de rate limiting nunca persiste IPs ni correos en texto plano.
+
+- Para qué sirve: protege login, recuperación de contraseña, aceptación de invitaciones y cambio de contraseña con límites por IP y por correo (`consume_auth_rate_limit` en Postgres). Sin un salt propio, los hashes son predecibles y cualquiera con acceso a la tabla podría correlacionar o revertir identificadores.
+- Dónde agregarlo:
+  - Desarrollo: `.env.local` (no se commitea).
+  - Producción: en las variables de entorno del hosting de Next.js (Vercel/Railway/etc.), no en Supabase Secrets — lo usa el servidor Next.js, no las Edge Functions.
+- Generarlo con: `openssl rand -hex 32`.
+- Si no está definida se usa un fallback fijo solo apto para desarrollo; en producción debe configurarse siempre.
+- Rotarlo es seguro: solo reinicia los contadores de rate limit en curso.
 
 ## Secretos de Supabase Edge Functions
 

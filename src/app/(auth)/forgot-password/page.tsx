@@ -4,12 +4,13 @@ import { FormEvent, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { getAuthCallbackUrl } from "@/lib/site-url";
+import { consumeRecoveryRateLimitAction } from "@/app/(auth)/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Logo } from "@/components/brand/logo";
 import { AuthBrandPanel } from "@/components/auth/auth-brand-panel";
-import { ArrowLeft, ArrowRight, CheckCircle2, Command, Loader2, Mail } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, Loader2, Mail } from "lucide-react";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -23,12 +24,18 @@ export default function ForgotPasswordPage() {
     setError(null);
 
     try {
-      const { error: resetError } = await createClient().auth.resetPasswordForEmail(email, {
+      const rateLimit = await consumeRecoveryRateLimitAction(email);
+      if (rateLimit.error) {
+        setError(rateLimit.error);
+        return;
+      }
+
+      const { error: resetError } = await createClient().auth.resetPasswordForEmail(email.trim().toLowerCase(), {
         redirectTo: getAuthCallbackUrl("/reset-password"),
       });
-
       if (resetError) {
-        setError("No pudimos enviar el enlace. Revisa el correo e inténtalo nuevamente.");
+        const limited = resetError.status === 429 || resetError.message.toLowerCase().includes("rate limit");
+        setError(limited ? "Demasiados intentos. Espera unos minutos e inténtalo nuevamente." : "No pudimos enviar el enlace. Revisa el correo e inténtalo nuevamente.");
         return;
       }
 

@@ -52,6 +52,23 @@ export type OrganizationMembership = {
   is_active: boolean;
 };
 
+export async function consumeUserRateLimit(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Supabase clients are schema-generic in edge functions.
+  client: { rpc: (name: string, args: Record<string, unknown>) => any },
+  userId: string,
+  scope: string,
+  limit: number,
+  windowSeconds: number,
+): Promise<boolean> {
+  const { data, error } = await client.rpc("check_rate_limit", {
+    p_key: `${scope}:${userId}`,
+    p_limit: limit,
+    p_window_seconds: windowSeconds,
+  });
+  if (error) throw error;
+  return data === true;
+}
+
 /**
  * Resolve the organization the request is operating on. An explicit
  * organization id is never trusted by itself: it must match an active
